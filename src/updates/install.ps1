@@ -5,7 +5,6 @@ $package = $env:PDXNEXT_UPDATE_PACKAGE
 $data = $env:PDXNEXT_UPDATE_DATA
 $updates = Join-Path $data 'updates'
 $result = Join-Path $updates 'last-install.txt'
-$machine = $env:PDXNEXT_UPDATE_MACHINE -eq '1'
 $backup = Join-Path $job 'previous.exe'
 $restart = $false
 $startedSetup = $false
@@ -28,14 +27,16 @@ try {
     if (Test-Path -LiteralPath $target -PathType Leaf) {
         Copy-Item -LiteralPath $target -Destination $backup
     }
-    $setupArgs = @('--silent', '--no-launch', '--dir', ('"' + $directory + '"'))
-    $options = @{ FilePath = $package; Wait = $true; PassThru = $true }
-    if ($machine) {
-        $setupArgs += '--machine'
-        $options.Verb = 'RunAs'
-    } else {
-        $options.WindowStyle = 'Hidden'
-    }
+    # Native Inno setup runs as the invoking user (lowest privilege). Never
+    # pass a machine-wide switch or request elevation from the updater. The
+    # legacy self-contained per-user setup understands the --silent flags.
+    $setupArgs = @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+        ('/DIR=' + '"' + $directory + '"'),
+        '/CURRENTUSER',
+        '--silent', '--no-launch', '--dir', ('"' + $directory + '"')
+    )
+    $options = @{ FilePath = $package; Wait = $true; PassThru = $true; WindowStyle = 'Hidden' }
     $startedSetup = $true
     $setup = Start-Process @options -ArgumentList $setupArgs
     if ($setup.ExitCode -ne 0) { throw "Installer exit code $($setup.ExitCode)." }
@@ -47,23 +48,12 @@ try {
         try {
             if (!(Test-Path -LiteralPath $target -PathType Leaf) -or
                 (Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $backup).Hash) {
-                if ($machine) {
-                    $backupPath = $backup.Replace("'", "''")
-                    $targetPath = $target.Replace("'", "''")
-                    $restore = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList @(
-                        '-NoProfile',
-                        '-Command',
-                        "Copy-Item -LiteralPath '$backupPath' -Destination '$targetPath' -Force"
-                    )
-                    if ($restore.ExitCode -ne 0) { throw 'Elevated executable recovery failed.' }
+                $restore = Join-Path $directory ("pdxnext-restore-$PID.exe")
+                Copy-Item -LiteralPath $backup -Destination $restore
+                if (Test-Path -LiteralPath $target -PathType Leaf) {
+                    [IO.File]::Replace($restore, $target, $null)
                 } else {
-                    $restore = Join-Path $directory ("pdxnext-restore-$PID.exe")
-                    Copy-Item -LiteralPath $backup -Destination $restore
-                    if (Test-Path -LiteralPath $target -PathType Leaf) {
-                        [IO.File]::Replace($restore, $target, $null)
-                    } else {
-                        [IO.File]::Move($restore, $target)
-                    }
+                    [IO.File]::Move($restore, $target)
                 }
             }
         } catch {

@@ -204,7 +204,9 @@ var
   Base: String;
 begin
   Base := AddBackslash(NormalizeDir(Dir));
-  Result := FileExists(Base + 'PdxLauncher.App.exe');
+  Result := FileExists(Base + 'PdxLauncher.App.exe') or
+    (FileExists(Base + 'unins000.exe') and not FileExists(Base + 'pdxnext-rust.exe')) or
+    FileExists(Base + 'PdxLauncher.App.dll');
 end;
 
 function IsOurInstall(const Dir: String): Boolean;
@@ -213,7 +215,7 @@ var
 begin
   Base := AddBackslash(NormalizeDir(Dir));
   Result := FileExists(Base + 'pdxnext-rust.exe') and
-    FileExists(Base + 'install-mode.txt');
+    FileExists(Base + 'install-mode.txt') and not IsLegacyWinUiDir(Dir);
 end;
 
 function IsExistingRustInstall(const Dir: String): Boolean;
@@ -349,17 +351,18 @@ begin
   { Inno runs InitializeWizard in silent mode too; rewriting DirEdit here is
     what makes /VERYSILENT /DIR=<parent> land in the independent child. }
   Picked := WizardForm.DirEdit.Text;
-  if not HasSwitch('/DIR') and not HasSwitch('/DIR=') and (ArgValue('/DIR=') = '') then
+  if ArgValue('/DIR=') = '' then
   begin
-    { First migration from the legacy self-made Rust installer: reuse its
-      genuine installation directory instead of creating a second copy. }
+    { First migration from the legacy self-made per-user Rust installer: only
+      reuse a directory that does not contain the WinUI product or its
+      uninstaller. The old WinUI folder can also contain stray Rust-era
+      markers, so those markers are never sufficient to permit an overwrite. }
+    Picked := '';
     if RegQueryStringValue(HKCU, LEGACY_UNINSTALL_KEY, 'InstallLocation', Picked) then
     begin
-      if not IsOurInstall(Picked) then
+      if IsLegacyWinUiDir(Picked) or not DirExists(Picked) then
         Picked := '';
-    end
-    else
-      Picked := '';
+    end;
     if Picked = '' then
     begin
       if IsOurInstall(ExpandConstant('{localappdata}\Programs\PdxNext')) then
@@ -368,7 +371,10 @@ begin
     if Picked <> '' then
       WizardForm.DirEdit.Text := Picked;
   end;
-  WizardForm.DirEdit.Text := ResolveInstallDir(WizardForm.DirEdit.Text);
+
+
+  if not IsLegacyWinUiDir(WizardForm.DirEdit.Text) then
+    WizardForm.DirEdit.Text := ResolveInstallDir(WizardForm.DirEdit.Text);
   DirWasRewritten := True;
 end;
 

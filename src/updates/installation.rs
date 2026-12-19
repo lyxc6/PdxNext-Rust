@@ -73,6 +73,12 @@ fn launch_after_exit(
     parent: u32,
 ) -> AppResult<std::process::Child> {
     verify_sha256(package, expected)?;
+    if installation.mode == InstallMode::PerMachine {
+        return Err(AppError::new(
+            ErrorKind::Conflict,
+            "此程序是全局安装，更新需要你手动运行安装包并由安装器请求管理员权限；PdxNext 不会自动提权。",
+        ));
+    }
     let package = fs::canonicalize(package).map_err(|error| AppError::path(package, error))?;
     let package = package.to_str().and_then(|p| p.strip_prefix(r"\\?\")).map_or_else(
         || package.clone(),
@@ -94,7 +100,6 @@ fn launch_after_exit(
         .env("PDXNEXT_UPDATE_DATA", data_root)
         .env("PDXNEXT_UPDATE_SHA256", expected.trim())
         .env("PDXNEXT_UPDATE_PID", parent.to_string())
-        .env("PDXNEXT_UPDATE_MACHINE", if installation.mode == InstallMode::PerMachine { "1" } else { "0" })
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -113,4 +118,30 @@ fn launch_after_exit(
     let _ = child.kill();
     let _ = child.wait();
     Err(AppError::new(ErrorKind::Conflict, "安装助手未响应"))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn per_machine_update_never_starts_an_elevating_helper() {
+        let root = std::env::temp_dir().join(format!("pdxnext-permachine-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let package = root.join("setup.exe");
+        std::fs::write(&package, b"fixture").unwrap();
+        let expected = format!("{:x}", Sha256::digest(b"fixture"));
+        let installation = Installation {
+            executable: root.join("pdxnext-rust.exe"),
+            mode: InstallMode::PerMachine,
+        };
+        let error = launch_after_exit(&package, &expected, &installation, &root, 0)
+            .err()
+            .expect("per-machine update must be refused");
+        assert_eq!(error.kind, ErrorKind::Conflict);
+        assert!(error.message.contains("不会自动提权"));
+        assert!(!root.join("install.ps1").exists());
+        assert!(!root.join("installer-ready").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

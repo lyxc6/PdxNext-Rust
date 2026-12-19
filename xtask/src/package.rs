@@ -72,7 +72,7 @@ pub fn package(context: &Context) -> Result<(), String> {
     let setup_path = dist.join(&setup_name);
     let _ = std::fs::remove_file(&setup_path);
 
-    run_iscc(context, &iscc, &script, &payload, &dist, &version, &numeric)?;
+    run_iscc(context, &iscc, &script, &payload, &dist, &numeric)?;
     if !setup_path.is_file() {
         return Err(format!(
             "ISCC finished but did not produce {}",
@@ -121,7 +121,6 @@ fn run_iscc(
     script: &Path,
     payload: &Path,
     output_dir: &Path,
-    version: &str,
     numeric: &str,
 ) -> Result<(), String> {
     let mut command = Command::new(iscc);
@@ -137,7 +136,12 @@ fn run_iscc(
     // command; the script emits SignTool/SignedUninstaller only when defined.
     let sign_name = std::env::var("PDXNEXT_SIGNTOOL")
         .ok()
-        .filter(|value| !value.trim().is_empty());
+        .filter(|value| !value.trim().is_empty())
+        .filter(|value| {
+            value
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+        });
     let sign_command = std::env::var("PDXNEXT_SIGN_COMMAND")
         .ok()
         .filter(|value| !value.trim().is_empty());
@@ -146,7 +150,6 @@ fn run_iscc(
             .arg(format!("/DSignToolName={name}"))
             .arg(format!("/S{name}={sign_command}"));
     }
-    let _ = version;
     let status = command
         .status()
         .map_err(|error| format!("run ISCC ({}): {error}", iscc.display()))?;
@@ -457,9 +460,9 @@ fn release_manifest(
         "installer": "inno",
         "installerKind": "inno",
         "setupArgs": {
-            "silent": ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
-            "perUser": "/CURRENTUSER",
-            "perMachine": "/ALLUSERS"
+            "silent": ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"],
+            "scope": "perUser",
+            "elevation": "never"
         },
         "portable": {
             "fileName": portable_name,
@@ -570,7 +573,8 @@ mod tests {
             "https://github.com/lyxc6/pdxnext/releases/download/v1.2.3/PdxNext-Setup-1.2.3.exe"
         );
         assert_eq!(manifest["installer"], "inno");
-        assert_eq!(manifest["setupArgs"]["perMachine"], "/ALLUSERS");
+        assert_eq!(manifest["setupArgs"]["elevation"], "never");
+        assert_eq!(manifest["setupArgs"]["scope"], "perUser");
         assert_eq!(manifest["portable"]["sha256"], "bb");
     }
 
