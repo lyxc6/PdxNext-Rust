@@ -1,0 +1,304 @@
+use super::super::AppView;
+use super::super::state::*;
+use super::super::shared::*;
+
+impl AppView {
+
+    pub(crate) fn is_demo(&self) -> bool {
+        matches!(
+            self.options.as_ref().map(|options| options.mode),
+            Some(LaunchMode::Demo)
+        )
+    }
+
+
+    pub(crate) fn active_game(&self) -> Option<GameInstallation> {
+        if let Some(options) = self.effective.as_ref() {
+            return Some(data::game_installation(options, self.snapshot.as_ref()));
+        }
+        let id = self.active_game_id.as_ref()?;
+        self.games.iter().find(|game| &game.id == id).cloned()
+    }
+
+
+    pub(crate) fn config_read_only(&self) -> bool {
+        if self.effective.is_some() {
+            self.snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.read_only)
+                .unwrap_or(false)
+        } else {
+            self.product_read_only
+        }
+    }
+
+
+    pub(crate) fn warning_list(&self) -> Vec<String> {
+        if self.effective.is_some() {
+            self.snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.warnings.clone())
+                .unwrap_or_default()
+        } else {
+            self.product_warnings.clone()
+        }
+    }
+
+
+    pub(crate) fn has_data(&self) -> bool {
+        if self.effective.is_some() {
+            self.snapshot.is_some()
+        } else {
+            self.loaded_once
+        }
+    }
+
+
+    pub(crate) fn start_discovery(&mut self, cx: &mut Context<Self>) {
+        self.load_state = LoadState::Loading;
+        self.action_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::games::discover_games() })
+                .await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(games) => {
+                    if this.settings.startup_logging && this.diagnostics_view.startup_ms.is_none() {
+                        this.diagnostics_view.startup_ms = crate::diagnostics::startup_elapsed_ms(&this.data_root);
+                    }
+                    this.games = games;
+                    let preferred = this
+                        .settings
+                        .selected_game_id
+                        .clone()
+                        .filter(|id| this.games.iter().any(|game| &game.id == id));
+                    let active = preferred
+                        .or_else(|| this.active_game_id.clone())
+                        .filter(|id| this.games.iter().any(|game| &game.id == id))
+                        .or_else(|| this.games.first().map(|game| game.id.clone()));
+                    this.active_game_id = active;
+                    if this
+                        .library_selected_id
+                        .as_ref()
+                        .is_none_or(|id| !this.games.iter().any(|game| &game.id == id))
+                    {
+                        this.library_selected_id = this.active_game_id.clone();
+                    }
+                    if this.active_game_id.is_some() {
+                        this.start_load_active(cx);
+                        match this.route {
+                            Route::Home | Route::Saves => this.refresh_saves_auto(cx),
+                            Route::Achievements => this.refresh_achievements(cx),
+                            Route::Crash => this.refresh_crash(cx),
+                            Route::Workshop => this.ensure_workshop(cx),
+                            _ => {}
+                        }
+                    } else {
+                        this.loaded_once = false;
+                        this.load_state = LoadState::Ready;
+                    }
+                }
+                Err(error) => {
+                    this.games.clear();
+                    this.active_game_id = None;
+                    this.loaded_once = false;
+                    this.load_state = LoadState::Error(error.to_string());
+                }
+            });
+            _ = cx;
+        })
+        .detach();
+    }
+
+
+    pub(crate) fn set_active_game(&mut self, game_id: String, cx: &mut Context<Self>) {
+        if self.active_game_id.as_deref() == Some(game_id.as_str()) {
+            return;
+        }
+        self.active_game_id = Some(game_id.clone());
+        self.library_selected_id = self.active_game_id.clone();
+        match self
+            .settings_store
+            .update(|settings| settings.selected_game_id = Some(game_id.clone()))
+        {
+            Ok(saved) => self.settings = saved,
+            Err(error) => {
+                self.action_error = Some(error.to_string());
+            }
+        }
+        self.mods.clear();
+        self.snapshot = None;
+        self.loaded_once = false;
+        self.selected_mod_id = None;
+        self.checked_mods.clear();
+        self.mod_query.clear();
+        self.mod_filter = ModFilter::All;
+        self.mod_sort = ModSort::NameAsc;
+        self.playsets_error = None;
+        self.saves_page.reset();
+        self.achievements_state = None;
+        self.achievements_game_id = None;
+        self.achievements_request += 1;
+        self.achievements_error = None;
+        self.achievement_selected = None;
+        self.achievement_icons.clear();
+        self.reset_crash_page();
+        self.start_load_active(cx);
+        match self.route {
+            Route::Home | Route::Saves => self.refresh_saves_auto(cx),
+            Route::Achievements => self.refresh_achievements(cx),
+            Route::Crash => self.refresh_crash(cx),
+            Route::Workshop => self.ensure_workshop(cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+
+    pub(crate) fn start_load_active(&mut self, cx: &mut Context<Self>) {
+        if self.effective.is_some() {
+            self.start_load(cx);
+        } else {
+            self.start_product_load(cx);
+        }
+    }
+
+
+    pub(crate) fn start_load(&mut self, cx: &mut Context<Self>) {
+        let Some(options) = self.effective.clone() else {
+            self.load_state = LoadState::Ready;
+            return;
+        };
+        self.epoch = self.epoch.wrapping_add(1);
+        let epoch = self.epoch;
+        let user_dir: PathBuf = options.user_dir.clone();
+        self.load_state = LoadState::Loading;
+        self.action_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { game::load(&user_dir) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+                this.apply_load(result);
+                this.refresh_playsets(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+
+    pub(super) fn apply_load(&mut self, result: Result<Snapshot, GameError>) {
+        match result {
+            Ok(snapshot) => {
+                self.mods = snapshot.rows.iter().map(data::mod_entry_from_row).collect();
+                if self
+                    .selected_mod_id
+                    .as_ref()
+                    .is_some_and(|selected| !self.mods.iter().any(|entry| &entry.id == selected))
+                {
+                    self.selected_mod_id = None;
+                }
+                if self.selected_mod_id.is_none() {
+                    self.selected_mod_id = self.mods.first().map(|entry| entry.id.clone());
+                }
+                self.checked_mods
+                    .retain(|id| self.mods.iter().any(|entry| &entry.id == id));
+                self.snapshot = Some(snapshot);
+                self.loaded_once = true;
+                self.load_state = LoadState::Ready;
+                self.action_error = None;
+                self.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+            }
+            Err(error) => {
+                self.load_state = LoadState::Error(error.to_string());
+            }
+        }
+    }
+
+
+    pub(super) fn start_product_load(&mut self, cx: &mut Context<Self>) {
+        let Some(game) = self.active_game() else {
+            self.load_state = LoadState::Ready;
+            return;
+        };
+        self.epoch = self.epoch.wrapping_add(1);
+        let epoch = self.epoch;
+        let game_for_job = game.clone();
+        let data_root = self.data_root.clone();
+        self.load_state = LoadState::Loading;
+        self.action_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut mods = crate::mods::scan_mods(&game_for_job, &[])?;
+                    let service = crate::playsets::PlaySetService::new(data_root);
+                    let _ = service.annotate_mods(&game_for_job.id, &mut mods);
+                    let path = crate::games::loadfile::load_file_path(&game_for_job);
+                    let doc = crate::games::loadfile::read_load_file(&path)?;
+                    Ok::<_, AppError>((mods, doc))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+                this.apply_product_load(result);
+                this.refresh_playsets(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+
+    pub(super) fn apply_product_load(
+        &mut self,
+        result: AppResult<(Vec<ModEntry>, crate::games::loadfile::LoadFileContent)>,
+    ) {
+        match result {
+            Ok((mods, doc)) => {
+                self.mods = mods;
+                if self
+                    .selected_mod_id
+                    .as_ref()
+                    .is_some_and(|selected| !self.mods.iter().any(|entry| &entry.id == selected))
+                {
+                    self.selected_mod_id = None;
+                }
+                if self.selected_mod_id.is_none() {
+                    self.selected_mod_id = self.mods.first().map(|entry| entry.id.clone());
+                }
+                self.checked_mods
+                    .retain(|id| self.mods.iter().any(|entry| &entry.id == id));
+                self.product_read_only = !doc.exists;
+                self.product_revision = doc.revision;
+                self.product_warnings.clear();
+                self.snapshot = None;
+                self.loaded_once = true;
+                self.load_state = LoadState::Ready;
+                self.action_error = None;
+                self.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+            }
+            Err(error) => {
+                self.load_state = LoadState::Error(error.to_string());
+            }
+        }
+    }
+
+
+    pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.effective.is_some() {
+            self.start_load(cx);
+        } else {
+            self.start_discovery(cx);
+        }
+        cx.notify();
+    }
+}

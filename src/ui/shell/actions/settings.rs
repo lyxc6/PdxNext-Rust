@@ -1,0 +1,139 @@
+use super::super::AppView;
+use super::super::shared::*;
+
+impl AppView {
+
+    pub(crate) fn persist_settings(
+        &mut self,
+        mutator: impl FnOnce(&mut AppSettings),
+        success_zh: &'static str,
+        success_en: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let lang = self.lang;
+        match self.settings_store.update(mutator) {
+            Ok(settings) => {
+                self.settings = settings;
+                self.typography = crate::ui::theme::Typography::resolve_with_mono(
+                    &self.settings.ui_density,
+                    self.settings.ui_font_size,
+                    self.settings.ui_font_scale,
+                    &self.settings.ui_font_family,
+                    &self.settings.ui_mono_font_family,
+                );
+                crate::ui::theme::set_typography(self.typography.clone());
+                self.update_channel.manifest_url = self.settings.update_manifest_url.clone();
+                self.toast = Some(ToastState {
+                    message: pick(lang, success_zh, success_en).to_string(),
+                    tone: Tone::Green,
+                });
+            }
+            Err(error) => {
+                self.toast = Some(ToastState {
+                    message: error.to_string(),
+                    tone: Tone::Red,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+
+    pub(crate) fn set_language(&mut self, lang: Lang, cx: &mut Context<Self>) {
+        let code = match lang {
+            Lang::Zh => "zh-CN",
+            Lang::En => "en-US",
+        };
+        self.persist_settings(
+            move |settings| settings.language = code.to_string(),
+            "界面语言已切换并保存",
+            "Language switched and saved",
+            cx,
+        );
+        self.lang = if self.settings.is_english() { Lang::En } else { Lang::Zh };
+    }
+
+
+    pub(crate) fn launch_active_with(&mut self, continue_save: bool, cx: &mut Context<Self>) {
+        let Some(mut game) = self.active_game() else {
+            self.notify_toast(
+                pick(
+                    self.lang,
+                    "未发现可启动的游戏",
+                    "No launchable game detected",
+                ),
+                Tone::Red,
+                cx,
+            );
+            return;
+        };
+        game.exe_path = match crate::settings::resolve_executable(
+            &self.settings,
+            &game.id,
+            &game.exe_path,
+        ) {
+            Ok(path) => path,
+            Err(error) => {
+                self.notify_toast(error.to_string(), Tone::Red, cx);
+                return;
+            }
+        };
+        let extra = match crate::settings::parse_launch_arguments(&self.settings.launch_extra_args) {
+            Ok(args) => args,
+            Err(error) => {
+                self.notify_toast(error.to_string(), Tone::Red, cx);
+                return;
+            }
+        };
+        let mods = self.mods.clone();
+        let data_root = self.data_root.clone();
+        let lang = self.lang;
+        let launched_game_id = game.id.clone();
+        self.notify_toast(
+            pick(lang, "正在准备启动计划…", "Preparing launch plan…"),
+            Tone::Blue,
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let service = crate::playsets::PlaySetService::new(data_root);
+                    crate::launch::align_and_launch(&game, &service, &mods, &extra, continue_save)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(outcome) => {
+                        this.watch_achievement_refresh_after_exit(
+                            launched_game_id.clone(),
+                            outcome.pid,
+                            cx,
+                        );
+                        this.mark_game_launched(outcome.pid, cx);
+                        this.toast = Some(ToastState {
+                            message: match lang {
+                                Lang::Zh => format!("游戏已启动· PID {}", outcome.pid),
+                                Lang::En => format!("Game launched · PID {}", outcome.pid),
+                            },
+                            tone: Tone::Green,
+                        });
+                    }
+                    Err(error) => {
+                        this.toast = Some(ToastState {
+                            message: error.to_string(),
+                            tone: Tone::Red,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+
+    pub(crate) fn launch_active(&mut self, cx: &mut Context<Self>) {
+        self.launch_active_with(false, cx);
+    }
+}

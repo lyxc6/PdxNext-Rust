@@ -1,0 +1,25 @@
+{
+  "name": "Fixture Metadata Mod",
+  "id": "12345",
+  "version": "0.7.0",
+  "supported_game_version": "1.8.*",
+  "short_description": "Metadata fixture description",
+  "picture": "thumbnail.png",
+  "tags": [
+    "Economy",
+    "Old Tag"
+  ],
+  "relationships": [
+    {
+      "rel_type": "dependency",
+      "id": "99"
+    }
+  ],
+  "game_custom_data": {
+    "multiplayer_synchronized": true,
+    "unknown_nested": {
+      "keep": 7
+    }
+  },
+  "custom_key": "keep me"
+}

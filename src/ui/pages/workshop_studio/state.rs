@@ -1,0 +1,161 @@
+//! Mod Studio and local draft editing.
+
+use std::path::PathBuf;
+
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::*;
+
+use crate::contracts::*;
+use crate::ui::motion::{MotionSlot};
+use crate::ui::shell::AppView;
+use super::actions_edit::normalize_visibility_choice;
+use super::actions_edit::studio_input;
+use crate::ui::theme;
+
+/// The draft list follows the shared density: one list line height per row.
+pub(super) fn studio_row_height() -> f32 {
+    theme::typography().line_height()
+}
+
+/// Compact control height from the shared typography.
+pub(super) fn studio_control_height() -> f32 {
+    theme::typography().control_height()
+}
+
+/// Ephemeral page state that does not need to live in the global shell.
+pub(crate) struct StudioUi {
+    pub(crate) studio_drafts: Vec<ModDraft>,
+    pub(crate) studio_game_id: Option<String>,
+    pub(crate) studio_selected: Option<String>,
+    pub(crate) studio_error: Option<String>,
+    pub(crate) studio_preview: Option<PublishPreview>,
+    pub(crate) studio_package_path: Option<PathBuf>,
+    /// The upload touches the signed-in Steam account, so the page asks for a
+    /// confirmation before the request leaves the machine.
+    pub(crate) studio_publish_pending: bool,
+    pub(crate) studio_publishing: bool,
+    pub(crate) studio_publish_task: Option<Task<()>>,
+    pub(crate) studio_published_id: Option<String>,
+    pub(crate) studio_visibility: String,
+    pub(crate) new_folder_input: Entity<InputState>,
+    pub(crate) new_name_input: Entity<InputState>,
+    /// The user edited the folder field, so the name no longer drives it.
+    pub(crate) new_folder_edited: bool,
+    /// Guards the programmatic folder update from looking like a user edit.
+    pub(crate) syncing_folder: bool,
+    pub(crate) name_input: Entity<InputState>,
+    pub(crate) version_input: Entity<InputState>,
+    pub(crate) supported_input: Entity<InputState>,
+    pub(crate) tags_input: Entity<InputState>,
+    pub(crate) description_input: Entity<TextareaState>,
+    pub(crate) youtube_input: Entity<InputState>,
+    pub(crate) workshop_id_input: Entity<InputState>,
+    pub(crate) draft_scroll: UniformListScrollHandle,
+    pub(super) feedback_motion: MotionSlot,
+    pub(super) feedback_motion_key: u64,
+    pub(super) feedback_visible: bool,
+}
+
+impl StudioUi {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
+        let studio_ui = Self {
+            studio_drafts: Vec::new(),
+            studio_game_id: None,
+            studio_selected: None,
+            studio_error: None,
+            studio_preview: None,
+            studio_package_path: None,
+            studio_publish_pending: false,
+            studio_publishing: false,
+            studio_publish_task: None,
+            studio_published_id: None,
+            studio_visibility: "public".to_string(),
+            new_folder_input: studio_input(window, cx, "my_mod", ""),
+            new_name_input: studio_input(window, cx, "", ""),
+            new_folder_edited: false,
+            syncing_folder: false,
+            name_input: studio_input(window, cx, "", ""),
+            version_input: studio_input(window, cx, "1.0.0", "0.1.0"),
+            supported_input: studio_input(window, cx, "1.21.*", ""),
+            tags_input: studio_input(window, cx, "", ""),
+            description_input: cx.new(|cx| TextareaState::new(window, cx)),
+            youtube_input: studio_input(window, cx, "https://www.youtube.com/…", ""),
+            workshop_id_input: studio_input(window, cx, "", ""),
+            draft_scroll: UniformListScrollHandle::new(),
+            feedback_motion: MotionSlot::new("studio-feedback"),
+            feedback_motion_key: 0,
+            feedback_visible: false,
+        };
+        for input in [
+            studio_ui.name_input.clone(),
+            studio_ui.version_input.clone(),
+            studio_ui.supported_input.clone(),
+            studio_ui.tags_input.clone(),
+            studio_ui.youtube_input.clone(),
+            studio_ui.workshop_id_input.clone(),
+        ] {
+            cx.subscribe_in(&input, window, |this, _, event, _, cx| {
+                this.studio_input_changed(event, cx)
+            })
+            .detach();
+        }
+        cx.subscribe_in(
+            &studio_ui.description_input,
+            window,
+            |this, _, event, _, cx| {
+                this.studio_input_changed(event, cx);
+            },
+        )
+        .detach();
+        cx.subscribe_in(&studio_ui.new_folder_input, window, |this, _, event, _, cx| {
+            if matches!(event, InputEvent::Change) && !this.studio_ui.syncing_folder {
+                this.studio_ui.new_folder_edited = true;
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe_in(
+            &studio_ui.new_name_input,
+            window,
+            |this, _, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.sync_new_folder_from_name(window, cx);
+                }
+            },
+        )
+        .detach();
+        studio_ui
+    }
+
+    pub(super) fn populate_from_draft(
+        &mut self,
+        draft: &ModDraft,
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+    ) {
+        self.set_input(&self.name_input, &draft.name, window, cx);
+        self.set_input(&self.version_input, &draft.version, window, cx);
+        self.set_input(&self.supported_input, &draft.supported_version, window, cx);
+        let tags = draft.tags.join(", ");
+        self.set_input(&self.tags_input, &tags, window, cx);
+        self.description_input.update(cx, |state, cx| {
+            state.set_value(draft.description.clone(), window, cx);
+        });
+        self.set_input(&self.youtube_input, &draft.youtube_url, window, cx);
+        let workshop_id = draft.workshop_id.clone().unwrap_or_default();
+        self.set_input(&self.workshop_id_input, &workshop_id, window, cx);
+        self.studio_visibility = normalize_visibility_choice(&draft.visibility).to_string();
+    }
+
+    fn set_input(
+        &self,
+        input: &Entity<InputState>,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+    ) {
+        let value = value.to_string();
+        input.update(cx, move |state, cx| state.set_value(value, window, cx));
+    }
+}
+

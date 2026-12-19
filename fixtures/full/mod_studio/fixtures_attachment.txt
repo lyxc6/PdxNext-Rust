@@ -1,0 +1,1 @@
+local attachment payload for Mod Studio packaging tests

@@ -1,0 +1,36 @@
+"AppWorkshop"
+{
+	"appid"		"1158310"
+	"WorkshopItemsInstalled"
+	{
+		"2216623537"
+		{
+			"size"		"1000"
+			"timeupdated"		"100"
+			"manifest"		"m1"
+		}
+		"111"
+		{
+			"size"		"500"
+			"timeupdated"		"100"
+			"manifest"		"m2"
+		}
+	}
+	"WorkshopItemDetails"
+	{
+		"2216623537"
+		{
+			"manifest"		"m1new"
+			"timeupdated"		"200"
+			"timetouched"		"200"
+			"subscribedby"		"76561198370719182"
+		}
+		"111"
+		{
+			"manifest"		"m2"
+			"timeupdated"		"100"
+			"timetouched"		"100"
+			"subscribedby"		"76561198370719182"
+		}
+	}
+}

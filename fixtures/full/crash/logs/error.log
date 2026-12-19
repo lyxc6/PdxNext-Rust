@@ -1,0 +1,4 @@
+[12:00:01][game.cpp:10]: Game started from sample fixture
+[12:00:02][error.cpp:42]: Script system error: failed to run effect
+  Script location: common/scripted_effects/shared_effect.txt:17
+[12:00:03][info.cpp:2]: Loading completed cleanly

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "description": "Metadata fixture description",
+  "visibility": "friends",
+  "languages": [
+    {
+      "language": "schinese",
+      "title": "本地化标题",
+      "description": "本地化描述"
+    }
+  ],
+  "attachments": [],
+  "youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "published": false,
+  "workshop_id": null
+}

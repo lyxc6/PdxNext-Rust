@@ -1,0 +1,4 @@
+# `cargo xtask` resolves to the standalone xtask crate and passes the rest of
+# the arguments through (e.g. `cargo xtask dev`).
+[alias]
+xtask = "run --manifest-path xtask/Cargo.toml --"

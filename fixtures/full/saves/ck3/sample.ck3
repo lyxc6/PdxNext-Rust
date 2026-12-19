@@ -1,0 +1,20 @@
+SAV0102258363ef00005c7d
+meta_data={
+	save_game_version=19
+	version="1.21.0.3"
+	portraits_version=5
+	meta_date=867.1.1
+	meta_player_name="酋长君士坦斯"
+	meta_title_name="德斯蒙德伯国"
+	meta_country="德斯蒙德"
+	meta_coat_of_arms={
+		pattern="pattern_solid.dds"
+		colored_emblem={
+			texture="ce_eagle.dds"
+		}
+	}
+	ironman=yes
+}
+gamestate={
+	should_never_be_read=true
+}

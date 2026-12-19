@@ -1,0 +1,14 @@
+[package]
+name = "pdxnext-setup"
+version = "0.1.0"
+edition = "2021"
+description = "Isolated Windows installer for PdxNext-Rust"
+
+[[bin]]
+name = "PdxNext-Setup"
+path = "src/main.rs"
+
+[profile.release]
+strip = "debuginfo"
+lto = "thin"
+

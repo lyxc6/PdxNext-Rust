@@ -1,0 +1,261 @@
+//! Steam Workshop browse state and background requests.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::path::PathBuf;
+
+use gpui_kit::component::input::{InputEvent, InputState};
+
+use crate::workshop::online::{FilterGroup, OnlineResult, WorkshopChange, WorkshopComments, WorkshopDetail};
+use crate::workshop::subscription::SubscriptionState;
+use crate::workshop::{WorkshopPage, WorkshopSort};
+use crate::ui::motion::MotionSlot;
+
+use super::super::*;
+
+
+pub(super) const REQUEST_TIMEOUT: u64 = 12;
+pub(super) const LOCAL_PAGE_SIZE: usize = 30;
+pub(super) const COMMENTS_PAGE_SIZE: u32 = 10;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) enum Scope {
+    #[default]
+    Mods,
+    Collections,
+    Installed,
+}
+
+impl Scope {
+    pub(super) fn local(self) -> bool {
+        matches!(self, Self::Installed)
+    }
+}
+
+/// Extra filter inside the installed list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) enum ViewMode {
+    #[default]
+    Grid,
+    Compact,
+    List,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) enum InstalledFilter {
+    #[default]
+    All,
+    Updates,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct BrowseRequest {
+    pub(super) game_id: String,
+    pub(super) app_id: u32,
+    pub(super) query: String,
+    pub(super) tags: Vec<String>,
+    pub(super) excluded_tags: Vec<String>,
+    pub(super) included_app_ids: Vec<u32>,
+    pub(super) excluded_app_ids: Vec<u32>,
+    pub(super) show_incompatible: bool,
+    pub(super) days: Option<i32>,
+    pub(super) sort: WorkshopSort,
+    pub(super) scope: Scope,
+    pub(super) installed_filter: InstalledFilter,
+    pub(super) page: u32,
+}
+
+pub(crate) struct WorkshopUi {
+    pub(super) search: Entity<InputState>,
+    pub(super) tags: Entity<InputState>,
+    pub(super) scope: Scope,
+    pub(super) installed_filter: InstalledFilter,
+    pub(super) sort: WorkshopSort,
+    pub(super) sort_open: bool,
+    pub(super) sort_motion: MotionSlot,
+    pub(super) filters_open: bool,
+    pub(super) filter_motion: MotionSlot,
+    pub(super) filter_game_id: Option<String>,
+    pub(super) filter_groups: Option<Vec<FilterGroup>>,
+    pub(super) filter_loading: bool,
+    pub(super) filter_error: Option<String>,
+    pub(super) filter_epoch: u64,
+    pub(super) selected_tags: Vec<String>,
+    pub(super) excluded_tags: Vec<String>,
+    pub(super) included_app_ids: Vec<u32>,
+    pub(super) excluded_app_ids: Vec<u32>,
+    pub(super) required_app_ids: Vec<u32>,
+    pub(super) days: Option<i32>,
+    pub(super) view_mode: ViewMode,
+    pub(super) prefs_loaded: bool,
+    pub(super) request: Option<BrowseRequest>,
+    /// Last successful page per query so going back shows content at once.
+    pub(super) pages: HashMap<BrowseRequest, WorkshopPage>,
+    pub(super) browse_epoch: u64,
+    pub(super) browse_task: Option<Task<()>>,
+    pub(super) browse_motion: MotionSlot,
+    pub(super) browse_motion_key: u64,
+    pub(super) loading: bool,
+    pub(super) error: Option<String>,
+    pub(super) result: Option<WorkshopPage>,
+    pub(super) rows: Arc<Vec<WorkshopItem>>,
+    pub(super) scroll: UniformListScrollHandle,
+    pub(super) covers: HashMap<String, PathBuf>,
+    pub(super) cover_failures: HashSet<String>,
+    pub(super) backdrops: HashMap<String, PathBuf>,
+    pub(super) backdrop_failures: HashSet<String>,
+    pub(super) cover_tasks: Vec<Task<()>>,
+    pub(super) detail: Option<ItemDetail>,
+    pub(super) detail_history: Vec<(WorkshopItem, bool)>,
+    /// The detail is fading out and is removed when the shared motion ends.
+    pub(super) detail_closing: bool,
+    /// Route to return to when a detail was opened from outside the Workshop.
+    pub(super) detail_return: Option<crate::contracts::Route>,
+    pub(super) detail_epoch: Arc<AtomicU64>,
+    pub(super) detail_scroll: ScrollHandle,
+    pub(super) detail_motion: MotionSlot,
+    pub(super) detail_motion_key: u64,
+    pub(super) subscription_motion: MotionSlot,
+    pub(super) subscription_motion_key: u64,
+    pub(super) account_ops: HashMap<(u32, u64), AccountOperation>,
+    pub(super) account_states: HashMap<(u32, u64), SubscriptionState>,
+}
+
+pub(super) struct ItemDetail {
+    pub(super) item: WorkshopItem,
+    pub(super) collection: bool,
+    pub(super) tab: DetailTab,
+    pub(super) online: Option<OnlineResult<WorkshopDetail>>,
+    pub(super) detail_loading: bool,
+    pub(super) detail_error: Option<String>,
+    pub(super) account: Option<SubscriptionState>,
+    pub(super) account_error: Option<String>,
+    pub(super) translation: Option<String>,
+    pub(super) translation_loading: bool,
+    pub(super) translation_error: Option<String>,
+    pub(super) segment_translations: HashMap<String, String>,
+    pub(super) segment_errors: HashMap<String, String>,
+    pub(super) translation_busy: bool,
+    pub(super) comments: Option<OnlineResult<WorkshopComments>>,
+    pub(super) comments_start: u32,
+    pub(super) comments_loading: bool,
+    pub(super) comments_error: Option<String>,
+    pub(super) changelog: Option<OnlineResult<Vec<WorkshopChange>>>,
+    pub(super) changelog_page: u32,
+    pub(super) changelog_loading: bool,
+    pub(super) changelog_error: Option<String>,
+    pub(super) gallery: HashMap<String, PathBuf>,
+    pub(super) gallery_failures: HashSet<String>,
+}
+
+/// The Steam request currently running for the open item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum AccountOperation {
+    Status,
+    Subscribe,
+    Unsubscribe,
+}
+
+impl AccountOperation {
+    pub(super) fn from_intent(subscribe: Option<bool>) -> Self {
+        match subscribe {
+            Some(true) => Self::Subscribe,
+            Some(false) => Self::Unsubscribe,
+            None => Self::Status,
+        }
+    }
+
+    pub(super) fn label(self, lang: Lang) -> &'static str {
+        match self {
+            Self::Status => pick(lang, "正在检查 Steam…", "Checking Steam…"),
+            Self::Subscribe => pick(lang, "正在订阅…", "Subscribing…"),
+            Self::Unsubscribe => pick(lang, "正在取消订阅…", "Unsubscribing…"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum DetailTab {
+    #[default]
+    Description,
+    Related,
+    Comments,
+    Updates,
+}
+
+impl WorkshopUi {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
+        let tags = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
+        for input in [&search, &tags] {
+            cx.subscribe_in(input, window, |this, _, event, _, cx| match event {
+                InputEvent::Change => this.load_workshop_page(1, true, false, cx),
+                InputEvent::PressEnter { .. } => {
+                    this.load_workshop_page(1, false, true, cx);
+                }
+                _ => {}
+            })
+            .detach();
+        }
+        Self {
+            search,
+            tags,
+            scope: Scope::default(),
+            installed_filter: InstalledFilter::default(),
+            sort: WorkshopSort::Trending,
+            sort_open: false,
+            sort_motion: MotionSlot::new("workshop-sort-panel"),
+            filters_open: false,
+            filter_motion: MotionSlot::new("workshop-filter-panel-motion"),
+            filter_game_id: None,
+            filter_groups: None,
+            filter_loading: false,
+            filter_error: None,
+            filter_epoch: 0,
+            selected_tags: Vec::new(),
+            excluded_tags: Vec::new(),
+            included_app_ids: Vec::new(),
+            excluded_app_ids: Vec::new(),
+            required_app_ids: Vec::new(),
+            days: None,
+            view_mode: ViewMode::default(),
+            prefs_loaded: false,
+            request: None,
+            pages: HashMap::new(),
+            browse_epoch: 0,
+            browse_task: None,
+            browse_motion: MotionSlot::new("workshop-browse"),
+            browse_motion_key: 0,
+            loading: false,
+            error: None,
+            result: None,
+            rows: Arc::default(),
+            scroll: UniformListScrollHandle::new(),
+            covers: HashMap::new(),
+            cover_failures: HashSet::new(),
+            backdrops: HashMap::new(),
+            backdrop_failures: HashSet::new(),
+            cover_tasks: Vec::new(),
+            detail: None,
+            detail_history: Vec::new(),
+            detail_closing: false,
+            detail_return: None,
+            detail_epoch: Arc::new(AtomicU64::new(0)),
+            detail_scroll: ScrollHandle::new(),
+            detail_motion: MotionSlot::new("workshop-detail"),
+            detail_motion_key: 0,
+            subscription_motion: MotionSlot::new("workshop-subscription"),
+            subscription_motion_key: 0,
+            account_ops: HashMap::new(),
+            account_states: HashMap::new(),
+        }
+    }
+
+    pub(super) fn close_detail(&mut self) {
+        self.detail_epoch.fetch_add(1, Ordering::Relaxed);
+        self.detail = None;
+        self.detail_closing = false;
+    }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Renovatio Local",
+  "id": "",
+  "version": "1.4.2",
+  "supported_game_version": "1.15.*",
+  "short_description": "Local-first metadata fixture with a dependency and cached metrics.",
+  "picture": "thumbnail.png",
+  "tags": [
+    "Gameplay",
+    "Overhaul"
+  ],
+  "relationships": [
+    {
+      "rel_type": "dependency",
+      "id": "111"
+    }
+  ],
+  "game_custom_data": {
+    "multiplayer_synchronized": true
+  },
+  "subscriptions": 550,
+  "views": 10000,
+  "favorited": 42,
+  "vote_score": 93,
+  "created": 1700000000,
+  "updated": 1700000100,
+  "preview_url": "https://images.steamusercontent.com/fixture.jpg"
+}

@@ -1,0 +1,7 @@
+l_english:
+ ACHIEVEMENT_first_achievement:0 "First Steps"
+ ACHIEVEMENT_DESC_first_achievement:1 "Complete your first step."
+ ACHIEVEMENT_second_achievement:0 "Second Wind"
+ ACHIEVEMENT_DESC_second_achievement:1 "Complete the objective again."
+ ACHIEVEMENT_secret_achievement:0 "Secret Achievement"
+ ACHIEVEMENT_DESC_secret_achievement:1 "A hidden condition."

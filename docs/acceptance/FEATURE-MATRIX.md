@@ -1,0 +1,106 @@
+# PdxNext-Rust 全功能验收矩阵
+
+计时起点：2026-12-18 03:49（Asia/Hong_Kong）。基线：`G:/Work/paradox启动器` @ `bf01e13f62cc70bd2c10e77f84d3f08729a8e96f`（1.4.10）。
+
+状态口径：
+
+- `PASS`：本轮有可复现测试、隔离写入或实机只读/可逆写入证据。
+- `PARTIAL`：核心实现与本地路径可用，但真实服务、部分游戏或完整 UI 路径仍缺。
+- `FAIL`：本轮实现后验证失败且未修好。
+- `NOT_RUN`：入口或实现存在，但本轮受环境、权限或采集口径限制未验证。
+- `NOT_IMPLEMENTED`：明确没有实现，或按设计拒绝伪报成功。
+
+所有证据以 `ACCEPTANCE.md` 与 `evidence/` 下 JSON、日志、截图为准。本矩阵不把 fixture、demo 或只读扫描夸大为完整产品交付。
+
+## 总览结论
+
+- 可运行产品、真实游戏发现、播放集与 Mod 核心读写、三页紧凑 UI、工坊与 Mod 创作本地 UI、安装器与 MCP 本地授权均已有实现和本轮证据。
+- 真实用户配置写入仅做 HOI4 可逆验证：写入生效且新服务、新扫描能读回，随后逐字节恢复；不等同于游戏内加载验证。
+- 真实 Steamworks 订阅、发布、成就、DLC 补丁、Paradox 账号登录、游戏内验证与帧级性能对照仍未实现或未采集，继续列在矩阵内。
+- 最新全量测试见 `evidence/logs/test/integration-test-final.log` 与 `evidence/logs/test/integration-test-3.log`，全绿；4 个真实机探针按设计 `ignored`，由独立脚本运行并记录证据。
+
+## 用户工作流矩阵
+
+| ID | 工作流 / 操作 | Rust 入口 | 结果 | 证据与限制 |
+| --- | --- | --- | --- | --- |
+| LIB-01 | 扫描 Steam 注册表、全部 libraryfolders 与官方独立库 | `games::discover_games` | PASS | 7 游戏发现；`evidence/qa/real-data-probe.md`；Steam 库 4 个。 |
+| LIB-02 | 解析 `launcher-settings.json` 三处位置、别名、能力、版本与缺失路径 | `games::probe_game_path`, `games::known_support` | PASS | `tests/games_playsets.rs` 覆盖三处、别名、CS1 launch-only、CS2 完整能力。 |
+| LIB-03 | 游戏库封面网格 + 选中详情、支持等级、能力详情与空态 | `Route::Library`, `page_library` | PASS | `evidence/screenshots/ui-polish/baseline-library.png`、`after-library.png`、窄窗改后图；真实封面、键盘选择与能力门控。 |
+| LIB-04 | 游戏库单击预览、双击/右键/键盘切换当前游戏并持久化 | `set_active_game`, `settings.selected_game_id`, `page_library` | NOT_RUN | 规范改为切换只在游戏库：单击预览不切、双击设当前并回首页、右键启动/设当前/打开目录、键盘可达。旧实测用顶栏切换器，已不符合新规范，需按新交互重测；持久化仍走 `selected_game_id`。 |
+| LAUNCH-01 | 构建启动计划、官方/用户参数与失败提示 | `launch::build_plan`, `launch::launch` | PARTIAL | `tests/games_playsets.rs` 验证计划与无害 helper 进程；真实游戏 exe 未启动。 |
+| LAUNCH-02 | 继续存档、启动前对齐活动播放集、替代 exe 与参数编辑 | `launch_active_with`, `launch::align_and_launch` | PARTIAL | 继续/开始由首页按钮触发，启动前 `align_and_launch`；替代 exe 和完整参数编辑 UI 未实现。 |
+| LAUNCH-03 | 真实游戏进程交接与游戏内验证 | `launch::launch` | NOT_RUN | 本轮未启动真实游戏，无游戏内验证证据。 |
+| PS-01 | 播放集创建、重命名、删除与复制 | `PlaySetService::{create,rename,delete,duplicate}` | PASS | `tests/games_playsets.rs`、`tests/ui_three_pages.rs`；删除活动集有确认与唯一活动集保护。 |
+| PS-02 | 激活播放集并写 v0、v1、v1.1、CS2、EU5 加载文件 | `activate`, `games::loadfile::apply_playset` | PASS | 真实副本 6/6 读写重开；`evidence/qa/real-copy-write.json`；`tests/ui_three_pages.rs`；sentinel 保留。 |
+| PS-03 | 添加/移除 Mod、启停、批量启停、搜索与多选 | `PlaySetService`, `page_playsets`, `page_mod_library` | PASS | 三页 P0 修复后批量条、勾选、搜索、键盘焦点均已接；`tests/ui_three_pages.rs` 7/7；截图 `after-playsets.png`、`after-modlibrary*.png`。 |
+| PS-04 | 手动上下移、指定序号与自动排序 | `reorder`, `move_mod`, `move_mod_to`, `auto_sort` | PARTIAL | 服务层与 UI 自动排序、上下移可用；指定序号和自动排序预览/撤销未完整实现。 |
+| PS-05 | 导入与导出播放集 | `export`, `import` | PASS | `tests/games_playsets.rs`、`tests/ui_three_pages.rs`；本地 Mod 排除统计已修。 |
+| PS-06 | 缺路径与非 ASCII 标注、路径修复不搬内容 | `mods::repair`, `apply_single_repair_to_descriptor` | PARTIAL | 核心修复与测试通过；正式 UI 按钮和对话框未完整接入。 |
+| PS-07 | 保存冲突、坏 JSON、替换失败保留原文件与备份 | `atomic_write`, `games::loadfile` | PASS | `tests/games_playsets.rs`；`fs_util::replace_file_windows` 修复 1175 偶发失败并连续复测。 |
+| MOD-01 | 本地 Mod 合并扫描、来源、版本、封面与警告 | `mods::scan_mods` | PASS | 真实数据 7 游戏扫描；`evidence/qa/real-data-probe.md`；`after-modlibrary.png` 显示真实缩略图与详情。 |
+| MOD-02 | 打开本地目录、Steam 页面、工坊详情与安装状态 | `page_mod_library`, `workshop` | PARTIAL | 打开目录、工坊页面、加入播放集、快捷启停已接；真实 Steam 下载状态与翻译未实现。 |
+| WS-01 | 工坊浏览、搜索、筛选、排序、详情与依赖 | `workshop::online::{browse,detail,comments,changelog}`, `src/ui/pages/workshop/**` | PASS | 本地扫描、缓存、六档排序、依赖树与详情；`tests/workshop_studio_ui.rs` 7/7。联机浏览、搜索、详情、依赖、评论与更新日志由 `tests/workshop_live.rs` 独立 smoke 实测通过（CS1 与 V3 在线 + 断网缓存回落）。 |
+| WS-02 | 缓存封面与元数据、离线回落 | `workshop::load_cached_workshop_items`, `refresh_workshop_page` | PASS | 真实缓存扫描与合并；`tests/steam_workshop.rs` 13/13；curl 手动代理已接并脱敏。 |
+| WS-03 | Steamworks 订阅、取消订阅与下载状态回流 | `workshop::subscription::{status,subscribe,unsubscribe}`, `--steam-host workshop_*` | PARTIAL | 短命宿主已接通 Steamworks：CS1（app 255710）实机读回 `stateBits=5`（已订阅+已安装）。真实订阅/取消订阅写入与下载状态回流**未执行**（会改用户账号状态）；V3 取接口路径已修但未复测。旧的 `workshop-actions.json` 本地队列已从代码中移除，页面直接调用 Steamworks 宿主并按读回状态显示订阅、安装、等待与下载。 |
+| STUDIO-01 | 按游戏创建本地 Mod 草稿与描述符 | `mod_studio::create_draft`, `page_mod_studio_real` | PASS | 真实创建 legacy 与 metadata 草稿；`tests/workshop_studio_ui.rs`、`tests/dlc_studio.rs`。 |
+| STUDIO-02 | 编辑草稿、标签、可见性、描述与 YouTube | `save_draft`, `StudioUi` 表单 | PARTIAL | 名称、版本、支持版本、标签、描述、YouTube、可见性保存回读可用；多语言、附件和截图完整编辑未实现。 |
+| STUDIO-03 | 绑定工坊条目与发布字段预览 | `bind_workshop_id`, `preview_publish` | PASS | 本地 sidecar 绑定与发布载荷预览可用；`tests/workshop_studio_ui.rs`。 |
+| STUDIO-04 | 打包与真实发布 | `package_draft`, `mod_studio::publish::{build_request,publish_draft_to_steam}` | PARTIAL | ZIP 打包到 data root/exports 可用；真实 Steam 发布已接通 `--steam-host workshop_publish` 短命宿主（CreateItem → StartItemUpdate → 元数据 → SubmitItemUpdate → 多语言二次提交），创作页带二次确认后调用，成功后回写本地工坊 ID。**实机发布未执行**：需要明确授权的测试条目，回归用例只覆盖载荷构建、拒绝路径与宿主失败回报。 |
+| DLC-01 | 本地 DLC 扫描与元数据 | `dlc::scan_dlc` | PASS | 真实 DLC 26、8、31、18 等计数见真实数据探针；`tests/dlc_studio.rs`。封面与联网简介未完整实现。 |
+| DLC-02 | 已拥有、未拥有、未知与 Steam 离线表现 | `DlcEntry` | PARTIAL | 本地状态、未知所有权与离线只读展示可用；Steam 在线拥有权未接。 |
+| DLC-03 | DLC 开关并同步加载文件、重开读回 | `dlc::set_dlc_enabled` | PASS | 真实数据副本中 CK3、V3、Stellaris、HOI4 通过；`evidence/qa/real-copy-write.json`。 |
+| DLC-04 | DLC 补丁应用与恢复 | `dlc::apply_patch`, `restore_patch` | NOT_IMPLEMENTED | 后端明确 Unsupported，页面只读展示补丁状态。 |
+| SAVE-01 | 按游戏定位存档并两段式摘要 | `saves::scan_saves`, `saves::container` | PASS | 真实数据探针覆盖多游戏存档；`tests/saves_achievements_crash.rs` 覆盖容器解析。 |
+| SAVE-02 | 存档备份到独立 data root 与配额提示 | `saves::backup` | PASS | `tests/saves_achievements_crash.rs`；UI 双栏备份页。 |
+| SAVE-03 | 恢复副本、移入回收区、清理旧与孤儿备份 | `saves::{restore,trash,cleanup}` | PASS | `tests/saves_achievements_crash.rs`；UI 有动作。 |
+| SAVE-04 | 继续游戏与恢复后启动 | `launch_active_with(true)`, Home 继续按钮 | PARTIAL | 继续按钮传 `--continuelastsave` 并连接保存状态；真实继续游戏内验证 NOT_RUN。 |
+| ACH-01 | 本地化成就名、描述与图标 | `achievements::load_achievements` | PASS | 真实本地化 218、298、226、152 等；`tests/saves_achievements_crash.rs`。 |
+| ACH-02 | 解锁状态、时间、全球比例、筛选搜索 | `achievements::steamworks`, `achievements::steam_cache` | PASS | 短命宿主进程实机读回真实 Steam 客户端数据：CS1 135/22、V3 152/27、CK3 218/55，含解锁时间与全球比例，缓存路径一致；`tests/achievements_steam.rs`（真实数据为 `#[ignore]` 独立 smoke）+ fixture 单测。页面级 GUI 交互未实测（无可交互桌面）。 |
+| CRASH-01 | 日志定位、候选 Mod 关联与多候选证据 | `crash::analyze_crashes` | PARTIAL | 真实日志扫描与候选发现可用，`tests/saves_achievements_crash.rs`；候选跳转和事件日志未实现。 |
+| DIAG-01 | 日志、缓存、网络、启动耗时与脱敏报告 | `diagnostics::collect` | PASS | `tests/diagnostics.rs`；`evidence/qa/settings-mcp-diagnostics.json`；UI `evidence/screenshots/history/v3/v3-diagnostics.png`。实时性能和缓存清理未实现。 |
+| SET-01 | 语言、紧凑列表、代理与更新日志等 UI | `settings::{load,save}`, `Route::Settings` | PARTIAL | 常用开关与代理地址保存可用；主题、背景、翻译等大量字段仍只读或部分无消费者。 |
+| SET-02 | 持久化与凭据脱敏 | `SettingsStore`, `effective_proxy` | PASS | `tests/settings_mcp_diagnostics.rs`、`tests/runtime_integration_fixes.rs`；代理透传并脱敏。 |
+| ACC-01 | 账号入口、本地会话边界与清除 marker | `accounts::status` | PARTIAL | 本地边界与 Steam 本地账号提示可用；Paradox 登录和 DPAPI 会话未实现。 |
+| MCP-01 | 客户端配置、密钥管理、只读与读写模式 | `mcp`, `pdxnext-mcp` | PASS | `evidence/qa/mcp-smoke.json`；错误密钥、禁用、审计、明文密钥不外泄。 |
+| MCP-02 | 工具清单、授权拒绝与调用记录 | `handle_request` | PASS | 9 只读、22 授权工具、白名单写、审计落盘；每密钥能力和有效期未实现。 |
+| UPD-01 | Windows x64 Release、每用户、自选目录、卸载保留数据 | `installer/**`, `scripts/build-installer.ps1` | PARTIAL | 默认每用户与非 ASCII 自定义目录覆盖安装 PASS；每机器安装因 UAC 未跑。 |
+| UPD-02 | 更新清单、SHA-256 与隔离测试更新 | `updates::{check,verify,stage_update}` | PARTIAL | 本地 manifest、校验、错哈希拒绝 PASS；退出后自动替换消费者与正式发布渠道未实现。 |
+| UI-01 | 完整导航、真实页面、空态、加载与错误 | `src/ui/**` | PASS | 主页、游戏库、播放集、Mod 库、工坊、创作、DLC、存档、成就、诊断、设置均有真实页面；截图见 `ACCEPTANCE.md`。 |
+| UI-02 | 紧凑视觉、真实图片、窄窗、键盘与 DPI | `src/ui/**` | PARTIAL | 默认、窄窗、键盘和真实图片已验证；中英切换、IME 与高 DPI 未逐项完成；单一 36 DIP 窗口栏与 Windows 外壳行为未实机复测。 |
+| UI-03 | 单一 36 DIP 自绘窗口栏、Windows 外壳行为与 DPI | `src/ui/shell/**` | NOT_RUN | 规范：单一 36 DIP 窗口栏，全路由使用统一不透明 `TOPBAR`；无独立顶栏、路由页名与全局游戏选择器，左侧固定品牌。折叠键位于侧栏首行且展开/折叠两态均可点击；首页原画仅在顶栏下、侧栏右的内容容器内按实际宽高填充、居中并裁剪。拖动/双击/右键系统菜单/四边缩放/边缘贴靠/Win11 Snap Layouts/DWM 圆角投影/置顶/关闭悬停红待完整实机验收（100%/150%/200%）。 |
+| QA-01 | 回归测试、真实数据只读与写入验收 | `cargo test --locked`, 独立脚本 | PASS | `evidence/logs/test/integration-test-final.log` 全绿；真实探针 COMPLETE；可逆 HOI4 写入 PASS。 |
+| QA-02 | 同机 WinUI 与 Rust Release 帧级性能对照 | `scripts/perf-bench.ps1` | NOT_RUN | `evidence/perf/results.md`：`PERF_RESULT=UNKNOWN`，无 PresentMon，未采集帧或滚动 p95。 |
+| QA-03 | Release 无参数实机启动、逐页导航与打包 smoke | Release 与 installer | PARTIAL | 窗口级导航、创建播放集、搜索、滚动、安装烟测通过；GUI subsystem 验证只弹应用窗口。真实游戏进程与游戏内验证未跑。 |
+
+## 游戏 × 能力矩阵
+
+本机真实只读证据：`evidence/qa/real-data-probe.md`，7 游戏、6 数据域、`PROBE_RESULT=COMPLETE`。
+
+| 游戏 | 支持等级与格式 | Mods | 工坊 | DLC | 存档 | 成就 | 日志/崩溃 | 读写验收 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Cities: Skylines | LaunchOnly | 0 | 85 | 0 | 0 | 0 | 0 | PASS：核心层拒绝播放集写入，文件未变 |
+| Cities: Skylines II | Full / playset_config_v1 | 9 | 0 | 0 | 8 | 0 | 58 | PASS：隔离副本播放集读写重开 |
+| Crusader Kings III | Full / dlc_load_v0 | 386 | 370 | 26 | 4 | 218 | 16 | PASS：隔离副本播放集与 DLC 读写重开 |
+| Europa Universalis V | Full / playsets.json v2，本机未安装 | 0 | 22 | 4 | 27 | 87 | 28 | PARTIAL：只读发现与数据探针，未做副本写 |
+| Hearts of Iron IV | Full / dlc_load_v0 | 79 | 78 | 8 | 0 | 298 | 0 | PASS：隔离副本与真实可逆写入 |
+| Stellaris | Full / dlc_load_v0 | 312 | 307 | 31 | 27 | 226 | 19 | PASS：隔离副本播放集与 DLC 读写重开 |
+| Victoria 3 | Full / content_load_v1_1 | 73 | 72 | 18 | 20 | 152 | 61 | PASS：隔离副本播放集与 DLC 读写重开 |
+
+EU4、Imperator、Millennia、AoW4、Prison Architect 在本机未安装，仅有通用适配器与基线代码路径，不标实机 PASS。未登记但带 `launcher-settings.json` 的游戏按 Unsupported 降级显示。
+
+## 明确缺口清单
+
+| 缺口 | 状态 | 当前入口与边界 |
+| --- | --- | --- |
+| Steamworks 订阅写入、取消订阅与下载状态回流 | NOT_RUN | 订阅**状态读回**已实机通过（CS1 `stateBits=5`）；订阅/取消订阅写入会改用户账号状态，本轮未执行。页面已直接调用 Steamworks 宿主，旧的 `workshop-actions.json` 本地队列已删除。 |
+| 真实 Steam Mod 发布与更新 | NOT_RUN | 发布链路已接通 `--steam-host workshop_publish` 短命宿主，创作页二次确认后调用并回写工坊 ID；**实机写入未执行**，需要明确授权的测试条目。`mod_studio::publish_draft` 仍是显式拒绝的无人值守入口。 |
+| 成就页面级 GUI 交互与降级路径实测 | NOT_RUN | 真实解锁时间与全球比例已由宿主实机读回（CS1 135/22、V3 152/27、CK3 218/55）；本机会话无可交互桌面，页面搜索/筛选/切游戏/滚动/窄窗与 Steam 未运行、未登录、无数据三条降级路径未实测。 |
+| DLC 补丁应用与恢复 | NOT_IMPLEMENTED | 后端只读检测，页面展示状态但不写游戏目录。 |
+| Paradox 账号登录、续期与 DPAPI 会话 | NOT_IMPLEMENTED | 账号页只给本地边界与 Steam 提示。 |
+| 更新暂存退出后自动替换 | NOT_IMPLEMENTED | 清单、下载、校验、暂存、隔离安装已实现，无退出后消费者。 |
+| 每机器安装与正式发布渠道 | NOT_RUN | 需 UAC 与真实发布环境；本地 smoke 不覆盖。 |
+| 真实游戏进程启动与游戏内加载验证 | NOT_RUN | 未启动任何真实游戏，只验证计划与可逆配置写读回。 |
+| WinUI 与 Rust 帧级性能对照 | NOT_RUN | 无 PresentMon 和可比帧口径，诚实 UNKNOWN。 |
+| 中文输入法、高 DPI 与英文逐页验收 | NOT_RUN | 截图和键盘验收覆盖默认与窄窗；这些场景未在最终轮逐项采集。 |
+
+本文件按当前工作树和证据真实状态维护。后续若补齐任一缺口，需同时更新本矩阵与 `ACCEPTANCE.md`，不得只改 UI 文案。

@@ -1,0 +1,7 @@
+l_simp_chinese:
+ ACHIEVEMENT_first_achievement:0 "初试锋芒"
+ ACHIEVEMENT_DESC_first_achievement:1 "完成你的第一步。"
+ ACHIEVEMENT_second_achievement:0 "梅开二度"
+ ACHIEVEMENT_DESC_second_achievement:1 "再次完成目标。"
+ ACHIEVEMENT_secret_achievement:0 "隐藏成就"
+ ACHIEVEMENT_DESC_secret_achievement:1 "秘密条件。"

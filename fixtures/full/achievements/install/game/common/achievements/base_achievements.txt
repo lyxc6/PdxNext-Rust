@@ -1,0 +1,27 @@
+# Sample achievements for local discovery tests.
+first_achievement = {
+	id = 1
+	possible = {
+		is_ironman = yes
+	}
+	happened = {
+		has_country_flag = first
+	}
+}
+
+second_achievement = {
+	id = 2
+	possible = { }
+	happened = {
+		has_country_flag = second
+	}
+}
+
+secret_achievement = {
+	id = 3
+	hidden = yes
+	possible = { }
+	happened = {
+		has_country_flag = secret
+	}
+}

@@ -1,0 +1,38 @@
+# Build output
+/target
+/target-*/
+/dist
+/installer/payload
+/installer/target
+
+# Local application data and developer artifacts
+/.demo-user
+/.dev-data
+/.test-data-*
+/local-artifacts/
+/local-data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Runtime evidence and personal data (kept local, never published)
+/evidence/
+/settings.json
+/mcp-calls.jsonl
+/playsets.json
+*.pdb
+*.dmp
+*.log
+*.err
+
+# Personal OS / editor state
+/.codex/
+/.idea/
+/.vscode/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini

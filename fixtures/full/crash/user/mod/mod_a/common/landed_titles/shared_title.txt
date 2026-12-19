@@ -1,0 +1,3 @@
+shared_title = {
+	# Alpha Mod definition.
+}

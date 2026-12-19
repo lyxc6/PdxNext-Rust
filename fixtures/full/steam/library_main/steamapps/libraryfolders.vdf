@@ -1,0 +1,20 @@
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Steam\\library_main"
+		"label"		""
+		"contentid"		"111"
+		"totalsize"		"0"
+		"apps"
+		{
+			"1158310"		"123456789"
+		}
+	}
+	"1"
+	{
+		"path"		"C:\\Steam\\library_extra"
+		"label"		"Extra"
+	}
+	"2"		"D:\\LegacySteam"
+}

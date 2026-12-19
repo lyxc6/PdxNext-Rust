@@ -1,0 +1,3 @@
+shared_effect = {
+	# Beta Mod overrides the same effect.
+}

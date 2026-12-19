@@ -1,0 +1,131 @@
+use super::render_browse::gallery_text_height;
+use super::render_shared::{changelog_page_targets, compact_count, subscription_state_summary, workshop_state_label};
+use crate::contracts::WorkshopItem;
+use crate::ui::theme;
+use crate::ui::shared::Lang;
+use crate::workshop::subscription::SubscriptionState;
+
+fn item() -> WorkshopItem {
+    WorkshopItem {
+        app_id: 255710,
+        id: "42".to_string(),
+        title: "Item".to_string(),
+        creator: String::new(),
+        description: String::new(),
+        preview_url: String::new(),
+        preview_path: None,
+        views: 0,
+        subscriptions: 0,
+        favorited: 0,
+        vote_score: 0,
+        created: 0,
+        updated: 0,
+        tags: Vec::new(),
+        source: String::new(),
+        installed: true,
+        local_path: None,
+        update_available: true,
+        dependency_ids: Vec::new(),
+    }
+}
+
+fn state(
+    subscribed: bool,
+    installed: bool,
+    needs_update: bool,
+    downloading: bool,
+    download_pending: bool,
+    disabled_locally: bool,
+) -> SubscriptionState {
+    SubscriptionState {
+        subscribed,
+        installed,
+        needs_update,
+        downloading,
+        download_pending,
+        disabled_locally,
+    }
+}
+
+#[test]
+fn steam_state_is_shown_with_download_before_subscription() {
+    let item = item();
+    assert_eq!(
+        workshop_state_label(None, &item, Lang::Zh),
+        Some("有更新")
+    );
+    assert_eq!(
+        workshop_state_label(Some(state(true, true, true, true, true, false)), &item, Lang::Zh),
+        Some("下载中")
+    );
+    assert_eq!(
+        workshop_state_label(Some(state(true, true, false, false, true, false)), &item, Lang::Zh),
+        Some("下载中")
+    );
+    assert_eq!(
+        workshop_state_label(Some(state(true, true, true, false, false, false)), &item, Lang::Zh),
+        Some("有更新")
+    );
+    assert_eq!(
+        workshop_state_label(Some(state(true, true, false, false, false, false)), &item, Lang::Zh),
+        Some("已订阅")
+    );
+    assert_eq!(
+        workshop_state_label(Some(state(false, true, false, false, false, false)), &item, Lang::Zh),
+        Some("已安装")
+    );
+    assert_eq!(
+        workshop_state_label(Some(state(false, false, false, false, false, false)), &item, Lang::Zh),
+        None
+    );
+    assert_eq!(
+        workshop_state_label(Some(state(true, true, false, false, false, true)), &item, Lang::Zh),
+        Some("Steam 中已停用")
+    );
+}
+
+#[test]
+fn the_detail_summary_lists_every_steam_flag() {
+    assert_eq!(
+        subscription_state_summary(state(true, true, true, true, true, true), Lang::Zh),
+        "已订阅 · 已安装 · 下载中 · 等待下载 · 需要更新 · Steam 中已停用"
+    );
+    assert_eq!(
+        subscription_state_summary(state(false, false, false, false, false, false), Lang::Zh),
+        "未订阅"
+    );
+    assert_eq!(
+        subscription_state_summary(state(false, true, false, false, false, true), Lang::En),
+        "Installed · Disabled in Steam"
+    );
+}
+
+#[test]
+fn compact_counts_stay_short() {
+    assert_eq!(compact_count(0), "0");
+    assert_eq!(compact_count(999), "999");
+    assert_eq!(compact_count(1_500), "1.5k");
+    assert_eq!(compact_count(2_400_000), "2.4M");
+}
+
+#[test]
+fn the_text_block_under_a_cover_follows_the_density() {
+    let compact = theme::Typography::resolve("compact", 0, 100, theme::FONT_UI);
+    let standard = theme::Typography::resolve("standard", 0, 100, theme::FONT_UI);
+    let loose = theme::Typography::resolve("loose", 0, 100, theme::FONT_UI);
+
+    assert!(gallery_text_height(&compact) < gallery_text_height(&standard));
+    assert!(gallery_text_height(&standard) < gallery_text_height(&loose));
+    assert_eq!(standard.line_height, 36.0);
+    assert_eq!(compact.line_height, 30.0);
+    assert_eq!(loose.line_height, 44.0);
+}
+
+#[test]
+fn changelog_paging_offers_a_next_page_only_after_a_full_page() {
+    assert_eq!(changelog_page_targets(1, 10, false), (None, Some(2)));
+    assert_eq!(changelog_page_targets(1, 4, false), (None, None));
+    assert_eq!(changelog_page_targets(3, 10, false), (Some(2), Some(4)));
+    assert_eq!(changelog_page_targets(2, 3, false), (Some(1), None));
+    assert_eq!(changelog_page_targets(2, 10, true), (None, None));
+}

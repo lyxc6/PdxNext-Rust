@@ -1,0 +1,26 @@
+"AppState"
+{
+	"appid"		"1158310"
+	"Universe"		"1"
+	"name"		"Crusader Kings III"
+	"StateFlags"		"4"
+	"installdir"		"Crusader Kings III"
+	"LastOwner"		"76561198370719182"
+	"SizeOnDisk"		"123456789"
+	"buildid"		"12345678"
+	"DisabledDLC"		"2071470,999999"
+	"InstalledDepots"
+	{
+		"1158311"
+		{
+			"manifest"		"100"
+			"size"		"1000"
+		}
+		"2071471"
+		{
+			"manifest"		"222"
+			"size"		"630473793"
+			"dlcappid"		"2071470"
+		}
+	}
+}

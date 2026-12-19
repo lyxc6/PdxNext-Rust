@@ -1,0 +1,274 @@
+use super::prelude::*;
+use super::model::*;
+
+impl AppView {
+    pub(super) fn home_news_row(&mut self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+        let visible: Vec<home_news::NewsSlot> = NEWS_SLOTS
+            .into_iter()
+            .filter(|slot| !self.home_news.feed.for_slot(*slot).is_empty())
+            .collect();
+        if visible.is_empty() {
+            return div().into_any_element();
+        }
+        let horizontal_pad = if self.narrow { 16.0 } else { 32.0 };
+        let available = (self.home_news.viewport_width - horizontal_pad * 2.0).max(240.0);
+        // Three cards need 967 DIP; drop to two or one instead of
+        // overflowing the content area when the sidebar is expanded.
+        let max_slots = if self.narrow || available < 720.0 {
+            1
+        } else if available < 967.0 {
+            2
+        } else {
+            3
+        };
+        let visible: Vec<home_news::NewsSlot> = visible.into_iter().take(max_slots).collect();
+
+        self.start_home_carousel(cx);
+        let motion_resolution = motion::resolution(
+            &self.settings.ui_motion,
+            self.prefs.reduced_motion || cx.reduce_motion(),
+        );
+        let body_size = self.typography.body();
+        let mut row = div()
+            .id("home-news-row")
+            .w_full()
+            .max_w(px(if self.narrow { 620.0 } else { 986.0 }))
+            .flex()
+            .flex_row()
+            .items_start()
+            .justify_center()
+            .gap(px(if self.narrow { 8.0 } else { 12.0 }))
+            .pb(px(48.0));
+
+        for slot in visible {
+            let index = news_slot_index(slot);
+            let cards = self.home_news.feed.for_slot(slot);
+            let card_index = self.home_news.indices[index].min(cards.len() - 1);
+            self.home_news.indices[index] = card_index;
+            let hovered = self.home_news.hovered[index];
+            let card = cards[card_index].clone();
+
+            let mut card_div = div()
+                .id(format!("home-news-card-{index}-{card_index}"))
+                .relative()
+                .w(px(news_card_width(slot, self.narrow)))
+                .h(px(NEWS_CARD_HEIGHT))
+                .flex_shrink_0()
+                .bg(gpui::rgba(0x0E1014B8))
+                .overflow_hidden()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(gpui::rgba(0x00000000))
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if this.home_news.hovered[index] != *hovered {
+                        this.home_news.hovered[index] = *hovered;
+                        cx.notify();
+                    }
+                }));
+
+            if let Some(path) = card.image_path.clone() {
+                // The real Braze art stays the row background; a bottom
+                // gradient keeps the overlaid title and body readable.
+                card_div = card_div
+                    .child(
+                        img(path)
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .h_full()
+                            .bg(gpui::linear_gradient(
+                                0.0,
+                                gpui::linear_color_stop(gpui::rgba(0x00000000), 0.0),
+                                gpui::linear_color_stop(gpui::rgba(0x000000B8), 1.0),
+                            )),
+                    );
+            }
+            if !card.title.trim().is_empty() || !card.body.trim().is_empty() {
+                let mut text_block = div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .px_3()
+                    .pb(px(if cards.len() > 1 { 26.0 } else { 12.0 }))
+                    .flex()
+                    .flex_col()
+                    .gap_1();
+                if !card.title.trim().is_empty() {
+                    text_block = text_block.child(
+                        Label::new(card.title.clone())
+                            .font_family(self.typography.font_family.clone())
+                            .text_color(gpui::rgb(theme::TEXT()))
+                            .text_size(px(body_size))
+                            .font_semibold()
+                            .whitespace_nowrap()
+                            .text_ellipsis(),
+                    );
+                }
+                if !card.body.trim().is_empty() {
+                    text_block = text_block.child(
+                        Label::new(card.body.clone())
+                            .font_family(self.typography.font_family.clone())
+                            .text_color(gpui::rgb(theme::MUTED()))
+                            .text_size(px(self.typography.helper()))
+                            .whitespace_nowrap()
+                            .text_ellipsis(),
+                    );
+                }
+                card_div = card_div.child(text_block);
+            }
+            if cards.len() > 1 {
+                card_div = card_div.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(20.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(4.0))
+                        .child(
+                            Label::new(
+                                (0..cards.len())
+                                    .map(|i| if i == card_index { "●" } else { "○" })
+                                    .collect::<String>(),
+                            )
+                            .text_color(gpui::rgb(theme::MUTED()))
+                            .text_size(px(10.0)),
+                        ),
+                );
+            }
+            let clickable = card.can_open() && is_http_url(card.link.as_deref().unwrap_or_default());
+            let open_url = card.link.clone().unwrap_or_default();
+            card_div = card_div
+                .aria_label(if clickable {
+                    pick(lang, "打开公告", "Open announcement")
+                } else {
+                    pick(lang, "公告", "Announcement")
+                });
+            if clickable {
+                card_div = card_div
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .cursor_pointer()
+                    .tab_index(0)
+                    .focus_visible(|style| style.border_color(gpui::rgb(theme::ACCENT_HOVER())))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(error) = open_news_link(&open_url) {
+                            this.notify_toast(error.to_string(), Tone::Red, cx);
+                        }
+                    }));
+            } else {
+                card_div = card_div.role(gpui_kit::accesskit::Role::Label);
+            }
+            let mut slot_div = card_div;
+            if cards.len() > 1 {
+                let previous_index = index;
+                slot_div = slot_div.child(
+                    div()
+                        .id(format!("home-news-prev-{index}"))
+                        .role(gpui_kit::accesskit::Role::Button)
+                        .aria_label(pick(lang, "上一条公告", "Previous announcement"))
+                        .tab_index(0)
+                        .absolute()
+                        .left(px(8.0))
+                        .top(px((NEWS_CARD_HEIGHT - 40.0) / 2.0))
+                        .h(px(40.0))
+                        .w(px(36.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(gpui::rgba(0x00000000))
+                        .opacity(if hovered { 1.0 } else { 0.0 })
+                        .cursor_pointer()
+                        .focus_visible(|style| {
+                            style
+                                .opacity(1.0)
+                                .border_color(gpui::rgb(theme::ACCENT_HOVER()))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let count = this.home_news.feed.for_slot(NEWS_SLOTS[previous_index]).len();
+                            if count > 0 {
+                                this.home_news.indices[previous_index] =
+                                    (this.home_news.indices[previous_index] + count - 1) % count;
+                                cx.notify();
+                            }
+                        }))
+                        .child(
+                            Label::new("‹")
+                                .text_color(gpui::rgb(theme::TEXT()))
+                                .text_size(px(18.0)),
+                        ),
+                );
+                let next_index = index;
+                slot_div = slot_div.child(
+                    div()
+                        .id(format!("home-news-next-{index}"))
+                        .role(gpui_kit::accesskit::Role::Button)
+                        .aria_label(pick(lang, "下一条公告", "Next announcement"))
+                        .tab_index(0)
+                        .absolute()
+                        .right(px(8.0))
+                        .top(px((NEWS_CARD_HEIGHT - 40.0) / 2.0))
+                        .h(px(40.0))
+                        .w(px(36.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(gpui::rgba(0x00000000))
+                        .opacity(if hovered { 1.0 } else { 0.0 })
+                        .cursor_pointer()
+                        .focus_visible(|style| {
+                            style
+                                .opacity(1.0)
+                                .border_color(gpui::rgb(theme::ACCENT_HOVER()))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let count = this.home_news.feed.for_slot(NEWS_SLOTS[next_index]).len();
+                            if count > 0 {
+                                this.home_news.indices[next_index] =
+                                    (this.home_news.indices[next_index] + 1) % count;
+                                cx.notify();
+                            }
+                        }))
+                        .child(
+                            Label::new("›")
+                                .text_color(gpui::rgb(theme::TEXT()))
+                                .text_size(px(18.0)),
+                        ),
+                );
+            }
+            let news_motion = motion::MotionSpec::preset(motion::MotionPreset::Quick)
+                .resolve(motion_resolution);
+            if news_motion.is_static() {
+                row = row.child(slot_div);
+            } else {
+                row = row.child(slot_div.with_animation(
+                    format!(
+                        "home-news-in-{index}-{card_index}-{}",
+                        self.home_news.generation
+                    ),
+                    gpui::Animation::new(news_motion.total()),
+                    move |this, raw| this.opacity(news_motion.opacity(raw)),
+                ));
+            }
+        }
+        row.into_any_element()
+    }
+}

@@ -1,0 +1,5 @@
+{
+  "enabled_mods": ["mod/mod_a_a.mod", "mod/mod_a_b.mod"],
+  "disabled_dlcs": [],
+  "unknown_key": "preserved"
+}

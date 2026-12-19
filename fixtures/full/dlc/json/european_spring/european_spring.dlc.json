@@ -1,0 +1,9 @@
+{
+  "name": "d010_sacred_sites",
+  "pops_id": "eu5_d010",
+  "steam_id": 3450999,
+  "hidden": false,
+  "description": {
+    "en": "Flat EU5-style descriptor fixture."
+  }
+}

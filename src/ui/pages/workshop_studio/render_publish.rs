@@ -1,0 +1,167 @@
+use std::path::PathBuf;
+use gpui_kit::component::input::{Input, InputState, Textarea};
+use gpui_kit::component::{ActiveTheme as _};
+use gpui_kit::*;
+use crate::contracts::*;
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use crate::ui::shell::AppView;
+use super::super::*;
+use super::actions_edit::visibility_label;
+use super::state::studio_control_height;
+use crate::ui::theme;
+impl AppView {
+    pub(super) fn studio_description_editor(&self, cx: &App) -> Div {
+        let lang = self.lang;
+        let typography = theme::typography();
+        let description = pick(lang, "描述", "Description");
+        let value = self.studio_ui.description_input.read(cx).value();
+        let is_empty = value.trim().is_empty();
+        let height = px(116.0);
+        studio_row()
+            .items_start()
+            .child(
+                studio_field(description, cx)
+                    .w(px(204.0))
+                    .max_w(relative(1.))
+                    .flex_grow(1.0)
+                    .child(
+                        Textarea::new(&self.studio_ui.description_input)
+                            .aria_label(description)
+                            .w_full()
+                            .h(height),
+                    ),
+            )
+            .child(
+                studio_field(pick(lang, "描述预览", "Description preview"), cx)
+                    .w(px(204.0))
+                    .max_w(relative(1.))
+                    .flex_grow(1.0)
+                    .child(
+                        div()
+                            .h(height)
+                            .w_full()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .overflow_y_scrollbar()
+                            .px_3()
+                            .py_2()
+                            .text_size(px(typography.body()))
+                            .text_color(if is_empty {
+                                cx.theme().muted_foreground
+                            } else {
+                                cx.theme().foreground
+                            })
+                            .child(if is_empty {
+                                SharedString::from(pick(lang, "尚未填写描述", "No description yet"))
+                            } else {
+                                value
+                            }),
+                    ),
+            )
+    }
+}
+
+pub(super) fn studio_publish_preview(preview: &PublishPreview, lang: Lang, cx: &App) -> Div {
+    let typography = theme::typography();
+    let (status, color) = if preview.can_publish {
+        (pick(lang, "校验通过", "Valid"), cx.theme().muted_foreground)
+    } else {
+        (pick(lang, "存在阻塞", "Blocked"), cx.theme().danger)
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .text_size(px(typography.body()))
+                .child(div().font_semibold().min_w_0().child(preview.title.clone()))
+                .child(div().text_color(color).child(status))
+                .child(
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(visibility_label(&preview.visibility, lang)),
+                )
+                .child(
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(if lang == Lang::Zh {
+                            format!(
+                                "{} 个资源 · {} 个附件",
+                                preview.asset_count, preview.attachment_count
+                            )
+                        } else {
+                            format!(
+                                "Assets {} · Attachments {}",
+                                preview.asset_count, preview.attachment_count
+                            )
+                        }),
+                ),
+        )
+        .children(preview.warnings.iter().map(|warning| {
+            div()
+                .text_size(px(typography.body()))
+                .text_color(cx.theme().warning)
+                .child(warning.clone())
+        }))
+        .child(
+            div()
+                .w_full()
+                .max_h(px(200.0))
+                .rounded_md()
+                .border_1()
+                .border_color(cx.theme().border)
+                .overflow_y_scrollbar()
+                .p_2()
+                .font_family(typography.mono())
+                .text_size(px(typography.helper()))
+                .child(preview.payload_json.clone()),
+        )
+}
+
+pub(super) fn draft_picture_path(draft: &ModDraft) -> Option<PathBuf> {
+    let picture = draft.picture.as_deref()?.trim();
+    if picture.is_empty() {
+        return None;
+    }
+    let raw = std::path::Path::new(picture);
+    let candidates = if raw.is_absolute() {
+        vec![raw.to_path_buf()]
+    } else {
+        vec![draft.path.join(raw), draft.path.join(".metadata").join(raw)]
+    };
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+pub(super) fn studio_input_field(
+    label: &'static str,
+    input: &Entity<InputState>,
+    width: f32,
+    cx: &App,
+) -> Div {
+    studio_field(label, cx)
+        .w(px(width))
+        .max_w(relative(1.))
+        .flex_grow(1.0)
+        .child(Input::new(input).aria_label(label).w_full().h(px(studio_control_height())))
+}
+
+pub(super) fn studio_field(label: &'static str, cx: &App) -> Div {
+    let typography = theme::typography();
+    div().min_w_0().flex().flex_col().gap_1().child(
+        div()
+            .text_size(px(typography.helper()))
+            .text_color(cx.theme().muted_foreground)
+            .child(label),
+    )
+}
+
+pub(super) fn studio_row() -> Div {
+    div().w_full().flex().flex_wrap().items_end().gap_2()
+}

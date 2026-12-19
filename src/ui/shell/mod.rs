@@ -1,0 +1,17 @@
+//! Product shell: routing, sidebar, window chrome, async actions and overlays.
+
+mod actions;
+mod home;
+mod init;
+mod render;
+mod routes;
+mod shared;
+mod state;
+mod window;
+
+pub(crate) use routes::game_monogram;
+pub use state::{
+    AppView, DiagnosticsTab, LibraryFilter, LoadState, ModFilter, ModSort,
+    PendingConfirmAction, PlaysetAction,
+};
+pub(crate) use window::open_product_window;
