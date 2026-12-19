@@ -12,14 +12,16 @@ use crate::preview;
 
 pub fn clean(context: &Context, apply: bool) -> Result<(), String> {
     let state = preview::State::load(context);
-    let mut protected = vec![
-        state.current.clone().unwrap_or_default(),
-        state.previous.clone().unwrap_or_default(),
-    ];
-    protected.extend(running_previews());
-    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-
     let preview_dir = context.preview_dir();
+    // Full paths of previews that must survive: current, previous (last good)
+    // and anything currently running.
+    let mut protected: Vec<std::path::PathBuf> = [state.current.clone(), state.previous.clone()]
+        .into_iter()
+        .flatten()
+        .map(|name| preview_dir.join(name))
+        .collect();
+    protected.extend(running_previews().iter().map(|name| preview_dir.join(name.as_str())));
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&preview_dir) {
         let mut previews: Vec<_> = entries
             .filter_map(Result::ok)

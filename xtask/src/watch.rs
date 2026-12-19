@@ -40,7 +40,8 @@ pub fn watch(context: &Context, settings: WatchSettings) -> Result<(), String> {
     let mut current_process: Option<std::process::Child> = None;
     let debounce = Duration::from_secs(settings.debounce_secs);
     println!(
-        "xtask: watching src, tests and xtask/src; rebuilding after {debounce_secs}s of quiet"
+        "xtask: watching src, tests and xtask/src; rebuilding after {}s of quiet",
+        settings.debounce_secs
     );
 
     // Build once up front so a fresh checkout starts from a working preview.
@@ -92,7 +93,7 @@ fn rebuild(
         }
     };
     if !settings.start_preview {
-        preview::State::save(context, state);
+        preview::save(context, state);
         return Ok(running);
     }
     // Stop the old preview only after the new build is published, then start
@@ -110,13 +111,13 @@ fn rebuild(
     match preview::start(&exe, settings.data_root.as_deref(), &settings.app_args) {
         Ok(child) => {
             preview::confirm(state);
-            preview::State::save(context, state);
+            preview::save(context, state);
             Ok(Some(child))
         }
         Err(error) => {
             println!("xtask: start failed, rolling back: {error}");
             let _ = preview::rollback(state);
-            preview::State::save(context, state);
+            preview::save(context, state);
             Ok(running)
         }
     }

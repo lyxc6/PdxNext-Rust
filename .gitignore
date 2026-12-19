@@ -4,6 +4,7 @@
 /dist
 /installer/payload
 /installer/target
+/xtask/target
 
 # Local application data and developer artifacts
 /.demo-user

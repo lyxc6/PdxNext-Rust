@@ -197,7 +197,7 @@ fn main() -> ExitCode {
             Command::Rollback => {
                 let mut state = preview::State::load(&context);
                 preview::rollback(&mut state).and_then(|()| {
-                    preview::State::save(&context, &state);
+                    preview::save(&context, &state);
                     Ok(())
                 })
             }
@@ -225,7 +225,7 @@ fn run_once(
         let exe = preview::publish(context, &mut state)?;
         let _child = preview::start(&exe, data_root, app_args)?;
         preview::confirm(&mut state);
-        preview::State::save(context, &state);
+        preview::save(context, &state);
         Ok(())
     })
 }

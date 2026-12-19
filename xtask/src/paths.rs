@@ -245,9 +245,3 @@ fn date_from_days(days: i64) -> (i64, u32, u32) {
 pub fn child_exited(child: &mut Child) -> bool {
     matches!(child.try_wait(), Ok(Some(_)))
 }
-
-
-#[allow(dead_code)]
-fn _uses_io(mut reader: impl Read, mut writer: impl Write) {
-    let _ = std::io::copy(&mut reader, &mut writer);
-}
