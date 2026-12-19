@@ -167,10 +167,10 @@
 
 ## 产物与提交
 
-- Release 可执行文件：`G:\Work\PdxNext-Rust\target\release\pdxnext-rust.exe`
-- MCP 可执行文件：`G:\Work\PdxNext-Rust\target\release\pdxnext-mcp.exe`
-- 安装包：`G:\Work\PdxNext-Rust\dist\installer\PdxNext-Setup-0.1.0.exe`
-- 更新清单：`G:\Work\PdxNext-Rust\dist\installer\update.json`
+- Release 可执行文件：`仓库根\target\release\pdxnext-rust.exe`
+- MCP 可执行文件：`仓库根\target\release\pdxnext-mcp.exe`
+- 安装包：`仓库根\dist\installer\PdxNext-Setup-0.1.0.exe`
+- 更新清单：`仓库根\dist\installer\update.json`
 - Git 提交号：见 `git rev-parse HEAD`（最终提交后填入）。
 
 启动命令：

@@ -1,0 +1,58 @@
+name: Windows CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check-test-build:
+    name: Check, test and build (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            xtask/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'Cargo.toml', 'xtask/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Check all targets
+        run: cargo check -j 2 --locked --all-targets
+
+      - name: Check xtask
+        run: cargo check -j 2 --locked --manifest-path xtask/Cargo.toml
+
+      - name: Run tests
+        run: cargo test -j 2 --locked
+
+      - name: Build release binaries
+        run: cargo build -j 2 --release --locked --bins
+
+      - name: Smoke test MCP binary help
+        run: .\target\release\pdxnext-mcp.exe --help
+        shell: pwsh

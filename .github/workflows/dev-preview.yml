@@ -1,0 +1,75 @@
+name: Dev Preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or SHA to preview
+        required: false
+        default: dev
+  schedule:
+    - cron: "30 18 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-preview
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  preview:
+    name: Build dev preview (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout selected ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || 'dev' }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            xtask/target
+          key: ${{ runner.os }}-dev-${{ hashFiles('**/Cargo.lock', 'Cargo.toml', 'xtask/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-dev-
+
+      - name: Check
+        run: cargo check -j 2 --locked --all-targets
+
+      - name: Build release app and MCP binaries
+        run: cargo build -j 2 --release --locked --bins
+
+      - name: Assemble portable preview folder
+        shell: pwsh
+        run: |
+          $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
+          $out = "dist/dev-preview/PdxNext-$stamp"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item target/release/pdxnext-rust.exe $out/
+          Copy-Item target/release/pdxnext-mcp.exe $out/
+          Copy-Item README.md $out/
+          Copy-Item src/assets/pdxnext.ico $out/
+          $hash = (Get-FileHash "$out/pdxnext-rust.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "app_sha256=$hash" | Out-File "$out/SHA256SUMS.txt" -Encoding utf8
+          "stamp=$stamp" | Out-File "$out/BUILD-INFO.txt" -Encoding utf8
+
+      - name: Upload preview artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdxnext-dev-preview
+          path: dist/dev-preview/
+          retention-days: 14
+          if-no-files-found: error

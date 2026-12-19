@@ -50,7 +50,19 @@ fn install_result_is_only_consumed_once() {
     assert!(!first.0);
     assert_eq!(first.1, "installer exit code 5");
     assert!(take_install_result(&dir).is_none());
-    assert!(dir.join("updates").join("last-install-shown.txt").is_file());
+    // Consumption is recorded in the store (`update_results.consumed_at`),
+    // not by renaming the legacy file to `last-install-shown.txt`.
+    let store = pdxnext_rust::store::Store::open(&dir).unwrap();
+    let consumed: i64 = store
+        .raw_connection()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM update_results WHERE consumed_at IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(consumed, 1);
     let _ = fs::remove_dir_all(dir);
 }
 

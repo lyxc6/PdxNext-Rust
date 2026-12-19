@@ -1,6 +1,6 @@
 # PdxNext-Rust 全功能验收矩阵
 
-计时起点：2026-12-18 03:49（Asia/Hong_Kong）。基线：`G:/Work/paradox启动器` @ `bf01e13f62cc70bd2c10e77f84d3f08729a8e96f`（1.4.10）。
+计时起点：2026-12-18 03:49（Asia/Hong_Kong）。基线：`旧 WinUI 仓库` @ `bf01e13f62cc70bd2c10e77f84d3f08729a8e96f`（1.4.10）。
 
 状态口径：
 

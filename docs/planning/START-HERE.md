@@ -2,9 +2,9 @@
 
 启动和续接前在模型选择器选一个**非 GPT** 模型（禁止 GPT 直连、别名、转发或回退）。
 
-在 G:/Work/PdxNext-Rust 的 Codex 对话中发送下列文字。有正在写这个目录的团队时，把消息发给该团队接续。
+在 仓库根 的 Codex 对话中发送下列文字。有正在写这个目录的团队时，把消息发给该团队接续。
 
-> 现在开始实施 **现有 PdxNext 全功能重写**。工作目录是 G:/Work/PdxNext-Rust，先读 `../../AGENTS.md`、`IMPLEMENTATION-PLAN.md` 和 `../design/UI-SPEC.md`。旧项目 G:/Work/paradox启动器 是只读功能基线。根据现有源码、导航、测试和发布记录列出全部用户工作流与游戏支持矩阵，然后按矩阵实现完整产品。
+> 现在开始实施 **现有 PdxNext 全功能重写**。工作目录是 仓库根，先读 `../../AGENTS.md`、`IMPLEMENTATION-PLAN.md` 和 `../design/UI-SPEC.md`。旧项目 旧 WinUI 仓库 是只读功能基线。根据现有源码、导航、测试和发布记录列出全部用户工作流与游戏支持矩阵，然后按矩阵实现完整产品。
 >
 > 遵守 AGENTS.md 的执行模型硬性规则。所有执行对话和子 agent 仅使用非 GPT 模型，派发及重试显式指定模型，禁止 GPT 和 GPT 回退。模型不可用时报告阻塞。
 >

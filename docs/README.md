@@ -10,4 +10,4 @@
 
 历史证据、截图与命令日志集中在 [../evidence/README.md](../evidence/README.md)。
 
-本文档中的 `evidence/...`、`src/...`、`target/...` 等路径均相对仓库根 `G:/Work/PdxNext-Rust`。
+本文档中的 `evidence/...`、`src/...`、`target/...` 等路径均相对仓库根 `仓库根`。

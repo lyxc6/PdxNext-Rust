@@ -4,7 +4,7 @@
 
 从零交付新的 Windows x64 PdxNext，使用 Rust + GPUI Kit，重做 UI 和信息架构。目标是保留现有 PdxNext 的完整用户能力，包括各支持游戏已具备的不同能力。新应用从真实游戏库和本机游戏文件初始化，使用独立的数据根、存储和设置。旧 PdxNext 的界面、应用数据库和偏好设置没有迁移要求。无参数启动进入完整应用，扫描已安装游戏；未发现游戏时提供正式空态。
 
-只读参考仓库 G:/Work/paradox启动器，已核对的基线是 `main` 的 `bf01e13f62cc70bd2c10e77f84d3f08729a8e96f`，CHANGELOG 顶部版本为 1.4.10。以该提交的实际入口和行为为准。依次勾对 README、导航及子页面、应用与 Core 实现、版本变更和回归自检。README 中的支持游戏和已知限制存在历史描述，`KnownGames.cs`、`GameCatalog.cs`、页面入口及测试优先。`G:/Work/paradox启动器/docs/DATA-FORMATS.md`、`G:/Work/paradox启动器/docs/AUTO-SORT.md`、`G:/Work/paradox启动器/docs/MCP.md`、`G:/Work/paradox启动器/docs/INSTALLER.md` 用来核对 I/O 和边界。
+只读参考仓库 旧 WinUI 仓库，已核对的基线是 `main` 的 `bf01e13f62cc70bd2c10e77f84d3f08729a8e96f`，CHANGELOG 顶部版本为 1.4.10。以该提交的实际入口和行为为准。依次勾对 README、导航及子页面、应用与 Core 实现、版本变更和回归自检。README 中的支持游戏和已知限制存在历史描述，`KnownGames.cs`、`GameCatalog.cs`、页面入口及测试优先。`旧 WinUI 仓库/docs/DATA-FORMATS.md`、`旧 WinUI 仓库/docs/AUTO-SORT.md`、`旧 WinUI 仓库/docs/MCP.md`、`旧 WinUI 仓库/docs/INSTALLER.md` 用来核对 I/O 和边界。
 
 现存 Rust 代码是 HOI4 列表和持久化原型。开工保留已有源文件、构建记录和 fixture 作为出发点。当前 Cargo 锁定情况以实际工作区为准，先运行现有构建以免框架升级吞掉实现时间。保留 demo 入口给回归测试。产品入口以完整导航和真实工作流验收。
 

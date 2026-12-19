@@ -519,7 +519,7 @@ try {
             windowsBuild = [System.Environment]::OSVersion.VersionString
             display = Get-Monitors
             presentMon = $presentMon
-            baselineBudgets = 'G:\Work\paradox启动器\scripts\perf-budgets.json'
+            baselineBudgets = if ($env:PDXNEXT_LEGACY_REPO) { Join-Path $env:PDXNEXT_LEGACY_REPO 'scripts\perf-budgets.json' } else { $null }
         }
         configuration = [ordered]@{
             runsPerApp = $Runs

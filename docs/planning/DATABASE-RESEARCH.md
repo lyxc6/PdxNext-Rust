@@ -1,6 +1,6 @@
 # 统一存储研究与新旧映射
 
-> 负责人：数据库线。只读参考仓库 `G:/Work/paradox启动器`（基线 `main`，CHANGELOG 顶部 1.4.10）。
+> 负责人：数据库线。只读参考仓库 `旧 WinUI 仓库`（基线 `main`，CHANGELOG 顶部 1.4.10）。
 > 本文只记录源码证据、旧版存储事实和新版映射；实现见 `src/store/`。
 > 本机执行模型核对：非 GPT 模型（SubQ Savant 1.4 Free，provider `opencode-go`），未使用 GPT 回退。
 
@@ -100,7 +100,7 @@ journal_mode=delete、page_size=4096；`mcp_calls` 8 行、`mcp_change_plans` 6 
   只读打开（`SqliteConnection.OpenReadOnly`），绝不因读取阻塞官方启动器写入。
 - 表：`mods`、`playsets`、`playsets_mods`、`playsets_dlcs`、`key_value_pairs`、
   `mods_dependencies`、`dlc`、`metadata_relationships`、`ugc`、`transient_ownership`、
-  `knex_migrations`（`G:/Work/paradox启动器/docs/DATA-FORMATS.md` 第 4 节）。
+  `knex_migrations`（`旧 WinUI 仓库/docs/DATA-FORMATS.md` 第 4 节）。
 - 新版只读它来发现游戏与现有播放集，写回仍走游戏自己的加载文件；绝不改官方库。
 
 ## 3. 当前 Rust 仓库的持久化清单（迁移输入）

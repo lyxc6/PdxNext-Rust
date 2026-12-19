@@ -1,0 +1,129 @@
+name: Draft Release Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to package (e.g. v0.1.0)
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: Build Inno installer and portable ZIP, create draft release
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe not found after install" }
+          "ISCC=$iscc" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "ISCC=$iscc" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            xtask/target
+          key: ${{ runner.os }}-release-${{ hashFiles('**/Cargo.lock', 'Cargo.toml', 'xtask/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-release-
+
+      - name: Check and test
+        run: |
+          cargo check -j 2 --locked --all-targets
+          cargo test -j 2 --locked --lib
+
+      - name: Build release binaries
+        run: cargo build -j 2 --release --locked --bins
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          if ([string]::IsNullOrWhiteSpace($version)) { $version = '0.1.0' }
+          "version=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          "tag=$tag" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $root = (Get-Location).Path
+          $payload = Join-Path $root 'target\release\pdxnext-rust.exe'
+          $outDir = Join-Path $root 'dist\release'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+              Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw 'ISCC.exe not found' }
+          & $iscc "installer\inno\PdxNext.iss.base" "/DAppVersion=$version" "/DRepoRoot=$root" "/DPayload=$payload" "/DOutputDir=$outDir"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Get-ChildItem $outDir | Format-Table Name,Length
+
+      - name: Assemble portable ZIP
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $portable = "dist\portable\PdxNext-$version-portable"
+          New-Item -ItemType Directory -Force -Path $portable | Out-Null
+          Copy-Item target\release\pdxnext-rust.exe $portable\
+          Copy-Item target\release\pdxnext-mcp.exe $portable\
+          Copy-Item README.md $portable\
+          $zip = "dist\release\PdxNext-$version-portable-win64.zip"
+          if (Test-Path $zip) { Remove-Item -Force $zip }
+          Compress-Archive -Path "$portable\*" -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Format-Table FullName,Length
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist\release -File -Include *.exe,*.zip -Recurse
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($f.Name)"
+          }
+          $lines | Out-File dist\release\SHA256SUMS.txt -Encoding ascii
+
+      - name: Create draft release (never published automatically)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $files = @(Get-ChildItem dist\release -File -Include *.exe,*.zip,SHA256SUMS.txt -Recurse | ForEach-Object { $_.FullName })
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --draft --generate-notes --title "PdxNext-Rust $tag"
+          }
