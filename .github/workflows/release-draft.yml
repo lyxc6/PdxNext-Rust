@@ -7,11 +7,24 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to package (e.g. v0.1.0)
+        description: Existing tag to package (e.g. v0.1.0); the tag must already exist
         required: true
+      draft_name:
+        description: Optional draft title override (never publishes)
+        required: false
+        default: ""
+
+# A manual run packages an EXISTING tag. The version is read from the checked
+# out source, so a tag that disagrees with Cargo.toml fails instead of shipping
+# mislabelled files.
+run-name: Draft release packages (${{ github.event.inputs.tag || github.ref_name }})
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-draft-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -26,6 +39,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 1
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -33,14 +47,26 @@ jobs:
       - name: Install Inno Setup
         shell: pwsh
         run: |
-          choco install innosetup --no-progress -y
+          $existing = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $existing) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed with exit code $LASTEXITCODE" }
+          }
           $iscc = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (-not $iscc) { throw "ISCC.exe not found after install" }
           "INSTALLER_ISCC=$iscc" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           Split-Path -Parent $iscc | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          Write-Host "ISCC=$iscc"
 
       - name: Cache cargo registry and target
         uses: actions/cache@v4
@@ -55,49 +81,109 @@ jobs:
             ${{ runner.os }}-release-
 
       - name: Check and test
+        shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           cargo check -j 2 --locked --all-targets
+          if ($LASTEXITCODE -ne 0) { throw "cargo check failed with exit code $LASTEXITCODE" }
           cargo test -j 2 --locked --lib
+          if ($LASTEXITCODE -ne 0) { throw "cargo test --lib failed with exit code $LASTEXITCODE" }
           cargo test -j 2 --locked --manifest-path xtask/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "cargo test xtask failed with exit code $LASTEXITCODE" }
 
       - name: Resolve version
         id: version
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
-          $version = $tag.TrimStart('v')
-          if ([string]::IsNullOrWhiteSpace($version)) { $version = '0.1.0' }
-          "version=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          $ErrorActionPreference = 'Stop'
+          $tag = [string]$env:RELEASE_TAG
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$') {
+            throw "Release tags must look like v<semver>; got '$tag'"
+          }
+          $tagVersion = $tag.Substring(1)
+          $crateVersion = $null
+          $inPackage = $false
+          foreach ($line in [IO.File]::ReadAllLines((Join-Path (Get-Location) 'Cargo.toml'))) {
+            $t = $line.Trim()
+            if ($t.StartsWith('[')) { $inPackage = ($t -eq '[package]'); continue }
+            if (-not $inPackage) { continue }
+            if ($t -match '^version\s*=\s*"([^"]+)"') { $crateVersion = $Matches[1]; break }
+          }
+          if (-not $crateVersion) { throw 'Cargo.toml [package] version not found' }
+          if ($tagVersion -ne $crateVersion) {
+            throw "Tag '$tag' does not match Cargo.toml version '$crateVersion'; bump Cargo.toml before tagging"
+          }
+          "version=$crateVersion" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
           "tag=$tag" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          Write-Host "Packaging version $crateVersion from tag $tag"
 
       - name: Package installer, portable ZIP and update manifest
         shell: pwsh
-        run: cargo xtask package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo xtask package
+          if ($LASTEXITCODE -ne 0) { throw "cargo xtask package failed with exit code $LASTEXITCODE" }
 
       - name: Show packaged artifacts
         shell: pwsh
-        run: Get-ChildItem dist\installer | Format-Table Name,Length
+        run: Get-ChildItem dist\installer -File | Sort-Object Name | Format-Table Name,Length
 
       - name: Checksums
         shell: pwsh
         run: |
-          $files = Get-ChildItem dist\installer -File -Include *.exe,*.zip -Recurse
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ steps.version.outputs.version }}"
+          $files = @(
+            Join-Path (Get-Location) "dist\installer\PdxNext-Setup-$version.exe"
+            Join-Path (Get-Location) "dist\installer\PdxNext-Portable-$version.zip"
+          )
+          foreach ($f in $files) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing packaged artifact: $f" }
+          }
           $lines = foreach ($f in $files) {
+            $item = Get-Item -LiteralPath $f
             $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$h  $($f.Name)"
+            "$h  $($item.Name)"
           }
           $lines | Out-File dist\installer\SHA256SUMS.txt -Encoding ascii
+
+      - name: Verify packaged artifacts and update manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ steps.version.outputs.version }}"
+          pwsh -NoProfile -NonInteractive -File scripts\ci\Verify-ReleaseArtifacts.ps1 -Version $version
+          if ($LASTEXITCODE -ne 0) { throw "Release artifact verification failed with exit code $LASTEXITCODE" }
 
       - name: Create draft release (never published automatically)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          DRAFT_NAME: ${{ github.event.inputs.draft_name }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          $tag = "${{ steps.version.outputs.tag }}"
-          $files = @(Get-ChildItem dist\installer -File -Include *.exe,*.zip,update.json,SHA256SUMS.txt -Recurse | ForEach-Object { $_.FullName })
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
+          $ErrorActionPreference = 'Stop'
+          $tag = [string]$env:RELEASE_TAG
+          $files = @(
+            (Join-Path (Get-Location) 'dist\installer\update.json')
+            (Join-Path (Get-Location) 'dist\installer\SHA256SUMS.txt')
+          ) + @(Get-ChildItem dist\installer -File -Include *.exe,*.zip -Recurse | ForEach-Object { $_.FullName })
+          foreach ($f in $files) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Draft upload file missing: $f" }
+          }
+          $existing = gh release view $tag --json isDraft,isPrerelease,assets --jq '{isDraft: .isDraft, isPrerelease: .isPrerelease, assets: [.assets[].name]}' 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existing) {
+            $state = $existing | ConvertFrom-Json
+            if (-not $state.isDraft) {
+              throw "Release $tag is already published; this workflow only updates draft releases."
+            }
             gh release upload $tag @files --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
           } else {
-            gh release create $tag @files --draft --generate-notes --title "PdxNext-Rust $tag"
+            $title = [string]$env:DRAFT_NAME
+            if ([string]::IsNullOrWhiteSpace($title)) { $title = "PdxNext-Rust $tag" }
+            gh release create $tag @files --draft --generate-notes --title $title
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
           }

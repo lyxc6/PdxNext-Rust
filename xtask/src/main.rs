@@ -79,8 +79,8 @@ Commands (run in the order given):
   build      cargo build (debug) through the shared build lock
   run        build, publish a preview and start it once
   rollback   repoint the preview to the previous good build
-  clean      list stale preview builds and cargo caches (dry run)
-  clean --apply         remove them (keeps the running and last good preview)
+  clean      list stale preview builds (dry run; preview dir only)
+  clean --apply         remove them (keeps running, pending and rollback previews)
   test       cargo test through the shared build lock
   package    delegate to the installer workstream (xtask/src/package.rs)
   release    cargo build --release through the shared build lock
@@ -92,6 +92,9 @@ Options:
   --debounce <secs>   watch/dev idle delay before rebuilding (default 30)
   --jobs <n>          cargo parallelism (default 2)
   -h, --help          show this help
+
+A dev/watch/run session takes an exclusive lock (local-artifacts/xtask/dev.lock)
+and every cargo call waits for the shared build lock (local-artifacts/xtask/build.lock).
 ";
 
 struct Options {
@@ -194,13 +197,7 @@ fn main() -> ExitCode {
             Command::Test => build::test(&context),
             Command::Release => build::release(&context),
             Command::Run => run_once(&context, data_root.as_deref(), &options.app_args),
-            Command::Rollback => {
-                let mut state = preview::State::load(&context);
-                preview::rollback(&mut state).and_then(|()| {
-                    preview::save(&context, &state);
-                    Ok(())
-                })
-            }
+            Command::Rollback => rollback_once(&context),
             Command::Clean => clean::clean(&context, options.clean_apply),
             Command::Package => package::package(&context),
         };
@@ -213,19 +210,62 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Build, publish and start one preview; save the state only on success.
+/// Repoint the preview at the last good build after checking that it is still
+/// installed, and persist the swap at most once.
+fn rollback_once(context: &paths::Context) -> Result<(), String> {
+    let _session = paths::dev_lock(context)?
+        .ok_or_else(|| "another dev/watch/run session is active; rollback refused".to_string())?;
+    let mut state = preview::State::load(context);
+    preview::rollback_installed(context, &mut state)?;
+    preview::save(context, &state)
+}
+
+/// Build, publish and start one preview. The new build is promoted only after
+/// the process survived the startup grace period and the state was saved; any
+/// failure keeps the previous good preview as current and rollback target.
 fn run_once(
     context: &paths::Context,
     data_root: Option<&str>,
     app_args: &[String],
 ) -> Result<(), String> {
+    let _session = paths::dev_lock(context)?
+        .ok_or_else(|| "another dev/watch/run session is active; run refused".to_string())?;
     paths::build_lock(context, || {
-        build::cargo_unlocked(context, &["build"], "cargo build")?;
+        build::build_unlocked(context)?;
         let mut state = preview::State::load(context);
         let exe = preview::publish(context, &mut state)?;
-        let _child = preview::start(&exe, data_root, app_args)?;
-        preview::confirm(&mut state);
-        preview::save(context, &state);
+        let mut child = match preview::start(&exe, data_root, app_args) {
+            Ok(child) => child,
+            Err(error) => {
+                let discarded = preview::discard_pending(&mut state);
+                println!(
+                    "xtask: start failed, keeping the current preview: {error}{}",
+                    discarded
+                        .map(|name| format!(" (discarded pending {name})"))
+                        .unwrap_or_default()
+                );
+                return Err(error);
+            }
+        };
+        if let Err(error) = preview::await_startup(&mut child, preview::STARTUP_GRACE) {
+            let _ = child.kill();
+            let _ = child.wait();
+            preview::discard_pending(&mut state);
+            return Err(format!(
+                "start failed, keeping the current preview: {error}"
+            ));
+        }
+        if let Err(error) = preview::commit_pending(&mut state, |candidate| {
+            preview::save(context, candidate)
+        }) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("could not record the new preview: {error}"));
+        }
+        println!(
+            "xtask: preview {} is now current",
+            state.current.as_deref().unwrap_or("?")
+        );
         Ok(())
     })
 }

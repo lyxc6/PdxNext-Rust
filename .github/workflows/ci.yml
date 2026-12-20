@@ -47,6 +47,12 @@ jobs:
       - name: Check xtask
         run: cargo check -j 2 --locked --manifest-path xtask/Cargo.toml
 
+      - name: Test CI workflow contracts
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -NonInteractive -File scripts\ci\Test-CiWorkflows.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Workflow contract tests failed with exit code $LASTEXITCODE" }
+
       - name: Run tests
         run: cargo test -j 2 --locked
 
@@ -54,5 +60,8 @@ jobs:
         run: cargo build -j 2 --release --locked --bins
 
       - name: Smoke test MCP binary help
-        run: .\target\release\pdxnext-mcp.exe --help
         shell: pwsh
+        run: |
+          $help = & .\target\release\pdxnext-mcp.exe --help
+          if ($LASTEXITCODE -ne 0) { throw "pdxnext-mcp.exe --help failed with exit code $LASTEXITCODE" }
+          if (($help -join "`n") -notmatch 'pdxnext-mcp') { throw "pdxnext-mcp.exe --help produced unexpected output" }

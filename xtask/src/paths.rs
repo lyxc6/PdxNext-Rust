@@ -55,6 +55,12 @@ impl Context {
         self.artifacts_dir().join("xtask").join("build.lock")
     }
 
+    /// Held for a whole `dev`/`watch`/`run` session so two drivers never share
+    /// the preview state or restart each other's process.
+    pub fn dev_lock_file(&self) -> PathBuf {
+        self.artifacts_dir().join("xtask").join("dev.lock")
+    }
+
     /// Built executable for the profile in use.
     pub fn app_exe(&self) -> PathBuf {
         let profile = if self.release { "release" } else { "debug" };
@@ -73,70 +79,156 @@ impl Context {
 
 
 /// One cargo build at a time across every agent and terminal sharing this
-/// checkout (an OS file lock) plus this process (a mutex for threads).
+/// checkout (an OS file lock) plus this process (a mutex for threads). The OS
+/// lock waits instead of failing, so the mainline and xtask take turns.
 pub fn build_lock(context: &Context, run: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     static LOCAL: Mutex<()> = Mutex::new(());
     let _local = LOCAL.lock().unwrap_or_else(|poison| poison.into_inner());
-    let path = context.lock_file();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| format!("lock dir: {error}"))?;
-    }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&path)
-        .map_err(|error| format!("open {}: {error}", path.display()))?;
-    let _os_lock = OsFileLock::exclusive(&file)?;
+    let _os_lock = OsFileLock::exclusive(&context.lock_file())?;
     run()
 }
 
-struct OsFileLock<'a> {
-    file: &'a std::fs::File,
+/// Exclusive driver lock for one `dev`/`watch`/`run` session.
+///
+/// The lock is an OS byte-range lock on `local-artifacts/xtask/dev.lock`, so a
+/// crashed session's lock is released by Windows and a leftover file never
+/// blocks the next session. `dev_lock` returning `Ok(None)` means another
+/// live process in this checkout is already driving the preview. The marker
+/// file is left in place (it is rewritten by the next session); only the OS
+/// lock is released when the handle closes.
+pub struct DevLock {
+    _lock: OsFileLock,
 }
 
-impl<'a> OsFileLock<'a> {
-    fn exclusive(file: &'a std::fs::File) -> Result<Self, String> {
-        #[cfg(windows)]
-        {
-            use std::os::windows::io::AsRawHandle;
-            use windows_sys::Win32::Storage::FileSystem::LockFileEx;
-            let handle = std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(file.as_raw_handle() as usize);
-            let mut overlapped = unsafe { std::mem::zeroed() };
-            let ok = unsafe {
-                LockFileEx(
-                    handle,
-                    windows_sys::Win32::Storage::FileSystem::LOCKFILE_EXCLUSIVE_LOCK,
-                    0,
-                    1,
-                    0,
-                    &mut overlapped,
-                )
-            };
-            if ok == 0 {
-                return Err("another xtask build holds the lock".to_string());
-            }
+pub fn dev_lock(context: &Context) -> Result<Option<DevLock>, String> {
+    let path = context.dev_lock_file();
+    let Some(lock) = OsFileLock::try_exclusive(&path)? else {
+        let holder = std::fs::read_to_string(&path).unwrap_or_default();
+        println!(
+            "xtask: another dev/watch/run session is active ({}); refusing to race it",
+            holder.trim()
+        );
+        return Ok(None);
+    };
+    {
+        use std::io::Write;
+        let mut file = lock.file();
+        let _ = file.set_len(0);
+        let _ = writeln!(file, "pid {}", std::process::id());
+    }
+    println!("xtask: dev session lock {}", path.display());
+    Ok(Some(DevLock { _lock: lock }))
+}
+
+/// An open file holding an exclusive OS lock. The file handle stays alive for
+/// as long as the lock is held, and is closed (releasing the lock) on drop.
+struct OsFileLock {
+    file: std::fs::File,
+}
+
+impl OsFileLock {
+    fn open(path: &Path) -> Result<std::fs::File, String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| format!("lock dir: {error}"))?;
         }
-        #[cfg(not(windows))]
-        {
-            let _ = file;
-        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(|error| format!("open {}: {error}", path.display()))
+    }
+
+    /// Blocks until the exclusive lock is held by this process.
+    fn exclusive(path: &Path) -> Result<Self, String> {
+        let file = Self::open(path)?;
+        let file = lock_blocking(file, path)?;
         Ok(Self { file })
     }
-}
 
-impl Drop for OsFileLock<'_> {
-    fn drop(&mut self) {
-        #[cfg(windows)]
-        {
-            use std::os::windows::io::AsRawHandle;
-            use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
-            let handle = std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(self.file.as_raw_handle() as usize);
-            let mut overlapped = unsafe { std::mem::zeroed() };
-            unsafe { UnlockFileEx(handle, 0, 1, 0, &mut overlapped) };
+    /// Takes the lock if it is free; `Ok(None)` when another live process owns
+    /// it. Used for the per-checkout dev session lock.
+    fn try_exclusive(path: &Path) -> Result<Option<Self>, String> {
+        let file = Self::open(path)?;
+        match lock_try(file, path)? {
+            Some(file) => Ok(Some(Self { file })),
+            None => Ok(None),
         }
     }
+
+    fn file(&self) -> &std::fs::File {
+        &self.file
+    }
+}
+
+impl Drop for OsFileLock {
+    fn drop(&mut self) {
+        // Closing the handle below also releases the lock, so no explicit
+        // unlock is needed (and an unlock without a matching lock range would
+        // be wrong). The field is dropped right after this function returns.
+    }
+}
+
+/// Locked byte range; one byte is enough to make the lock exclusive.
+const LOCK_BYTES: u32 = 1;
+
+#[cfg(windows)]
+fn lock_blocking(file: std::fs::File, path: &Path) -> Result<std::fs::File, String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK};
+    let handle =
+        std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(file.as_raw_handle() as usize);
+    let mut overlapped = unsafe { std::mem::zeroed() };
+    // Without LOCKFILE_FAIL_IMMEDIATELY this call waits until whichever
+    // process holds the lock releases it, so mainline and xtask take turns.
+    let ok = unsafe { LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, LOCK_BYTES, 0, &mut overlapped) };
+    if ok == 0 {
+        let error = std::io::Error::last_os_error();
+        return Err(format!("lock {}: {error}", path.display()));
+    }
+    Ok(file)
+}
+
+#[cfg(not(windows))]
+fn lock_blocking(file: std::fs::File, _path: &Path) -> Result<std::fs::File, String> {
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn lock_try(file: std::fs::File, path: &Path) -> Result<Option<std::fs::File>, String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
+    };
+    let handle =
+        std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(file.as_raw_handle() as usize);
+    let mut overlapped = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        LockFileEx(
+            handle,
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            LOCK_BYTES,
+            0,
+            &mut overlapped,
+        )
+    };
+    if ok != 0 {
+        return Ok(Some(file));
+    }
+    let error = std::io::Error::last_os_error();
+    // ERROR_LOCK_VIOLATION (33) or ERROR_SHARING_VIOLATION (32): held elsewhere.
+    if matches!(error.raw_os_error(), Some(33) | Some(32)) {
+        Ok(None)
+    } else {
+        Err(format!("lock {}: {error}", path.display()))
+    }
+}
+
+#[cfg(not(windows))]
+fn lock_try(file: std::fs::File, _path: &Path) -> Result<Option<std::fs::File>, String> {
+    Ok(Some(file))
 }
 
 /// Run a child and return its exit status, inheriting stdio.

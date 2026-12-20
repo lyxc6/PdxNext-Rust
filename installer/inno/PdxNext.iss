@@ -14,11 +14,14 @@
 ; when the user explicitly passes /ALLUSERS (or runs Setup from an already
 ; elevated shell); there is no automatic scope dialog and no silent elevation.
 ; Choosing an unwritable directory reports the problem and asks for another
-; folder instead of elevating.
+; folder instead of elevating. Interactive installs show the message and stay on
+; the directory page; silent installs (the updater) exit with an error instead of
+; guessing another folder.
 ;
 ; Legacy protection: the old WinUI product lives in a folder named PdxNext
-; (PdxLauncher.App.exe / unins000.exe). This installer defaults to the
-; independent PdxNext-Rust folder and refuses to install into a WinUI folder.
+; (PdxLauncher.App.exe / unins000.exe) with its own AppId and uninstall entry.
+; This installer has a separate AppId, defaults to the independent
+; PdxNext-Rust folder and refuses to install into a WinUI folder.
 ;
 ; The previous self-contained Rust setup under installer/ is kept as a legacy
 ; fallback and is not built by the default packaging flow.
@@ -36,6 +39,20 @@
   #define OutputDir RepoRoot + "\dist\installer"
 #endif
 
+; Optional test-only compilation (never used by packaging): points the same
+; installer script at a temporary AppId, default directory and registry-free
+; uninstall recording so lifecycle checks cannot touch real HKCU or shortcuts.
+; IsolatedAppGuid and IsolatedDefaultDir must be supplied with /D by the test.
+#ifdef IsolatedVerify
+#ifndef IsolatedAppGuid
+  #error IsolatedAppGuid must be supplied with IsolatedVerify
+#endif
+#ifndef IsolatedDefaultDir
+  #error IsolatedDefaultDir must be supplied with IsolatedVerify
+#endif
+#define IsolatedAppId "{{" + IsolatedAppGuid + "}"
+#endif
+
 #define AppName "PdxNext-Rust"
 #define AppExeName "pdxnext-rust.exe"
 ; Matches SetCurrentProcessExplicitAppUserModelID("PdxNext.Launcher") in src/main.rs.
@@ -43,7 +60,15 @@
 
 [Setup]
 ; Stable AppId keeps Inno upgrades and removals on the same uninstall entry.
+#ifdef IsolatedVerify
+AppId={#IsolatedAppId}
+DefaultDirName={#IsolatedDefaultDir}
+CreateUninstallRegKey=no
+UpdateUninstallLogAppName=no
+#else
 AppId={{8F3C2A54-7B1D-4C0E-9A5E-2D6F0B7C1A93}
+DefaultDirName={autopf}\PdxNext-Rust
+#endif
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
@@ -52,9 +77,12 @@ VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
 VersionInfoProductTextVersion={#AppVersion}
 VersionInfoDescription={#AppName} Setup
-DefaultDirName={autopf}\PdxNext-Rust
 DisableProgramGroupPage=yes
 UsePreviousAppDir=yes
+; Inno's default `auto` hides the directory page once a previous install is
+; detected, so an upgrade could never move to another folder. Keep it visible;
+; UsePreviousAppDir still prefills the previous directory.
+DisableDirPage=no
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=commandline
 ArchitecturesAllowed=x64compatible
@@ -71,7 +99,6 @@ LZMANumBlockThreads=1
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
-DisableDirPage=auto
 DisableReadyPage=no
 
 ; Signing hook: `cargo xtask package` passes /DSignToolName=<name> together with
@@ -92,19 +119,28 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#Payload}"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: ignoreversion
 
+#ifndef IsolatedVerify
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; IconIndex: 0; AppUserModelID: "{#AppUserModelId}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; IconIndex: 0; AppUserModelID: "{#AppUserModelId}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+#endif
 
 [UninstallDelete]
 ; install-mode.txt is written by the Pascal code below, not tracked by [Files].
-; User data under the install directory (per-user `data`) is never listed here.
+; Inno removes its own files, shortcuts and uninstall entry for this AppId.
+; User data under the install directory (per-user `data`) is never listed here,
+; so an uninstall keeps it. The old product's AppId is a different key and is
+; never touched.
 Type: files; Name: "{app}\install-mode.txt"
 
 [Code]
+#ifndef IsolatedVerify
+const
+  IsolatedVerify = False;
+#endif
 const
   LEGACY_UNINSTALL_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\PdxNext-Rust';
 
@@ -274,10 +310,13 @@ end;
 
 procedure RemoveLegacyUninstallEntry(const Dir: String);
 begin
+#ifndef IsolatedVerify
+  if IsolatedVerify then Exit;
   if not LegacyKeyPointsHere(Dir) then Exit;
   RegDeleteKeyIncludingSubkeys(HKCU, LEGACY_UNINSTALL_KEY);
   if IsAdminInstallMode then
     RegDeleteKeyIncludingSubkeys(HKLM, LEGACY_UNINSTALL_KEY);
+#endif
 end;
 
 { --- install directory resolution ---------------------------------------- }
@@ -353,20 +392,26 @@ begin
   Picked := WizardForm.DirEdit.Text;
   if ArgValue('/DIR=') = '' then
   begin
-    { First migration from the legacy self-made per-user Rust installer: only
-      reuse a directory that does not contain the WinUI product or its
-      uninstaller. The old WinUI folder can also contain stray Rust-era
-      markers, so those markers are never sufficient to permit an overwrite. }
-    Picked := '';
-    if RegQueryStringValue(HKCU, LEGACY_UNINSTALL_KEY, 'InstallLocation', Picked) then
+    { A native Inno upgrade already prefilled the previous installation
+      directory (custom directories included). Keep it: the legacy self-made
+      Rust setup may point at an older copy that must not override it. }
+    if not IsOurInstall(Picked) then
     begin
-      if IsLegacyWinUiDir(Picked) or not DirExists(Picked) then
-        Picked := '';
-    end;
-    if Picked = '' then
-    begin
-      if IsOurInstall(ExpandConstant('{localappdata}\Programs\PdxNext')) then
-        Picked := ExpandConstant('{localappdata}\Programs\PdxNext');
+      { First migration from the legacy self-made per-user Rust installer:
+        only reuse a directory that does not contain the WinUI product or its
+        uninstaller. The old WinUI folder can also contain stray Rust-era
+        markers, so those markers are never sufficient to permit an overwrite. }
+      Picked := '';
+      if RegQueryStringValue(HKCU, LEGACY_UNINSTALL_KEY, 'InstallLocation', Picked) then
+      begin
+        if IsLegacyWinUiDir(Picked) or not DirExists(Picked) then
+          Picked := '';
+      end;
+      if Picked = '' then
+      begin
+        if IsOurInstall(ExpandConstant('{localappdata}\Programs\PdxNext')) then
+          Picked := ExpandConstant('{localappdata}\Programs\PdxNext');
+      end;
     end;
     if Picked <> '' then
       WizardForm.DirEdit.Text := Picked;
@@ -412,7 +457,14 @@ begin
   NeedsRestart := False;
   Result := '';
   if not ValidateInstallDir(WizardDirValue, Message) then
+  begin
+    { Returning a non-empty string aborts the install in both modes; the
+      interactive Next button already returned to the directory page, so this
+      only triggers if the target became invalid after leaving that page. }
+    if not WizardSilent then
+      MsgBox(Message, mbError, MB_OK);
     Result := Message;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

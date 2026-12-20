@@ -27,9 +27,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout selected ref
+        id: checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.ref || 'dev' }}
+          fetch-depth: 1
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -52,19 +54,47 @@ jobs:
       - name: Build release app and MCP binaries
         run: cargo build -j 2 --release --locked --bins
 
-      - name: Assemble portable preview folder
+      - name: Test CI workflow contracts
         shell: pwsh
         run: |
-          $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
-          $out = "dist/dev-preview/PdxNext-$stamp"
-          New-Item -ItemType Directory -Force -Path $out | Out-Null
-          Copy-Item target/release/pdxnext-rust.exe $out/
-          Copy-Item target/release/pdxnext-mcp.exe $out/
-          Copy-Item README.md $out/
-          Copy-Item src/assets/pdxnext.ico $out/
-          $hash = (Get-FileHash "$out/pdxnext-rust.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "app_sha256=$hash" | Out-File "$out/SHA256SUMS.txt" -Encoding utf8
-          "stamp=$stamp" | Out-File "$out/BUILD-INFO.txt" -Encoding utf8
+          pwsh -NoProfile -NonInteractive -File scripts\ci\Test-CiWorkflows.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Workflow contract tests failed with exit code $LASTEXITCODE" }
+
+      - name: Assemble portable preview folder
+        id: preview
+        shell: pwsh
+        env:
+          PREVIEW_REF: ${{ github.event.inputs.ref || 'dev' }}
+          PREVIEW_COMMIT: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pwsh -NoProfile -NonInteractive -File scripts\ci\Assemble-DevPreview.ps1 -RepoRoot (Get-Location).Path -OutRoot (Join-Path (Get-Location) 'dist\dev-preview') -Ref $env:PREVIEW_REF -Commit $env:PREVIEW_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw "Preview assembly failed with exit code $LASTEXITCODE" }
+
+      - name: Smoke test assembled preview
+        shell: pwsh
+        env:
+          PREVIEW_DIR: ${{ steps.preview.outputs.preview_dir }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = $env:PREVIEW_DIR
+          if (-not $dir -or -not (Test-Path -LiteralPath $dir -PathType Container)) { throw "Preview folder missing: $dir" }
+          # The preview must ship the sibling MCP helper (looked up next to the app exe).
+          $mcp = Join-Path $dir 'pdxnext-mcp.exe'
+          $app = Join-Path $dir 'pdxnext-rust.exe'
+          if (-not (Test-Path -LiteralPath $mcp -PathType Leaf)) { throw "pdxnext-mcp.exe missing from preview" }
+          if (-not (Test-Path -LiteralPath $app -PathType Leaf)) { throw "pdxnext-rust.exe missing from preview" }
+          $help = & $mcp --help
+          if ($LASTEXITCODE -ne 0) { throw "pdxnext-mcp.exe --help failed with exit code $LASTEXITCODE" }
+          if (($help -join "`n") -notmatch 'pdxnext-mcp') { throw "pdxnext-mcp.exe --help produced unexpected output" }
+          # Every recorded checksum must verify against the assembled files.
+          foreach ($line in [IO.File]::ReadAllLines((Join-Path $dir 'SHA256SUMS.txt'))) {
+            if (-not $line.Trim()) { continue }
+            $hash, $name = $line -split '  ', 2
+            $actual = (Get-FileHash -LiteralPath (Join-Path $dir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $hash) { throw "Checksum mismatch for $name" }
+          }
+          Write-Host "PREVIEW_SMOKE=PASS dir=$dir"
 
       - name: Upload preview artifact
         uses: actions/upload-artifact@v4
