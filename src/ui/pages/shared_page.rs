@@ -492,7 +492,7 @@ pub(crate) fn segmented_choice(
         .border_color(gpui::rgb(theme::BORDER()))
         .bg(gpui::rgb(theme::SURFACE()));
     if fill {
-        group = group.w_full().flex_shrink_1().min_w_0();
+        group = group.w_full().flex_shrink_1().min_w_0().justify_between();
     }
     for (index, (label, checked)) in options.into_iter().enumerate() {
         let mut toggle = KitToggle::new(format!("{id}-{index}"))

@@ -391,8 +391,11 @@ impl AppView {
                             .child(target_control),
                     )
                     .child(
-                        styled_text(pid_text, TextKind::Tiny, theme::TEXT(), false)
-                            .pb(px(8.0)),
+                        div()
+                            .h(px(theme::typography().control_height()))
+                            .flex()
+                            .items_center()
+                            .child(styled_text(pid_text, TextKind::Tiny, theme::TEXT(), false)),
                     ),
             )
             .child(
