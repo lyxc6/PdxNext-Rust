@@ -1,5 +1,6 @@
 //! MCP page entry and shared form primitives.
 
+use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use super::prelude::*;
 use super::state::*;
 use super::service::*;
@@ -223,13 +224,10 @@ pub(super) fn segmented(
     on_pick: impl Fn(&usize, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let on_pick: Rc<dyn Fn(&usize, &mut Window, &mut App)> = Rc::new(on_pick);
-    ToggleGroup::new(id)
-        .single()
-        .segmented()
+    segmented_group(id)
         .children(items.into_iter().enumerate().map(|(index, (item_id, label, selected))| {
-            Toggle::new(format!("{item_id}-{index}"))
+            segment_item(format!("{item_id}-{index}"), selected)
                 .label(label)
-                .checked(selected)
         }))
         .on_click(move |states, window, app| {
             if let Some(index) = states.iter().position(|checked| *checked) {

@@ -8,7 +8,7 @@ pub(super) use std::path::PathBuf;
 pub(super) use std::rc::Rc;
 pub(super) use gpui_kit::prelude::FluentBuilder as _;
 pub(super) use gpui_kit::component::button::{
-    Button, ButtonVariant, ButtonVariants as _, Toggle, ToggleGroup,
+    Button, ButtonVariant, ButtonVariants as _,
 };
 pub(super) use gpui_kit::component::collapsible::Collapsible;
 pub(super) use gpui_kit::component::label::Label;

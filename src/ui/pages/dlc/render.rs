@@ -1,7 +1,8 @@
 //! DLC page rendering.
 
+use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use crate::ui::pages::*;
-use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle, ToggleGroup};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input};
 use gpui_kit::component::{Disableable as _, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -128,18 +129,15 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
         );
     // One exclusive segmented Kit control owns the filter choice.
     toolbar = toolbar.child(
-        ToggleGroup::new("dlc-filters")
-            .single()
-            .segmented()
+        segmented_group("dlc-filters")
             .children(
                 [Filter::All, Filter::Owned, Filter::NotOwned, Filter::Unknown]
                     .into_iter()
                     .enumerate()
                     .map(|(index, filter)| {
-                        Toggle::new(("dlc-filter", index))
+                        segment_item(("dlc-filter", index), page.filter == filter)
                             .label(filter.label(lang))
                             .tooltip(filter.label(lang))
-                            .checked(page.filter == filter)
                     }),
             )
             .on_click(cx.listener(|this, states: &Vec<bool>, _, cx| {

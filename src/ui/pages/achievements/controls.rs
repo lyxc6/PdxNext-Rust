@@ -1,3 +1,4 @@
+use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use super::*;
 use super::header::HeaderData;
 use super::preferences::queue_page_preferences;
@@ -20,9 +21,7 @@ pub(super) fn achievement_controls(
     let filter = &data.filter;
     let typography = theme::typography();
 
-    let filter_group = ToggleGroup::new("achievement-filters")
-        .single()
-        .segmented()
+    let filter_group = segmented_group("achievement-filters")
         .children(
             [
                 (AchievementFilter::All, pick(lang, "全部", "All")),
@@ -36,9 +35,8 @@ pub(super) fn achievement_controls(
             .into_iter()
             .enumerate()
             .map(|(index, (value, label))| {
-                Toggle::new(("achievement-filter", index))
+                segment_item(("achievement-filter", index), *filter == value)
                     .label(label)
-                    .checked(*filter == value)
             }),
         )
         .on_click(cx.listener(|this, states: &Vec<bool>, _, cx| {
@@ -56,9 +54,7 @@ pub(super) fn achievement_controls(
             queue_page_preferences(cx, &next_filter);
         }));
 
-    let view_group = ToggleGroup::new("achievement-view")
-        .single()
-        .segmented()
+    let view_group = segmented_group("achievement-view")
         .children(
             [
                 (AchievementView::List, pick(lang, "列表", "List")),
@@ -67,9 +63,8 @@ pub(super) fn achievement_controls(
             .into_iter()
             .enumerate()
             .map(|(index, (value, label))| {
-                Toggle::new(("achievement-view-toggle", index))
+                segment_item(("achievement-view-toggle", index), value == data.view)
                     .label(label)
-                    .checked(value == data.view)
             }),
         )
         .on_click(cx.listener(|this, states: &Vec<bool>, _, cx| {
@@ -87,9 +82,7 @@ pub(super) fn achievement_controls(
             cx.notify();
         }));
 
-    let wall_scope_group = ToggleGroup::new("achievement-wall-scope")
-        .single()
-        .segmented()
+    let wall_scope_group = segmented_group("achievement-wall-scope")
         .children(
             [
                 (WallScope::Unlocked, pick(lang, "已解锁", "Unlocked")),
@@ -98,9 +91,8 @@ pub(super) fn achievement_controls(
             .into_iter()
             .enumerate()
             .map(|(index, (value, label))| {
-                Toggle::new(("achievement-wall-scope-toggle", index))
+                segment_item(("achievement-wall-scope-toggle", index), value == data.wall_scope)
                     .label(label)
-                    .checked(value == data.wall_scope)
             }),
         )
         .on_click(cx.listener(|this, states: &Vec<bool>, _, cx| {

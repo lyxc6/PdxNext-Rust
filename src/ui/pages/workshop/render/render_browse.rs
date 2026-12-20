@@ -1,3 +1,4 @@
+use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use super::super::super::*;
 use super::super::state::*;
 use super::super::state::Scope;
@@ -340,13 +341,10 @@ impl AppView {
             .into_any_element()
         };
         let scopes = [Scope::Mods, Scope::Collections, Scope::Installed];
-        let scope_buttons = ToggleGroup::new("workshop-scope")
-            .single()
-            .segmented()
+        let scope_buttons = segmented_group("workshop-scope")
             .children(scopes.iter().enumerate().map(|(index, option)| {
-                Toggle::new(format!("workshop-scope-{index}"))
+                segment_item(format!("workshop-scope-{index}"), *option == scope)
                     .label(scope_label(*option, lang))
-                    .checked(*option == scope)
             }))
             .on_click(cx.listener(move |this, states: &Vec<bool>, _, cx| {
                 let Some(index) = states.iter().position(|checked| *checked) else {
@@ -659,10 +657,10 @@ impl AppView {
             let unknown = ui.result.as_ref().map_or(0, |result| result.unknown_update_count);
             root = root.child(
                 div().flex_shrink_0().flex().items_center().gap_2().child(
-                    ToggleGroup::new("workshop-installed-filter".to_string()).single().segmented().children([
-                        Toggle::new("workshop-installed-all".to_string()).label(pick(lang, "全部", "All")).checked(installed == InstalledFilter::All),
-                        Toggle::new("workshop-installed-updates".to_string()).label(format!("{} ({updates})", pick(lang, "有更新", "Updates"))).checked(installed == InstalledFilter::Updates),
-                        Toggle::new("workshop-installed-unknown".to_string()).label(format!("{} ({unknown})", pick(lang, "状态未知", "Unknown"))).checked(installed == InstalledFilter::Unknown),
+                    segmented_group("workshop-installed-filter").children([
+                        segment_item("workshop-installed-all", installed == InstalledFilter::All).label(pick(lang, "全部", "All")),
+                        segment_item("workshop-installed-updates", installed == InstalledFilter::Updates).label(format!("{} ({updates})", pick(lang, "有更新", "Updates"))),
+                        segment_item("workshop-installed-unknown", installed == InstalledFilter::Unknown).label(format!("{} ({unknown})", pick(lang, "状态未知", "Unknown"))),
                     ]).on_click(cx.listener(|this, states: &Vec<bool>, _, cx| {
                         let Some(index) = states.iter().position(|checked| *checked) else { return };
                         this.workshop_ui.installed_filter = match index { 1 => InstalledFilter::Updates, 2 => InstalledFilter::Unknown, _ => InstalledFilter::All };
@@ -763,15 +761,14 @@ impl AppView {
             div().flex().flex_wrap().items_center().gap_2()
                 .child(styled_text(pick(lang, "时间范围", "Time range"), TextKind::Tiny, theme::MUTED(), false))
                 .child(
-                    ToggleGroup::new("workshop-filter-days").single().segmented().children(
+                    segmented_group("workshop-filter-days").children(
                         time_values.iter().enumerate().map(|(index, value)| {
                             let label = match value {
                                 None => pick(lang, "不限", "Any").to_string(),
                                 Some(days) => format!("{days} {}", pick(lang, "天", "days")),
                             };
-                            Toggle::new(format!("workshop-filter-days-{index}"))
+                            segment_item(format!("workshop-filter-days-{index}"), days == *value)
                                 .label(label)
-                                .checked(days == *value)
                         }),
                     ).on_click(cx.listener(move |this, states: &Vec<bool>, _, cx| {
                         let index = states.iter().position(|checked| *checked).unwrap_or(0);

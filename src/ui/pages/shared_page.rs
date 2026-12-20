@@ -56,30 +56,16 @@ impl AppView {
     }
     pub(crate) fn language_chips(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.lang;
-        div()
-            .flex()
-            .flex_row()
-            .gap_2()
-            .child(filter_chip(
-                "lang-zh",
-                "中文",
-                lang == Lang::Zh,
-                cx.listener(|this, _, _, cx| {
-                    if this.lang != Lang::Zh {
-                        this.set_language(Lang::Zh, cx);
-                    }
-                }),
-            ))
-            .child(filter_chip(
-                "lang-en",
-                "English",
-                lang == Lang::En,
-                cx.listener(|this, _, _, cx| {
-                    if this.lang != Lang::En {
-                        this.set_language(Lang::En, cx);
-                    }
-                }),
-            ))
+        segmented_group("language")
+            .child(segment_item("lang-zh", lang == Lang::Zh).label("中文"))
+            .child(segment_item("lang-en", lang == Lang::En).label("English"))
+            .on_click(cx.listener(|this, states: &Vec<bool>, _, cx| {
+                let Some(index) = states.iter().position(|on| *on) else { return };
+                let next = if index == 0 { Lang::Zh } else { Lang::En };
+                if this.lang != next {
+                    this.set_language(next, cx);
+                }
+            }))
             .into_any_element()
     }
 }
@@ -459,29 +445,9 @@ where
 }
 
 
-/// A single-select segmented control built on the official `ToggleGroup`.
-///
-/// The official component paints the hovered (unchecked) segment with the
-/// same `accent` token it uses for the checked state, so hovering one segment
-/// made a second segment look selected. It also uses the soft accent and a
-/// fixed small height. This wrapper keeps the official element (keyboard
-/// focus and single-selection semantics) but paints the checked segment with
-/// the product accent, sizes every segment to the shared control height and
-/// adds horizontal padding so the labels never crowd.
-pub(crate) fn segmented_choice(
-    id: &'static str,
-    options: Vec<(String, bool)>,
-    fill: bool,
-    cx: &mut Context<AppView>,
-    on_pick: impl Fn(&mut AppView, usize, &mut Context<AppView>) + 'static,
-) -> AnyElement {
-    let control_height = theme::typography().control_height();
-    // 1px border plus 2px padding on each side leaves this much for the inner
-    // segments, so the whole control matches `control_height` and lines up
-    // with the search box and refresh button next to it.
-    let item_height = (control_height - 6.0).max(20.0);
-    let weak = cx.weak_entity();
-    let mut group = KitToggleGroup::new(id)
+/// Keep native single selection and focus while sharing the frame across pages.
+pub(crate) fn segmented_group(id: impl Into<ElementId>) -> KitToggleGroup {
+    KitToggleGroup::new(id)
         .segmented()
         .single()
         .flex_shrink_0()
@@ -490,25 +456,41 @@ pub(crate) fn segmented_choice(
         .overflow_hidden()
         .border_1()
         .border_color(gpui::rgb(theme::BORDER()))
-        .bg(gpui::rgb(theme::SURFACE()));
+        .bg(gpui::rgb(theme::SURFACE()))
+}
+
+/// The 1 DIP border and 2 DIP inset on both sides leave 6 DIP for the frame.
+pub(crate) fn segment_item(id: impl Into<ElementId>, checked: bool) -> KitToggle {
+    let height = (theme::typography().control_height() - 6.0).max(20.0);
+    let toggle = KitToggle::new(id)
+        .checked(checked)
+        .h(px(height))
+        .px_3()
+        .flex_shrink_0();
+    // Keep the selected fill distinct from the kit's soft hover color.
+    if checked {
+        toggle.bg(gpui::rgb(theme::ACCENT()))
+    } else {
+        toggle
+    }
+}
+
+pub(crate) fn segmented_choice(
+    id: &'static str,
+    options: Vec<(String, bool)>,
+    fill: bool,
+    cx: &mut Context<AppView>,
+    on_pick: impl Fn(&mut AppView, usize, &mut Context<AppView>) + 'static,
+) -> AnyElement {
+    let weak = cx.weak_entity();
+    let mut group = segmented_group(id);
     if fill {
         group = group.w_full().flex_shrink_1().min_w_0().justify_between();
     }
     for (index, (label, checked)) in options.into_iter().enumerate() {
-        let mut toggle = KitToggle::new(format!("{id}-{index}"))
-            .label(label)
-            .checked(checked)
-            .h(px(item_height))
-            .px_3()
-            .flex_shrink_0();
+        let mut toggle = segment_item(format!("{id}-{index}"), checked).label(label);
         if fill {
             toggle = toggle.flex_1().min_w_0();
-        }
-        if checked {
-            // The component refines instance styles into its pressed state,
-            // so this accent survives selection. Unchecked segments keep the
-            // component's subtle hover, keeping the two states distinct.
-            toggle = toggle.bg(gpui::rgb(theme::ACCENT()));
         }
         group = group.child(toggle);
     }

@@ -2,11 +2,10 @@
 
 //! Playset operations, sort preview, drag state and shared list metrics.
 
+use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use std::ops::Range;
 use std::path::PathBuf;
 
-use gpui_kit::component::button::{Toggle as KitToggle, ToggleGroup as KitToggleGroup};
-use gpui_kit::component::{Sizable as _, Size as KitSize};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -397,15 +396,11 @@ impl AppView {
             crate::mods::AutoSortMode::Alphabetical,
             crate::mods::AutoSortMode::Footprint,
         ];
-        let mut mode_row = KitToggleGroup::new("playset-sort-mode")
-            .segmented()
-            .single()
-            .with_size(KitSize::Small);
+        let mut mode_row = segmented_group("playset-sort-mode");
         for option in mode_options {
             mode_row = mode_row.child(
-                KitToggle::new(format!("playset-sort-mode-{}", auto_sort_mode_key(option)))
-                    .label(auto_sort_mode_label(option, lang))
-                    .checked(mode == option),
+                segment_item(format!("playset-sort-mode-{}", auto_sort_mode_key(option)), mode == option)
+                    .label(auto_sort_mode_label(option, lang)),
             );
         }
         let mode_row = mode_row.on_click(cx.listener(move |this, checked: &Vec<bool>, _, cx| {

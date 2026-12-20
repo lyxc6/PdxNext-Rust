@@ -1,3 +1,4 @@
+use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use std::path::PathBuf;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Selectable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -350,17 +351,14 @@ impl AppView {
             );
         let studio = &self.studio_ui;
         let visibility_values = ["public", "friends", "private", "unlisted"];
-        let visibility_controls = ToggleGroup::new("studio-visibility")
-            .single()
-            .segmented()
+        let visibility_controls = segmented_group("studio-visibility")
             .children(
                 visibility_values
                     .iter()
                     .enumerate()
                     .map(|(index, value)| {
-                        Toggle::new(format!("studio-visibility-{index}"))
+                        segment_item(format!("studio-visibility-{index}"), visibility == *value)
                             .label(visibility_label(value, lang))
-                            .checked(visibility == *value)
                     }),
             )
             .on_click(cx.listener(move |this, states: &Vec<bool>, _, cx| {

@@ -14,8 +14,9 @@ use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::*;
 
 use crate::ui::motion;
+use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use crate::ui::shell::{AppView, PendingConfirmAction};
-use crate::ui::shared::{action_button, empty_state, error_state, filter_chip, info_banner, loading_state, page_heading, pick, progress_bar, styled_text, ButtonKind, ConfirmState, Lang, TextKind, Tone};
+use crate::ui::shared::{action_button, empty_state, error_state, info_banner, loading_state, page_heading, pick, progress_bar, styled_text, ButtonKind, ConfirmState, Lang, TextKind, Tone};
 use crate::ui::theme;
 use crate::contracts::{Route};
 use crate::saves::{SaveScanState};
@@ -409,45 +410,28 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
                 .w(px(if narrow { 200.0 } else { 280.0 }))
                 .child(Input::new(&app.saves_page.input).w_full().h(px(32.0))),
         )
-        .child(filter_chip(
-            "saves-tab-local",
-            format!("{} {}", pick(lang, "本地存档", "Local"), local_count),
-            section == Section::Local,
-            cx.listener(|this, _, _, cx| {
-                this.saves_page.section = Section::Local;
-                this.saves_page.selected = None;
-                this.saves_page.detail_open = false;
-                this.clear_save_analysis();
-                this.saves_page.preview_epoch = this.saves_page.preview_epoch.wrapping_add(1);
-                cx.notify();
-            }),
-        ))
-        .child(filter_chip(
-            "saves-tab-backups",
-            format!("{} {}", pick(lang, "备份", "Backups"), backup_count),
-            section == Section::Backups,
-            cx.listener(|this, _, _, cx| {
-                this.saves_page.section = Section::Backups;
-                this.saves_page.selected = None;
-                this.saves_page.detail_open = false;
-                this.clear_save_analysis();
-                this.saves_page.preview_epoch = this.saves_page.preview_epoch.wrapping_add(1);
-                cx.notify();
-            }),
-        ))
-        .child(filter_chip(
-            "saves-tab-trash",
-            format!("{} {}", pick(lang, "回收站", "Trash"), trash_count),
-            section == Section::Trash,
-            cx.listener(|this, _, _, cx| {
-                this.saves_page.section = Section::Trash;
-                this.saves_page.selected = None;
-                this.saves_page.detail_open = false;
-                this.clear_save_analysis();
-                this.saves_page.preview_epoch = this.saves_page.preview_epoch.wrapping_add(1);
-                cx.notify();
-            }),
-        ))
+        .child(
+            segmented_group("saves-section")
+                .child(segment_item("saves-tab-local", section == Section::Local)
+                    .label(format!("{} {}", pick(lang, "本地存档", "Local"), local_count)))
+                .child(segment_item("saves-tab-backups", section == Section::Backups)
+                    .label(format!("{} {}", pick(lang, "备份", "Backups"), backup_count)))
+                .child(segment_item("saves-tab-trash", section == Section::Trash)
+                    .label(format!("{} {}", pick(lang, "回收站", "Trash"), trash_count)))
+                .on_click(cx.listener(move |this, states: &Vec<bool>, _, cx| {
+                    this.saves_page.section = match states.iter().position(|on| *on) {
+                        Some(0) => Section::Local,
+                        Some(1) => Section::Backups,
+                        Some(2) => Section::Trash,
+                        _ => section,
+                    };
+                    this.saves_page.selected = None;
+                    this.saves_page.detail_open = false;
+                    this.clear_save_analysis();
+                    this.saves_page.preview_epoch = this.saves_page.preview_epoch.wrapping_add(1);
+                    cx.notify();
+                })),
+        )
         .child(div().flex_1())
         .when(chrome.show_sort(), |this| this.child(sort_button))
         .child(
