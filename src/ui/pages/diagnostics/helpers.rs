@@ -97,28 +97,7 @@ pub(super) fn segmented_choice(
     on_pick: impl Fn(&mut AppView, usize, &mut Context<AppView>) + 'static,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
-    let weak = cx.weak_entity();
-    ToggleGroup::new(id)
-        .single()
-        .segmented()
-        .xsmall()
-        .children(
-            options
-                .into_iter()
-                .enumerate()
-                .map(|(index, (label, checked))| {
-                    Toggle::new(format!("{id}-{index}"))
-                        .label(label)
-                        .checked(checked)
-                }),
-        )
-        .on_click(move |states, _, app| {
-            let Some(index) = states.iter().position(|checked| *checked) else {
-                return;
-            };
-            let _ = weak.update(app, |this, cx| on_pick(this, index, cx));
-        })
-        .into_any_element()
+    crate::ui::pages::shared_page::segmented_choice(id, options, false, cx, on_pick)
 }
 
 /// Compact performance overlay for the shell's floating layer.

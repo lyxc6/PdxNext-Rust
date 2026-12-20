@@ -889,17 +889,17 @@ const G255710: &[CatalogGroup] = &[
             CatalogOption {
                 value: "Mod",
                 label_en: "Mod",
-                label_zh: "Mod",
+                label_zh: "模组",
             },
             CatalogOption {
                 value: "SaveGame",
                 label_en: "SaveGame",
-                label_zh: "SaveGame",
+                label_zh: "存档",
             },
             CatalogOption {
                 value: "District Style",
                 label_en: "District Style",
-                label_zh: "District Style",
+                label_zh: "区域风格",
             },
             CatalogOption {
                 value: "Map Theme",

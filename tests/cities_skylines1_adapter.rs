@@ -371,3 +371,29 @@ fn inventory_dedupes_same_path_and_marks_duplicate_ids() {
     );
 
 }
+#[test]
+fn workshop_titles_describe_harmony_dependency_packs_without_merging_entries() {
+    let temp = Temp::new("harmony-packs"); let g = game(temp.path());
+    let root = temp.path().join("steamapps/workshop/content/255710");
+    for (id, title, painter) in [
+        ("2001", "Harmony Framework 2.0", false),
+        ("2002", "Painter Mod", true),
+        ("2003", "Road Tools", false),
+        ("2004", "Tree Assets (no code)", false),
+    ] {
+        let folder = root.join(id);
+        write(folder.join("0Harmony.dll"), b"dll");
+        if painter { write(folder.join("Painter.dll"), b"dll"); }
+        if id == "2003" { write(folder.join("RoadTools.dll"), b"dll"); }
+        if id == "2004" { write(folder.join("tree.crp"), b"crp"); }
+        write(folder.join(".metadata/metadata.json"), format!(r#"{{"title":"{title}"}}"#));
+    }
+    let inv = cities1::discover_inventory_with_libraries(&g, &[root], &[]).unwrap();
+    let named = |id: &str| inv.packages.iter().find(|p| p.workshop_id.as_deref() == Some(id)).unwrap();
+    assert_eq!(named("2001").name, "Harmony Framework 2.0");
+    assert_eq!(named("2002").name, "Painter Mod");
+    assert_eq!(named("2003").name, "Road Tools");
+    assert_eq!(named("2004").name, "Tree Assets (no code)");
+    assert_eq!(named("2004").kind, PackageKind::Mixed, "asset pack with a bundled 0Harmony remains distinguishable by title");
+    assert_eq!(inv.packages.iter().filter(|p| p.workshop_id.is_some()).count(), 4);
+}

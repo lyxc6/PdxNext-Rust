@@ -336,6 +336,7 @@ impl AppView {
                         self.library_filter == crate::ui::shell::LibraryFilter::LaunchOnly,
                     ),
                 ],
+                true,
                 cx,
                 |this, index, cx| {
                     this.library_filter = library_filter_for_index(index);

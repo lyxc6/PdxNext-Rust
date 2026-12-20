@@ -30,6 +30,25 @@ pub(super) fn gallery_text_height(typography: &theme::Typography) -> f32 {
     typography.body() * 1.25 + 4.0 + typography.helper() * 1.25 + 8.0
 }
 
+/// Label shown on the view menu so the active layout is visible without
+/// opening the dropdown.
+pub(super) fn view_mode_label(mode: ViewMode, lang: Lang) -> &'static str {
+    match mode {
+        ViewMode::Grid => pick(lang, "网格", "Grid"),
+        ViewMode::Compact => pick(lang, "紧凑", "Compact"),
+        ViewMode::List => pick(lang, "详细列表", "Detailed list"),
+    }
+}
+
+/// Skeleton rows needed to cover the gallery viewport on first load.
+/// Header, toolbar and footer occupy a fixed band, so the first sheet uses
+/// the same available height a loaded gallery gets.
+pub(super) fn skeleton_row_count(viewport_height: f32, row_height: f32) -> usize {
+    let available = (viewport_height - 180.0).max(176.0);
+    let row_height = row_height.max(1.0);
+    (available / row_height).ceil().clamp(1.0, 8.0) as usize
+}
+
 pub(super) fn gallery_layout(viewport: Pixels, sidebar_width: f32) -> (usize, f32) {
     // The page keeps 24 DIP margins on both sides plus a small trailing gap.
     let available = (f32::from(viewport) - sidebar_width - 52.0).max(160.0);
@@ -193,8 +212,7 @@ impl AppView {
                 let row_height = cover_height + gallery_text_height(&typography) + GALLERY_GAP;
                 // Fill the gallery viewport; rows that do not fit are
                 // clipped by overflow_hidden instead of leaving a blank tail.
-                let available = (f32::from(viewport.height) - 180.0).max(176.0);
-                let row_count = (available / row_height).ceil().clamp(1.0, 8.0) as usize;
+                let row_count = skeleton_row_count(f32::from(viewport.height), row_height);
                 let reduced_motion = self.prefs.reduced_motion;
                 div()
                     .size_full()
@@ -436,8 +454,17 @@ impl AppView {
             .tab_stop(true)
             .h(px(workshop_control_height()))
             .icon(IconName::LayoutDashboard)
-            .tooltip(pick(lang, "视图", "View"))
-            .accessibility_label(pick(lang, "视图", "View"))
+            .label(format!(
+                "{} \u{b7} {}",
+                pick(lang, "视图", "View"),
+                view_mode_label(view_mode, lang)
+            ))
+            .tooltip(pick(
+                lang,
+                "切换网格、紧凑或详细列表视图",
+                "Switch grid, compact or detailed list view"
+            ))
+            .accessibility_label(pick(lang, "工坊视图", "Workshop view"))
             .dropdown_caret(true)
             .dropdown_menu_with_anchor(gpui::Anchor::BottomLeft, move |menu, _, _| {
                 let modes = [
@@ -488,7 +515,11 @@ impl AppView {
                     .ghost()
                     .tab_stop(true)
                     .h(px(workshop_control_height()))
-                    .label(pick(lang, "更多", "More"))
+                    .label(format!(
+                        "{} \u{b7} {}",
+                        pick(lang, "更多", "More"),
+                        view_mode_label(view_mode, lang)
+                    ))
                     .dropdown_caret(true)
                     .dropdown_menu_with_anchor(gpui::Anchor::BottomRight, move |menu, _, _| {
                         let menu = menu
@@ -590,7 +621,9 @@ impl AppView {
             .w_full()
             .flex()
             .items_center()
-            .gap_2()
+            .gap_3()
+            .px_1()
+            .pt_2()
             .border_t_1()
             .border_color(rgb(theme::BORDER_SOFT()))
             .child(div().flex_1().min_w_0().truncate().child(styled_text(status, TextKind::Tiny, theme::MUTED(), false)))
@@ -697,10 +730,17 @@ impl AppView {
             let options: Vec<(String, Option<u32>, String)> = group.options.iter().map(|option| (option.value.clone(), option.app_id, option.label.clone())).collect();
             body = body.child(
                 div().flex().flex_col().gap_2().child(styled_text(group.title.clone(), TextKind::Tiny, theme::MUTED(), false)).child(
-                    ToggleGroup::new(format!("workshop-filter-group-{group_index}")).children(group.options.iter().enumerate().map(|(option_index, option)| {
-                        let checked = option.app_id.map_or_else(|| draft.tags.iter().any(|tag| tag == &option.value), |id| draft.required_app_ids.contains(&id));
-                        Toggle::new(format!("workshop-filter-option-{group_index}-{option_index}")).label(option.label.clone()).checked(checked)
-                    })).on_click(cx.listener(move |this, states: &Vec<bool>, _, cx| {
+                    ToggleGroup::new(format!("workshop-filter-group-{group_index}"))
+                        .flex_wrap()
+                        .w_full()
+                        .children(group.options.iter().enumerate().map(|(option_index, option)| {
+                            let checked = option.app_id.map_or_else(|| draft.tags.iter().any(|tag| tag == &option.value), |id| draft.required_app_ids.contains(&id));
+                            Toggle::new(format!("workshop-filter-option-{group_index}-{option_index}"))
+                                .label(option.label.clone())
+                                .tooltip(format!("{} \u{b7} {}", option.label, option.value))
+                                .max_w(gpui::relative(1.))
+                                .checked(checked)
+                        })).on_click(cx.listener(move |this, states: &Vec<bool>, _, cx| {
                         for (index, checked) in states.iter().enumerate() {
                             if let Some((value, app_id, _)) = options.get(index) {
                                 crate::workshop::catalog::toggle_draft_option(&mut this.workshop_ui.filter_draft, value, *app_id, *checked);

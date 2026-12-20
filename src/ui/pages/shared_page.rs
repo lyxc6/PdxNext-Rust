@@ -471,6 +471,7 @@ where
 pub(crate) fn segmented_choice(
     id: &'static str,
     options: Vec<(String, bool)>,
+    fill: bool,
     cx: &mut Context<AppView>,
     on_pick: impl Fn(&mut AppView, usize, &mut Context<AppView>) + 'static,
 ) -> AnyElement {
@@ -490,6 +491,9 @@ pub(crate) fn segmented_choice(
         .border_1()
         .border_color(gpui::rgb(theme::BORDER()))
         .bg(gpui::rgb(theme::SURFACE()));
+    if fill {
+        group = group.w_full().flex_shrink_1().min_w_0();
+    }
     for (index, (label, checked)) in options.into_iter().enumerate() {
         let mut toggle = KitToggle::new(format!("{id}-{index}"))
             .label(label)
@@ -497,6 +501,9 @@ pub(crate) fn segmented_choice(
             .h(px(item_height))
             .px_3()
             .flex_shrink_0();
+        if fill {
+            toggle = toggle.flex_1().min_w_0();
+        }
         if checked {
             // The component refines instance styles into its pressed state,
             // so this accent survives selection. Unchecked segments keep the

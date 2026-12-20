@@ -568,6 +568,8 @@ pub(super) struct HomeInk {
     pub(super) primary: u32,
     pub(super) secondary: u32,
     pub(super) action_fg: u32,
+    /// Stable neutral for text drawn directly on official game artwork.
+    pub(super) wordmark: u32,
 }
 
 const HOME_PRIMARY_BG: u32 = 0xF6F7F9FF;
@@ -586,6 +588,7 @@ pub(super) fn home_ink_for(light_backdrop: bool) -> HomeInk {
         primary,
         secondary,
         action_fg: HOME_INK_DARK,
+        wordmark: if light_backdrop { HOME_INK_DARK } else { HOME_INK_LIGHT },
     }
 }
 
@@ -601,6 +604,14 @@ mod home_ink_tests {
             assert!(contrast_ratio(ink.action_fg, HOME_PRIMARY_BG) >= 4.5);
             assert_eq!(ink.action_fg, HOME_INK_DARK);
         }
+    }
+
+    #[test]
+    fn wordmark_ink_never_uses_the_palette_text_token() {
+        assert_eq!(home_ink_for(true).wordmark, HOME_INK_DARK);
+        assert_eq!(home_ink_for(false).wordmark, HOME_INK_LIGHT);
+        assert!(contrast_ratio(home_ink_for(true).wordmark, 0xF4F5F7FF) >= 4.5);
+        assert!(contrast_ratio(home_ink_for(false).wordmark, 0x101216FF) >= 4.5);
     }
 
     #[test]

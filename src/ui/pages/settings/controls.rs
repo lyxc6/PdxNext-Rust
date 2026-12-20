@@ -66,7 +66,7 @@ impl AppView {
         div()
             .w_full()
             .min_w_0()
-            .child(segmented_choice(id, states, cx, move |this, index, cx| {
+            .child(segmented_choice(id, states, true, cx, move |this, index, cx| {
                 if let Some(value) = values.get(index).copied() {
                     this.apply_choice(choice, value, cx);
                 }

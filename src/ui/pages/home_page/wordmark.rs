@@ -12,13 +12,23 @@ impl AppView {
     ) -> AnyElement {
         let theme = crate::ui::home::home_theme(game);
         let display_font = display_font.to_string();
-        let text_color = theme::TEXT();
+        // The wordmark sits on game artwork, not on a themed surface. A
+        // custom palette can set `text` to a pure blue token, so use the
+        // neutral Home ink chosen for the actual backdrop instead.
+        let ink = home_ink_for(theme.light_backdrop);
+        let text_color = ink.wordmark;
         let Some(path) = theme.logo.clone() else {
-            return Label::new(game.display_name.clone())
-                .font_family(display_font.clone())
-                .text_color(gpui::rgb(text_color))
-                .text_size(px(home_text_logo_size(logo.width)))
-                .font_semibold()
+            return div()
+                .w(px(logo.width))
+                .flex()
+                .justify_center()
+                .child(
+                    Label::new(game.display_name.clone())
+                        .font_family(display_font.clone())
+                        .text_color(gpui::rgb(text_color))
+                        .text_size(px(home_text_logo_size(logo.width)))
+                        .font_semibold(),
+                )
                 .into_any_element();
         };
         let fallback_name = game.display_name.clone();
@@ -45,6 +55,7 @@ impl AppView {
                             .justify_center()
                             .child(
                                 Label::new(fallback_name.clone())
+                                    .id("home-wordmark-fallback")
                                     .font_family(fallback_font.clone())
                                     .text_color(gpui::rgb(text_color))
                                     .text_size(px(home_text_logo_size(fallback_width)))

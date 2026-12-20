@@ -634,18 +634,7 @@ pub fn package_from_folder(folder: &Path, origin: PackageOrigin, source: ModSour
     };
     let path_text = game_path(&raw.folder)?;
     let folder = folder_name(&raw.folder);
-    let name = dlls
-        .first()
-        .and_then(|dll| Path::new(dll).file_stem())
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .filter(|stem| !stem.is_empty())
-        .unwrap_or_else(|| {
-            assets
-                .first()
-                .and_then(|asset| Path::new(&asset.relative_path).file_stem())
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_else(|| folder.clone())
-        });
+    let name = package_title(&raw.folder, &folder, &dlls, &assets);
     let mut warnings = Vec::new();
     if kind == PackageKind::AssetOnly {
         warnings.push(
@@ -684,7 +673,55 @@ pub fn package_from_folder(folder: &Path, origin: PackageOrigin, source: ModSour
     })
 }
 
-fn add_raw_folder(
+
+/// Human title from the same local metadata the Workshop/launcher sees.
+/// Falls back to the folder or first non-dependency DLL only when no title
+/// exists, so 0Harmony/Painter.dll/common-dependency names never become the
+/// package identity of a real Workshop mod.
+fn package_title(folder_path: &Path, folder_name: &str, dlls: &[String], assets: &[AssetFile]) -> String {
+    let metadata_path = folder_path.join(".metadata").join("metadata.json");
+    if let Ok(raw) = fs::read_to_string(&metadata_path) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(title) = value
+                .get("title")
+                .and_then(|value| value.as_str())
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                return title.to_string();
+            }
+        }
+    }
+    let descriptor = folder_path.join("descriptor.mod");
+    if let Ok(raw) = fs::read_to_string(&descriptor) {
+        for line in raw.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("name") {
+                if let Some((_, value)) = rest.split_once('=') {
+                    let title = value.trim().trim_matches('"').trim();
+                    if !title.is_empty() {
+                        return title.to_string();
+                    }
+                }
+            }
+        }
+    }
+    dlls.iter()
+        .filter(|dll| {
+            let lower = Path::new(dll).file_name().map(|name| name.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            !REQUIRED_DLLS.contains(&lower.as_str()) && lower != "0harmony.dll"
+        })
+        .filter_map(|dll| Path::new(dll).file_stem())
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .find(|stem| !stem.is_empty())
+        .or_else(|| {
+            assets
+                .first()
+                .and_then(|asset| Path::new(&asset.relative_path).file_stem())
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| folder_name.to_string())
+}fn add_raw_folder(
     raw_packages: &mut Vec<RawPackage>,
     folder: &Path,
     origin: PackageOrigin,

@@ -77,7 +77,7 @@ impl AppView {
                             .top_0()
                             .left_0()
                             .size_full()
-                            .object_fit(ObjectFit::Contain),
+                            .object_fit(ObjectFit::Cover),
                     )
                     .child(
                         div()
@@ -93,7 +93,10 @@ impl AppView {
                             )),
                     );
             }
+            let ink = home_ink_for(false);
             if !card.title.trim().is_empty() || !card.body.trim().is_empty() {
+                // Official cards can carry a pure-blue theme colour; keep the
+                // overlay copy on the neutral, contrast-safe Home ink pair.
                 let mut text_block = div()
                     .absolute()
                     .left_0()
@@ -108,7 +111,7 @@ impl AppView {
                     text_block = text_block.child(
                         Label::new(card.title.clone())
                             .font_family(self.typography.font_family.clone())
-                            .text_color(gpui::rgb(theme::TEXT()))
+                            .text_color(gpui::rgb(ink.primary))
                             .text_size(px(body_size))
                             .font_semibold()
                             .whitespace_nowrap()
@@ -119,7 +122,7 @@ impl AppView {
                     text_block = text_block.child(
                         Label::new(card.body.clone())
                             .font_family(self.typography.font_family.clone())
-                            .text_color(gpui::rgb(theme::MUTED()))
+                            .text_color(gpui::rgb(ink.secondary))
                             .text_size(px(self.typography.helper()))
                             .whitespace_nowrap()
                             .text_ellipsis(),
@@ -145,7 +148,7 @@ impl AppView {
                                     .map(|i| if i == card_index { "●" } else { "○" })
                                     .collect::<String>(),
                             )
-                            .text_color(gpui::rgb(theme::MUTED()))
+                            .text_color(gpui::rgb(ink.secondary))
                             .text_size(px(10.0)),
                         ),
                 );
@@ -210,7 +213,7 @@ impl AppView {
                         }))
                         .child(
                             Label::new("‹")
-                                .text_color(gpui::rgb(theme::TEXT()))
+                                .text_color(gpui::rgb(ink.primary))
                                 .text_size(px(18.0)),
                         ),
                 );
@@ -250,7 +253,7 @@ impl AppView {
                         }))
                         .child(
                             Label::new("›")
-                                .text_color(gpui::rgb(theme::TEXT()))
+                                .text_color(gpui::rgb(ink.primary))
                                 .text_size(px(18.0)),
                         ),
                 );

@@ -1,4 +1,8 @@
-use super::render_browse::{compact_page_numbers, gallery_layout, gallery_text_height, paging_state};
+use super::render_browse::{
+    compact_page_numbers, gallery_layout, gallery_text_height, paging_state, skeleton_row_count,
+    view_mode_label,
+};
+use super::super::state::ViewMode;
 use gpui_kit::px;
 use super::render_shared::{changelog_page_targets, compact_count, subscription_state_summary, workshop_state_label};
 use crate::contracts::WorkshopItem;
@@ -185,4 +189,45 @@ fn the_gallery_uses_the_available_width_without_exceeding_five_columns() {
     // Collapsing the sidebar gains columns instead of losing them.
     let (collapsed, _) = gallery_layout(px(560.0), 56.0);
     assert!(collapsed >= narrow);
+}
+#[test]
+fn the_view_entry_names_the_active_layout() {
+    assert_eq!(view_mode_label(ViewMode::Grid, Lang::Zh), "网格");
+    assert_eq!(view_mode_label(ViewMode::Compact, Lang::En), "Compact");
+    assert_eq!(view_mode_label(ViewMode::List, Lang::Zh), "详细列表");
+}
+
+#[test]
+fn skeleton_rows_cover_the_available_gallery_height() {
+    let row_height = 240.0;
+    for viewport_height in [420.0, 620.0, 840.0, 1200.0] {
+        let rows = skeleton_row_count(viewport_height, row_height);
+        let available = (viewport_height - 180.0).max(176.0);
+        assert!((1..=8).contains(&rows), "height {viewport_height}: {rows}");
+        assert!(
+            rows as f32 * row_height >= available - 0.01,
+            "height {viewport_height}: {rows} rows do not cover {available}"
+        );
+    }
+    assert_eq!(skeleton_row_count(840.0, 0.0), 8);
+}
+
+#[test]
+fn cities_skylines_filter_labels_stay_chinese_and_keep_steam_values() {
+    let chinese = crate::workshop::catalog::filter_groups(255710, true);
+    let labels: Vec<String> = chinese
+        .iter()
+        .flat_map(|group| group.options.iter().map(|option| option.label.clone()))
+        .collect();
+    for expected in ["地图", "模组", "存档", "区域风格"] {
+        assert!(labels.iter().any(|label| label == expected), "missing {expected}");
+    }
+    assert!(!labels.iter().any(|label| label == "SaveGame" || label == "District Style"));
+    let english = crate::workshop::catalog::filter_groups(255710, false);
+    let save_game = english
+        .iter()
+        .flat_map(|group| &group.options)
+        .find(|option| option.value == "SaveGame")
+        .expect("Steam SaveGame tag");
+    assert_eq!(save_game.label, "SaveGame");
 }

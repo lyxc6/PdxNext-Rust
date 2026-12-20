@@ -23,7 +23,7 @@ impl AppView {
     {
         if use_native_button_art() {
             if let (Some(art), Some(image)) = (theme.button_art.clone(), theme.button_art_size) {
-                let text_color = gpui::rgba(theme.button_text);
+                let text_color = gpui::rgb(ink.action_fg);
                 let mut button = KitButton::new(id)
                     .custom(
                         ButtonCustomVariant::new(app)
@@ -44,6 +44,7 @@ impl AppView {
                                 .text_center(),
                         ),
                     )
+                    .child(div().w(px(16.0)).flex_shrink_0())
                     .absolute()
                     .left_0()
                     .top_0()
