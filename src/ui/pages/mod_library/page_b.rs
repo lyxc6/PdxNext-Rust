@@ -1,0 +1,803 @@
+//! Plan B Mod library page: read-only library inventory plus local playset
+//! membership editing. The game's load configuration is never written here.
+
+use std::path::PathBuf;
+
+use gpui_kit::component::button::{
+    Button as KitButton, ButtonVariants as _, Toggle as KitToggle, ToggleGroup as KitToggleGroup,
+};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Sizable as _, Size as KitSize};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::contracts::*;
+use crate::ui::shared::*;
+use crate::ui::shell::{AppView, LoadState, ModSort};
+use crate::ui::theme;
+
+use super::super::shared_page::*;
+use super::cover_b::ensure_mod_cover;
+use super::helpers::*;
+use super::layout_b::*;
+use super::plan_b::*;
+
+pub(crate) const RECENT_UPDATE_WINDOW_SECS: u64 = 7 * 24 * 60 * 60;
+
+impl AppView {
+    fn modlib_filter_label(&self, filter: ModLibraryFilter) -> String {
+        match (filter, self.lang) {
+            (ModLibraryFilter::All, Lang::Zh) => "全部类型".to_string(),
+            (ModLibraryFilter::All, Lang::En) => "All types".to_string(),
+            (ModLibraryFilter::Workshop, Lang::Zh) => "只看工坊".to_string(),
+            (ModLibraryFilter::Workshop, Lang::En) => "Workshop only".to_string(),
+            (ModLibraryFilter::Local, Lang::Zh) => "只看本地".to_string(),
+            (ModLibraryFilter::Local, Lang::En) => "Local only".to_string(),
+            (ModLibraryFilter::Unassigned, Lang::Zh) => "未加入任何播放集".to_string(),
+            (ModLibraryFilter::Unassigned, Lang::En) => "Not in any playset".to_string(),
+            (ModLibraryFilter::InTarget, Lang::Zh) => "目标集内".to_string(),
+            (ModLibraryFilter::InTarget, Lang::En) => "In target set".to_string(),
+            (ModLibraryFilter::OutsideTarget, Lang::Zh) => "目标集外".to_string(),
+            (ModLibraryFilter::OutsideTarget, Lang::En) => "Outside target set".to_string(),
+            (ModLibraryFilter::VersionMismatch, Lang::Zh) => "声明版本不匹配".to_string(),
+            (ModLibraryFilter::VersionMismatch, Lang::En) => "Version mismatch".to_string(),
+            (ModLibraryFilter::MissingDependency, Lang::Zh) => "缺少前置".to_string(),
+            (ModLibraryFilter::MissingDependency, Lang::En) => "Missing dependency".to_string(),
+            (ModLibraryFilter::DuplicateInstall, Lang::Zh) => "重复安装".to_string(),
+            (ModLibraryFilter::DuplicateInstall, Lang::En) => "Duplicate install".to_string(),
+            (ModLibraryFilter::RecentlyUpdated, Lang::Zh) => "最近 7 天更新".to_string(),
+            (ModLibraryFilter::RecentlyUpdated, Lang::En) => "Updated in 7 days".to_string(),
+        }
+    }
+
+    fn modlib_filter_options(&self) -> Vec<(ModLibraryFilter, String)> {
+        use ModLibraryFilter::*;
+        [
+            All,
+            Workshop,
+            Local,
+            Unassigned,
+            InTarget,
+            OutsideTarget,
+            VersionMismatch,
+            MissingDependency,
+            DuplicateInstall,
+            RecentlyUpdated,
+        ]
+        .into_iter()
+        .map(|f| (f, self.modlib_filter_label(f)))
+        .collect()
+    }
+
+    pub(crate) fn page_mod_library_b(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let lang = self.lang;
+        let typography = theme::typography();
+        let ui_font = typography.font_family.clone();
+        let helper_size = typography.helper();
+        let table_size = typography.table();
+        let Some(game) = self.active_game() else {
+            return self.page_shell(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap_5()
+                    .child(self.no_game_empty(cx))
+                    .into_any_element(),
+            );
+        };
+        if !game.capabilities.mod_library {
+            let message = match lang {
+                Lang::Zh => format!("PdxNext 暂不支持管理 {} 的 Mod", game.display_name),
+                Lang::En => format!("PdxNext can't manage mods for {} yet", game.display_name),
+            };
+            return self.page_shell(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(
+                        Label::new(message)
+                            .text_color(gpui::rgb(theme::TEXT()))
+                            .text_size(px(typography.section_size()))
+                            .font_family(ui_font.clone()),
+                    )
+                    .child(action_button(
+                        "modlib-switch-game",
+                        pick(lang, "切换游戏", "Switch game"),
+                        ButtonKind::Primary,
+                        cx.listener(|this, _, window, cx| this.goto(Route::Library, window, cx)),
+                    ))
+                    .into_any_element(),
+            );
+        }
+
+        // Context switch: reset page-local UI state when the game changes;
+        // otherwise keep filter/target across Workshop round trips.
+        let context = format!("{}|{}", game.id, game.version);
+        with_page_state(|state| {
+            if state.context_key != context {
+                state.context_key = context.clone();
+                state.target_playset_id = None;
+                state.filter = ModLibraryFilter::All;
+                state.detail_closed = false;
+            }
+        });
+        self.modlib_sync_playsets(&game, cx);
+
+        let loading = matches!(self.load_state, LoadState::Loading);
+        let load_error = match &self.load_state {
+            LoadState::Error(message) => Some(message.clone()),
+            _ => None,
+        };
+
+        if !self.has_data() {
+            let body = if let Some(error) = load_error {
+                error_state(
+                    pick(lang, "无法加载 Mod 配置", "Could not load mod configuration"),
+                    error,
+                    Some(action_button(
+                        "modlib-retry",
+                        pick(lang, "重试", "Retry"),
+                        ButtonKind::Secondary,
+                        cx.listener(|this, _, _, cx| this.reload(cx)),
+                    )),
+                )
+                .into_any_element()
+            } else if loading {
+                loading_state(pick(
+                    lang,
+                    "正在后台扫描 Mod 描述符…",
+                    "Scanning mod descriptors in the background…",
+                ))
+                .into_any_element()
+            } else {
+                empty_state(
+                    "⌕",
+                    pick(lang, "尚未读取 Mod 列表", "Mod list not loaded yet"),
+                    pick(
+                        lang,
+                        "当前游戏支持 Mod 管理，重新扫描以读取本地与工坊内容。",
+                        "This game supports mod management; rescan to read local and Workshop content.",
+                    ),
+                    Some(action_button(
+                        "modlib-empty-rescan",
+                        pick(lang, "重新扫描", "Rescan"),
+                        ButtonKind::Primary,
+                        cx.listener(|this, _, _, cx| this.reload(cx)),
+                    )),
+                )
+                .into_any_element()
+            };
+            // Center the message in the remaining height instead of letting
+            // it hug the top of an otherwise empty page.
+            let centered = div()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .child(body);
+            return self.page_shell(centered.into_any_element());
+        }
+
+        let state = page_state_snapshot();
+        let sets = self.modlib_playsets_for(&game);
+        // Default target is the currently active local set. A missing target
+        // shows a prompt and never falls back to a set the user did not pick.
+        let target_id = state.target_playset_id.clone().or_else(|| {
+            sets.iter()
+                .find(|set| set.active)
+                .map(|set| set.id.clone())
+        });
+        let target = target_id
+            .as_ref()
+            .and_then(|id| sets.iter().find(|set| &set.id == id))
+            .cloned();
+        if state.target_playset_id.is_none() {
+            if let Some(id) = target_id.clone() {
+                with_page_state(|s| s.target_playset_id = Some(id));
+            }
+        }
+        let filter = state.filter;
+
+        let translations = super::translated_mod_names();
+        let translation_enabled = super::translation_wanted(&self.settings);
+        if translation_enabled {
+            let names: Vec<String> = self.mods.iter().map(|entry| entry.name.clone()).collect();
+            super::ensure_mod_names_translated(
+                self.settings.clone(),
+                self.data_root.clone(),
+                names,
+                cx,
+            );
+        }
+
+        let typed = self.search.read(cx).value().to_string();
+        if typed != self.mod_query {
+            self.mod_query = typed;
+        }
+        let base_rows = self.mod_library_rows();
+        let flags = self.modlib_derived_flags(&game);
+        let rows = filter_rows(&base_rows, filter, target.as_ref(), &flags, &game.version);
+        let row_count = rows.len();
+
+        // The selection must always be one of the visible rows: a row hidden
+        // by the page filter or by an arriving translation can never stay
+        // selected (the detail would act on something the list does not show).
+        {
+            let still_visible = self
+                .selected_mod_id
+                .as_ref()
+                .is_some_and(|id| rows.iter().any(|entry| &entry.id == id));
+            if !still_visible {
+                self.selected_mod_id = rows.first().map(|row| row.id.clone());
+            }
+        }
+        let selected_id = self.selected_mod_id.clone();
+        let selected_entry = selected_id
+            .as_ref()
+            .and_then(|id| rows.iter().find(|entry| &entry.id == id).cloned());
+        let query_empty = self.mod_query.trim().is_empty();
+        let read_only = self.config_read_only();
+        let saving = self.saving;
+        let action_error = self.action_error.clone();
+        let workshops = self.modlib_workshop_id_set();
+        let workshop_app_id =
+            game.app_id.or_else(|| crate::games::known_steam_app_id(&game.id));
+        let thumbnails: Vec<(String, PathBuf)> = workshop_app_id
+            .map(|app_id| load_cached_workshop_thumbnails(&self.data_root, app_id))
+            .unwrap_or_default();
+        let total = self.mods.len();
+        // Ask for the selected Mod's cover and bilingual summary; the request
+        // is keyed by its stable id and only results for that same id land.
+        if let Some(entry) = selected_entry.as_ref() {
+            ensure_mod_cover(
+                self.settings.clone(),
+                self.data_root.clone(),
+                entry,
+                workshop_app_id,
+                cx,
+            );
+        }
+        let detail_closed = state.detail_closed;
+
+
+        let toolbar_layout = mod_toolbar_layout(self.content_width);
+        let compact_toolbar = toolbar_layout == ModToolbarLayout::Compact;
+        let control_height = typography.control_height();
+        let target_name = target
+            .as_ref()
+            .map(|set| ellipsize(set.name.trim(), 16))
+            .unwrap_or_else(|| pick(lang, "未选择目标", "No target").to_string());
+        let target_label = target.as_ref().map(|_| if compact_toolbar {
+            format!("{}「{}」", pick(lang, "目标", "Target"), target_name)
+        } else {
+            format!("{}「{}」", pick(lang, "加入目标", "Add to "), target_name)
+        });
+        let mut toolbar = div()
+            .w_full()
+            .h(px(control_height))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        let key = event.keystroke.key.as_str();
+                        if key == "down" || key == "up" || key == "tab" {
+                            this.modlib_b_focus_from_search(
+                                match key {
+                                    "down" => 1,
+                                    "up" => -1,
+                                    _ => 0,
+                                },
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(
+                        Input::new(&self.search)
+                            .w_full()
+                            .min_w(px(120.0))
+                            .h(px(control_height)),
+                    ),
+            );
+        let target_view = cx.entity().clone();
+        let sets_for_target = sets.clone();
+        if let Some(label) = target_label.clone() {
+            toolbar = toolbar.child(
+                KitButton::new("modlib-target-set")
+                    .small()
+                    .label(label)
+                    .max_w(px(if compact_toolbar { 132.0 } else { 220.0 }))
+                    .min_w_0()
+                    .tooltip(pick(lang, "切换加入目标，不改变激活播放集", "Change add target without activating it"))
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                        let mut menu = menu;
+                        for set in &sets_for_target {
+                            let view = target_view.clone();
+                            let set_id = set.id.clone();
+                            let active = set.active.then(|| pick(lang, " · 激活中", " · active")).unwrap_or("");
+                            menu = menu.item(
+                                PopupMenuItem::new(format!("{}{}", set.name, active)).on_click(move |_, _, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.modlib_set_target(Some(set_id.clone()), cx);
+                                    });
+                                }),
+                            );
+                        }
+                        menu
+                    }),
+            );
+        } else {
+            toolbar = toolbar.child(dense_button(
+                "modlib-create-playset",
+                pick(lang, "新建播放集", "New playset"),
+                pick(lang, "还没有目标，去播放集页面新建", "No target yet; create one on playsets"),
+                ButtonKind::Secondary,
+                cx.listener(|this, _, window, cx| this.goto(Route::Playsets, window, cx)),
+            ));
+        }
+        let source_groups = vec![
+            (ModLibraryFilter::All, format!("{} {}", pick(lang, "全部", "All"), total)),
+            (ModLibraryFilter::Workshop, format!("{} {}", pick(lang, "工坊", "Workshop"), workshops.len())),
+            (ModLibraryFilter::Local, format!("{} {}", pick(lang, "本地", "Local"), total.saturating_sub(workshops.len()))),
+        ];
+        let source_filters = source_groups
+            .iter()
+            .map(|(value, _)| *value)
+            .collect::<Vec<_>>();
+        let source_group = KitToggleGroup::new("modlib-type")
+            .segmented()
+            .single()
+            .flex_shrink_0()
+            .with_size(KitSize::Small)
+            .on_click(cx.listener(move |this, checked: &Vec<bool>, _, cx| {
+                let filter = checked.iter().position(|on| *on)
+                    .and_then(|index| source_filters.get(index).copied())
+                    .unwrap_or(ModLibraryFilter::All);
+                with_page_state(|state| state.filter = filter);
+                this.selected_mod_id = None;
+                this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                cx.notify();
+            }));
+        let source_group = source_groups.into_iter().enumerate().fold(source_group, |group, (index, (value, label))| {
+            group.child(KitToggle::new(format!("modlib-type-{index}")).label(label).checked(filter == value))
+        });
+        let filter_options = self.modlib_filter_options();
+        let compact_filter_options = filter_options.clone();
+        let filter_view = cx.entity().clone();
+        let filter_button = KitButton::new("modlib-more-filters")
+            .small()
+            .ghost()
+            .label(format!("{} · {}", pick(lang, "筛选", "Filter"), self.modlib_filter_label(filter)))
+            .tooltip(pick(lang, "筛选来源、归属和兼容性", "Filter by source, membership and compatibility"))
+            .dropdown_caret(true)
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                let mut menu = menu;
+                for (option, label) in &filter_options {
+                    let view = filter_view.clone();
+                    let option = *option;
+                    menu = menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .checked(option == filter)
+                            .on_click(move |_, _, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    with_page_state(|state| state.filter = option);
+                                    this.selected_mod_id = None;
+                                    this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu
+            });
+        let sort_value = self.mod_sort;
+        let sort_label = self.mod_sort.label(lang);
+        let sort_view = cx.entity().clone();
+        let more_view = cx.entity().clone();
+        if compact_toolbar {
+            let combined_options = compact_filter_options;
+            let combined_filters = combined_options.iter().map(|(option, _)| *option).collect::<Vec<_>>();
+            let compact_sort_options = [ModSort::NameAsc, ModSort::EnabledFirst, ModSort::SizeDesc];
+            toolbar = toolbar.child(
+                KitButton::new("modlib-compact-view")
+                    .small()
+                    .ghost()
+                    .label(pick(lang, "筛选与排序", "Filter & sort"))
+                    .tooltip(pick(lang, "在同一菜单选择筛选和排序", "Choose filter and sort in one menu"))
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                        let mut menu = menu;
+                        for (index, (option, label)) in combined_options.iter().enumerate() {
+                            let view = sort_view.clone();
+                            let option = combined_filters.get(index).copied().unwrap_or(ModLibraryFilter::All);
+                            menu = menu.item(
+                                PopupMenuItem::new(label.clone())
+                                    .checked(option == filter)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = view.update(cx, |this, cx| {
+                                            with_page_state(|state| state.filter = option);
+                                            this.selected_mod_id = None;
+                                            this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                                            cx.notify();
+                                        });
+                                    }),
+                            );
+                        }
+                        menu = menu.separator();
+                        for option in compact_sort_options {
+                            let view = sort_view.clone();
+                            let label = format!("{} · {}", pick(lang, "排序", "Sort"), option.label(lang));
+                            menu = menu.item(
+                                PopupMenuItem::new(label)
+                                    .checked(option == sort_value)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = view.update(cx, |this, cx| {
+                                            if this.mod_sort != option {
+                                                this.mod_sort = option;
+                                                this.selected_mod_id = None;
+                                                this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                                                cx.notify();
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    }),
+            );
+        } else {
+            toolbar = toolbar.child(source_group)
+                .child(filter_button)
+                .child(
+                    div().flex_1().flex().flex_row().items_center().justify_end().gap_2().child(
+                        KitButton::new("modlib-sort")
+                            .small()
+                            .ghost()
+                            .label(format!("{} · {}", pick(lang, "排序", "Sort"), sort_label))
+                            .tooltip(pick(lang, "更改列表排序", "Choose list sort"))
+                            .dropdown_caret(true)
+                            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                                let mut menu = menu;
+                                for option in [ModSort::NameAsc, ModSort::EnabledFirst, ModSort::SizeDesc] {
+                                    let view = sort_view.clone();
+                                    menu = menu.item(
+                                        PopupMenuItem::new(option.label(lang))
+                                            .checked(option == sort_value)
+                                            .on_click(move |_, _, cx| {
+                                                let _ = view.update(cx, |this, cx| {
+                                                    if this.mod_sort != option {
+                                                        this.mod_sort = option;
+                                                        this.selected_mod_id = None;
+                                                        this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                                                        cx.notify();
+                                                    }
+                                                });
+                                            }),
+                                    );
+                                }
+                                menu
+                            }),
+                        ),
+                )
+                .child(
+                    KitButton::new("modlib-reload")
+                        .small()
+                        .ghost()
+                        .label(pick(lang, "刷新", "Refresh"))
+                        .tooltip(pick(lang, "重新扫描 Mod", "Rescan mods"))
+                        .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                );
+        }
+        // One overflow menu owns the secondary actions in both layouts. The
+        // compact row keeps search and the add target visible, never wraps.
+        let menu_sets = sets.clone();
+        toolbar = toolbar.child(
+            KitButton::new("modlib-more")
+                .small()
+                .ghost()
+                .label(pick(lang, "更多", "More"))
+                .tooltip(pick(lang, "管理与刷新", "Manage and refresh"))
+                .dropdown_caret(true)
+                .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                    let mut menu = menu;
+                    menu = menu.item(
+                        PopupMenuItem::new(pick(lang, "管理播放集", "Manage playsets"))
+                            .on_click({
+                                let view = more_view.clone();
+                                move |_, window, cx| {
+                                    let _ = view.update(cx, |this, cx| this.goto(Route::Playsets, window, cx));
+                                }
+                            }),
+                    );
+                    if compact_toolbar {
+                        menu = menu.item(
+                            PopupMenuItem::new(pick(lang, "刷新", "Refresh")).on_click({
+                                let view = more_view.clone();
+                                move |_, _, cx| {
+                                    let _ = view.update(cx, |this, cx| this.reload(cx));
+                                }
+                            }),
+                        );
+                    }
+                    menu
+                }),
+        );
+        let metrics = mod_list_metrics_for(self.settings.compact_lists, translation_enabled);
+
+        // Layout: the body width decides where the detail goes. About a third
+        // of it (clamped to 320-380 DIP) sits beside the inventory when there
+        // is room; below that it becomes a drawer the user can close and
+        // reopen, floating over the inventory instead of squeezing it.
+        let body_width = if self.content_width > 0.0 {
+            self.content_width
+        } else if self.narrow {
+            0.0
+        } else {
+            1280.0
+        };
+        let dock = modlib_detail_dock(body_width, self.narrow);
+        let has_selected = row_count > 0 && selected_entry.is_some();
+        let detail_visible = has_selected && !detail_closed;
+        let detail_width = dock.width();
+        let drawer_open = dock.is_overlay() && detail_visible;
+        let selected_present = row_count > 0 && self.selected_mod_id.is_some();
+
+        let list_panel = self.modlib_b_list_panel(
+            cx,
+            &game,
+            rows,
+            total,
+            query_empty,
+            filter,
+            metrics,
+            &translations,
+            &selected_id,
+            workshop_app_id,
+            &thumbnails,
+            &target,
+            &flags,
+        );
+
+        let list_card = card()
+            .when(
+                matches!(dock, ModDetailDock::Inline(_)),
+                |this| this.flex_1().min_w_0(),
+            )
+            .when(!matches!(dock, ModDetailDock::Inline(_)), |this| {
+                this.w_full().min_w_0()
+            })
+            .h_full()
+            .min_h_0()
+            .p_0()
+            .gap_0()
+            .overflow_hidden()
+            .track_focus(&self.list_focus)
+            .focus_visible(|style| {
+                style
+                    .border_color(gpui::rgb(theme::ACCENT()))
+                    .bg(gpui::rgb(theme::SURFACE()))
+            })
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if key == "down" {
+                    this.modlib_b_move_selection(1, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if key == "up" {
+                    this.modlib_b_move_selection(-1, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if key == "escape" {
+                    this.search.update(cx, |state, cx| state.focus(window, cx));
+                    cx.stop_propagation();
+                }
+            }))
+            .child(list_panel);
+
+        // The detail panel is built exactly once per render: either docked at
+        // the right edge or inside the floating drawer, never both.
+        // The body fills whatever height the page chrome leaves. A flex row
+        // stretches the inventory card and the inline detail column to the
+        // same definite height, so each scrolls on its own.
+        let mut body = div()
+            .relative()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .gap(px(MOD_DETAIL_GAP));
+        match dock {
+            ModDetailDock::Inline(width) => {
+                body = body.flex_row().child(list_card);
+                if detail_visible {
+                    let panel = self.modlib_b_detail_panel(
+                        cx,
+                        selected_entry.clone(),
+                        &game,
+                        &translations,
+                        &thumbnails,
+                        workshop_app_id,
+                        width,
+                    );
+                    body = body.child(
+                        div()
+                            .w(px(width))
+                            .flex_shrink_0()
+                            .min_w_0()
+                            .h_full()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scrollbar()
+                                    .child(panel),
+                            ),
+                    );
+                }
+            }
+            _ => {
+                body = body.flex_col().child(list_card);
+                if drawer_open {
+                    let panel = self.modlib_b_detail_panel(
+                        cx,
+                        selected_entry.clone(),
+                        &game,
+                        &translations,
+                        &thumbnails,
+                        workshop_app_id,
+                        detail_width,
+                    );
+                    let close_view = cx.entity().clone();
+                    let header = div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(mod_typography_label(
+                            pick(lang, "详情", "Details"),
+                            table_size,
+                            &ui_font,
+                            theme::TEXT(),
+                            true,
+                        ))
+                        .child(
+                            KitButton::new("modlib-drawer-close")
+                                .small()
+                                .ghost()
+                                .label(pick(lang, "收起", "Close"))
+                                .on_click(move |_, _, cx| {
+                                    let _ = close_view.update(cx, |_this, cx| {
+                                        with_page_state(|state| state.detail_closed = true);
+                                        cx.notify();
+                                    });
+                                }),
+                        );
+                    let drawer = div()
+                        .id("modlib-detail-drawer")
+                        .occlude()
+                        .absolute()
+                        .top(px(8.0))
+                        .right(px(8.0))
+                        .bottom(px(8.0))
+                        .w(px((detail_width - 16.0).max(200.0)))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(gpui::rgb(theme::SURFACE()))
+                        .border_1()
+                        .border_color(gpui::rgb(theme::BORDER()))
+                        .shadow_lg()
+                        .child(header)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scrollbar()
+                                .child(panel),
+                        );
+                    body = body.child(drawer);
+                }
+            }
+        }
+        // Root of the page: a definite full-height flex column, matching the
+        // shell's full-height wrapper, so the body below can take the exact
+        // remaining height without any viewport arithmetic.
+        let mut stack = div()
+            .w_full()
+            .h_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(toolbar);
+        if loading {
+            stack = stack.child(info_banner(
+                pick(lang, "正在重新加载 Mod 列表…", "Reloading the mod list…"),
+                Tone::Blue,
+            ));
+        }
+        if saving {
+            stack = stack.child(info_banner(
+                pick(lang, "正在保存播放集更改…", "Saving playset changes…"),
+                Tone::Blue,
+            ));
+        }
+        if read_only {
+            stack = stack.child(info_banner(
+                pick(
+                    lang,
+                    "只读模式：仍可预览详情，逐行加入不可用。",
+                    "Read-only: details remain available; per-row add is unavailable.",
+                ),
+                Tone::Gold,
+            ));
+        }
+        if let Some(error) = action_error {
+            stack = stack.child(error_state(
+                pick(lang, "操作未完成", "Action did not complete"),
+                error,
+                Some(action_button(
+                    "modlib-error-reload",
+                    pick(lang, "重新加载", "Reload"),
+                    ButtonKind::Secondary,
+                    cx.listener(|this, _, _, cx| this.reload(cx)),
+                )),
+            ));
+        }
+        // Reopen entry for a hidden docked column or a closed drawer. When a
+        // selected Mod exists and its detail was dismissed, the control comes
+        // back so the panel can never be lost.
+        if selected_present && detail_closed && !drawer_open {
+            let reopen_id = if dock.is_overlay() {
+                "modlib-detail-reopen"
+            } else {
+                "modlib-detail-reopen-inline"
+            };
+            stack = stack.child(
+                div().w_full().flex().justify_end().child(dense_button(
+                    reopen_id,
+                    pick(lang, "显示详情", "Show details"),
+                    pick(lang, "打开所选 Mod 的详情", "Show the selected Mod's details"),
+                    ButtonKind::Ghost,
+                    cx.listener(|_this, _, _, cx| {
+                        with_page_state(|state| state.detail_closed = false);
+                        cx.notify();
+                    }),
+                )),
+            );
+        }
+        stack.child(body).into_any_element()
+    }
+}

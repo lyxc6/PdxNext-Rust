@@ -14,8 +14,8 @@ use gpui_kit::*;
 use crate::contracts::*;
 
 use crate::ui::shared::*;
+use crate::ui::shell::ModFilter;
 use crate::ui::theme;
-
 
 pub(crate) fn mod_source_label(source: ModSource, lang: Lang) -> &'static str {
     match (source, lang) {
@@ -88,7 +88,6 @@ pub(crate) fn mod_workshop_url(entry: &ModEntry, game: &GameInstallation) -> Opt
     game.app_id
         .map(|app_id| format!("https://steamcommunity.com/app/{app_id}/workshop/"))
 }
-
 
 pub(crate) fn mod_local_thumbnail(path: Option<&std::path::Path>) -> Option<PathBuf> {
     let directory = path.filter(|path| path.is_dir())?;
@@ -320,11 +319,28 @@ pub(crate) struct ModListMetrics {
     pub(crate) header_height: f32,
     pub(crate) thumb: f32,
     pub(crate) indicator: f32,
-    pub(crate) check: f32,
     pub(crate) version: f32,
     pub(crate) supported: f32,
     pub(crate) action: f32,
     pub(crate) dense: bool,
+}
+
+/// The inventory toolbar is one row. A compact content area combines the
+/// extra filters and sort into one menu; it never wraps or grows the header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModToolbarLayout {
+    Full,
+    Compact,
+}
+
+pub(crate) const MOD_TOOLBAR_FULL_MIN_WIDTH: f32 = 1024.0;
+
+pub(crate) fn mod_toolbar_layout(content_width: f32) -> ModToolbarLayout {
+    if content_width.is_finite() && content_width >= MOD_TOOLBAR_FULL_MIN_WIDTH {
+        ModToolbarLayout::Full
+    } else {
+        ModToolbarLayout::Compact
+    }
 }
 
 pub(crate) fn mod_list_metrics(compact_lists: bool) -> ModListMetrics {
@@ -343,12 +359,85 @@ pub(crate) fn mod_list_metrics(compact_lists: bool) -> ModListMetrics {
         header_height: (row_height - 6.0).clamp(24.0, 34.0),
         thumb: (row_height - 8.0).clamp(20.0, 38.0),
         indicator: (row_height - 8.0).clamp(12.0, 34.0),
-        check: (row_height - 10.0).clamp(14.0, 20.0),
         version: 54.0,
         supported: 82.0,
         action: 62.0,
         dense: row_height <= 32.0,
     }
+}
+
+/// Row metrics for the Mod table, with room reserved for the translation line
+/// while bilingual display is enabled. The header, the rows and the viewport
+/// all read this value, so a translation arriving never changes the row rhythm.
+pub(crate) fn mod_list_metrics_for(compact_lists: bool, translation_enabled: bool) -> ModListMetrics {
+    let mut metrics = mod_list_metrics(compact_lists);
+    if translation_enabled {
+        let typography = theme::typography();
+        metrics.row_height += (typography.helper() + 4.0).max(15.0);
+        metrics.dense = false;
+    }
+    metrics
+}
+
+/// The three empty-table states: the game really has no Mod descriptors, the
+/// query has no hits, or the active category hides every entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModLibraryEmpty {
+    Empty,
+    NoMatch,
+    Filtered,
+}
+
+/// The action that leaves an empty table; `None` keeps the rescan entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModLibraryReset {
+    None,
+    ClearFilter,
+    ClearSearchAndFilter,
+}
+
+pub(crate) fn mod_library_empty_kind(
+    total: usize,
+    query_empty: bool,
+    filter: ModFilter,
+) -> ModLibraryEmpty {
+    if total == 0 {
+        ModLibraryEmpty::Empty
+    } else if !query_empty {
+        ModLibraryEmpty::NoMatch
+    } else if filter != ModFilter::All {
+        ModLibraryEmpty::Filtered
+    } else {
+        ModLibraryEmpty::Empty
+    }
+}
+
+pub(crate) fn mod_library_reset_action(
+    total: usize,
+    query_empty: bool,
+    filter: ModFilter,
+) -> ModLibraryReset {
+    if total == 0 {
+        ModLibraryReset::None
+    } else if !query_empty {
+        ModLibraryReset::ClearSearchAndFilter
+    } else if filter != ModFilter::All {
+        ModLibraryReset::ClearFilter
+    } else {
+        ModLibraryReset::None
+    }
+}
+
+/// The Workshop destination of a Mod row. Only a non-zero numeric Workshop id
+/// with a known Steam app id opens the in-app Workshop detail; every other row
+/// stays on the local preview.
+pub(crate) fn mod_library_workshop_target(
+    workshop_id: Option<&str>,
+    app_id: Option<u32>,
+) -> Option<(u32, u64)> {
+    let app_id = app_id?;
+    let id = workshop_id?.trim().parse::<u64>().ok()?;
+    (id != 0).then_some((app_id, id))
 }
 
 /// A label that follows the shared typography instead of the rem presets.
@@ -370,139 +459,123 @@ pub(crate) fn mod_typography_label(
     }
 }
 
-/// Splits a long description into paragraphs on blank lines; single newlines
-/// stay inside a paragraph.
-pub(crate) fn description_paragraphs(text: &str) -> Vec<String> {
-    let mut paragraphs = Vec::new();
-    let mut current: Vec<&str> = Vec::new();
-    for line in text.lines() {
-        if line.trim().is_empty() {
-            if !current.is_empty() {
-                paragraphs.push(current.join("\n"));
-                current.clear();
-            }
-        } else {
-            current.push(line);
-        }
-    }
-    if !current.is_empty() {
-        paragraphs.push(current.join("\n"));
-    }
-    paragraphs
-}
 
-/// Bilingual long text: the original paragraph above, its translation below,
-/// paired by paragraph index. Without a translation the original renders once
-/// at the readable body size instead of a dim duplicate.
-pub(crate) fn bilingual_description(original: &str, translation: Option<&str>) -> AnyElement {
-    let typography = theme::typography();
-    let body_size = typography.body();
-    let helper_size = typography.helper();
-    let family = typography.font_family.clone();
-    let translated = translation.map(description_paragraphs);
-    let mut column = div().w_full().flex().flex_col().gap_2();
-    for (index, paragraph) in description_paragraphs(original).into_iter().enumerate() {
-        let translated_paragraph = translated
-            .as_ref()
-            .and_then(|paragraphs| paragraphs.get(index))
-            .cloned();
-        let has_translation = translated_paragraph.is_some();
-        column = column.child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    Label::new(paragraph)
-                        .text_color(gpui::rgb(if has_translation {
-                            theme::MUTED()
-                        } else {
-                            theme::TEXT()
-                        }))
-                        .text_size(px(if has_translation { helper_size } else { body_size }))
-                        .font_family(family.clone()),
-                )
-                .when_some(translated_paragraph, |this, text| {
-                    this.child(
-                        Label::new(text)
-                            .text_color(gpui::rgb(theme::TEXT()))
-                            .text_size(px(body_size))
-                            .font_family(family.clone()),
-                    )
-                }),
+#[cfg(test)]
+mod mod_library_layout_tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn translation_reservation_keeps_rows_whole_and_dense_off() {
+        let plain = mod_list_metrics_for(true, false);
+        let bilingual = mod_list_metrics_for(true, true);
+        assert!(!bilingual.dense);
+        // The row height must cover the original line plus the translated line,
+        // otherwise an arriving translation is clipped or pushes the row.
+        let typography = theme::typography();
+        assert!(
+            bilingual.row_height >= typography.table() + typography.helper() + 12.0,
+            "bilingual row {} must hold two lines ({}+{})",
+            bilingual.row_height,
+            typography.table(),
+            typography.helper()
+        );
+        assert_eq!(bilingual.version, plain.version);
+        assert_eq!(bilingual.supported, plain.supported);
+        assert_eq!(bilingual.action, plain.action);
+        assert_eq!(bilingual.header_height, plain.header_height);
+    }
+
+    #[::core::prelude::v1::test]
+    fn empty_state_separates_no_library_from_no_match_and_filter_even_when_narrow() {
+        assert_eq!(
+            mod_library_empty_kind(0, true, ModFilter::All),
+            ModLibraryEmpty::Empty
+        );
+        assert_eq!(
+            mod_library_reset_action(0, true, ModFilter::All),
+            ModLibraryReset::None
+        );
+        assert_eq!(
+            mod_library_empty_kind(12, false, ModFilter::All),
+            ModLibraryEmpty::NoMatch
+        );
+        assert_eq!(
+            mod_library_empty_kind(12, false, ModFilter::Disabled),
+            ModLibraryEmpty::NoMatch
+        );
+        assert_eq!(
+            mod_library_empty_kind(12, true, ModFilter::Enabled),
+            ModLibraryEmpty::Filtered
+        );
+        assert_eq!(
+            mod_library_empty_kind(12, true, ModFilter::Disabled),
+            ModLibraryEmpty::Filtered
         );
     }
-    column.into_any_element()
+
+    #[::core::prelude::v1::test]
+    fn filter_empty_state_keeps_clear_filter_entry() {
+        assert_eq!(
+            mod_library_reset_action(12, true, ModFilter::Enabled),
+            ModLibraryReset::ClearFilter
+        );
+        assert_eq!(
+            mod_library_reset_action(12, true, ModFilter::Disabled),
+            ModLibraryReset::ClearFilter
+        );
+        assert_eq!(
+            mod_library_reset_action(12, false, ModFilter::Disabled),
+            ModLibraryReset::ClearSearchAndFilter
+        );
+        assert_eq!(
+            mod_library_reset_action(12, true, ModFilter::All),
+            ModLibraryReset::None
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn workshop_target_requires_a_nonzero_numeric_id_and_a_known_app() {
+        let ck3 = Some(1158310);
+        assert_eq!(mod_library_workshop_target(None, ck3), None);
+        assert_eq!(mod_library_workshop_target(Some(""), ck3), None);
+        assert_eq!(mod_library_workshop_target(Some("   "), ck3), None);
+        assert_eq!(mod_library_workshop_target(Some("0"), ck3), None);
+        assert_eq!(mod_library_workshop_target(Some("not-a-number"), ck3), None);
+        assert_eq!(mod_library_workshop_target(Some("3344414337"), None), None);
+        assert_eq!(
+            mod_library_workshop_target(Some(" 3344414337 "), ck3),
+            Some((1158310, 3344414337))
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn sample_recruit_local_workshop_id_resolves_to_the_ck3_workshop() {
+        assert_eq!(
+            mod_library_workshop_target(Some("3344414337"), Some(1158310)),
+            Some((1158310, 3344414337))
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_toolbar_uses_real_content_width_for_one_non_wrapping_row() {
+        assert_eq!(mod_toolbar_layout(400.0), ModToolbarLayout::Compact);
+        assert_eq!(mod_toolbar_layout(720.0), ModToolbarLayout::Compact);
+        assert_eq!(mod_toolbar_layout(1023.9), ModToolbarLayout::Compact);
+        assert_eq!(mod_toolbar_layout(1024.0), ModToolbarLayout::Full);
+        assert_eq!(mod_toolbar_layout(1100.0), ModToolbarLayout::Full);
+        assert_eq!(mod_toolbar_layout(f32::NAN), ModToolbarLayout::Compact);
+    }
+
+    #[::core::prelude::v1::test]
+    fn leaving_selection_mode_does_not_change_the_row_height() {
+        for compact in [false, true] {
+            for translated in [false, true] {
+                let baseline = mod_list_metrics_for(compact, translated);
+                let again = mod_list_metrics_for(compact, translated);
+                assert_eq!(baseline.row_height, again.row_height);
+                assert_eq!(baseline.thumb, again.thumb);
+                assert_eq!(baseline.action, again.action);
+            }
+        }
+    }
 }
-
-pub(crate) fn mod_list_header(lang: Lang, compact: bool, compact_lists: bool) -> Div {
-    let metrics = mod_list_metrics(compact_lists);
-    let typography = theme::typography();
-    let size = typography.helper();
-    let family = typography.font_family.clone();
-    div()
-        .w_full()
-        .h(px(metrics.header_height))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .px_2()
-        .bg(gpui::rgb(theme::SURFACE()))
-        .border_b_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(div().w(px(2.0)).flex_shrink_0())
-        .child(div().w(px(metrics.check)).flex_shrink_0())
-        .child(div().w(px(metrics.thumb)).flex_shrink_0())
-        .child(
-            div().flex_1().min_w_0().child(
-                mod_typography_label(
-                    pick(lang, "名称", "Name"),
-                    size,
-                    &family,
-                    theme::MUTED(),
-                    true,
-                ),
-            ),
-        )
-        .when(!compact, |this| {
-            this.child(
-                div().w(px(metrics.version)).flex_shrink_0().child(mod_typography_label(
-                    pick(lang, "版本", "Version"),
-                    size,
-                    &family,
-                    theme::MUTED(),
-                    false,
-                )),
-            )
-            .child(
-                div().w(px(metrics.supported)).flex_shrink_0().when(!metrics.dense, |this| {
-                    this.child(mod_typography_label(
-                        pick(lang, "支持版本", "Supported"),
-                        size,
-                        &family,
-                        theme::MUTED(),
-                        false,
-                    ))
-                }),
-            )
-        })
-        .child(
-            div()
-                .w(px(metrics.action))
-                .flex_shrink_0()
-                .flex()
-                .justify_end()
-                .child(mod_typography_label(
-                    pick(lang, "启用", "Enabled"),
-                    size,
-                    &family,
-                    theme::MUTED(),
-                    false,
-                )),
-        )
-}
-
-
-

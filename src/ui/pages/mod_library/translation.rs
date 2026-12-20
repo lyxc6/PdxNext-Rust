@@ -118,6 +118,28 @@ pub(crate) fn ensure_mod_names_translated(
     .detach();
 }
 
+/// The visible Mod rows for the current query, filter and sort.
+///
+/// With translation enabled and a non-empty query this uses the bilingual
+/// matcher (translated names included) so keyboard selection, detail
+/// visibility and the list itself all work on the same row set. Without a
+/// query or with translation off it is the shell's own `filtered_mods`.
+impl AppView {
+    pub(crate) fn mod_library_rows(&self) -> Vec<ModEntry> {
+        if self.mod_query.trim().is_empty() || !translation_wanted(&self.settings) {
+            return self.filtered_mods();
+        }
+        let translations = translated_mod_names();
+        filtered_mods_with_translations(
+            &self.mods,
+            &self.mod_query,
+            self.mod_filter,
+            self.mod_sort,
+            &translations,
+        )
+    }
+
+}
 /// Search and filter the same rows the shell would, plus the translated
 /// names, so a Chinese keyword matches an English source name.
 pub(crate) fn filtered_mods_with_translations(
@@ -186,4 +208,118 @@ pub(crate) fn filtered_mods_with_translations(
         }),
     }
     rows
+}
+
+#[cfg(test)]
+mod mod_row_search_tests {
+    use super::*;
+    use crate::contracts::{ModEntry, ModSource};
+    use std::collections::HashMap;
+
+    fn entry(id: &str, name: &str, enabled: bool) -> ModEntry {
+        ModEntry {
+            id: id.to_string(),
+            game_id: "ck3".to_string(),
+            name: name.to_string(),
+            version: "1.0".to_string(),
+            supported_version: "1.0".to_string(),
+            path: None,
+            archive_path: None,
+            thumbnail_path: None,
+            size_bytes: 0,
+            workshop_id: None,
+            source: ModSource::Local,
+            description: String::new(),
+            tags: Vec::new(),
+            enabled,
+            in_playset: false,
+            unregistered: false,
+            warning: None,
+        }
+    }
+
+    fn sample() -> Vec<ModEntry> {
+        vec![
+            entry("a", "[DT] Recruit Local", true),
+            entry("b", "Better AI", false),
+            entry("c", "Map Colors", true),
+        ]
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_chinese_query_matches_the_translated_english_name() {
+        let rows = sample();
+        let mut translations = HashMap::new();
+        translations.insert("[DT] Recruit Local".to_string(), "征募本地".to_string());
+        let hits = filtered_mods_with_translations(
+            &rows,
+            "征募",
+            crate::ui::shell::ModFilter::All,
+            crate::ui::shell::ModSort::NameAsc,
+            &translations,
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "a");
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_english_or_original_query_still_matches_with_translations_present() {
+        let rows = sample();
+        let mut translations = HashMap::new();
+        translations.insert("[DT] Recruit Local".to_string(), "征募本地".to_string());
+        let by_original = filtered_mods_with_translations(
+            &rows,
+            "recruit",
+            crate::ui::shell::ModFilter::All,
+            crate::ui::shell::ModSort::NameAsc,
+            &translations,
+        );
+        assert_eq!(by_original.len(), 1);
+        assert_eq!(by_original[0].id, "a");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_translation_only_match_respects_the_enabled_filter() {
+        let rows = sample();
+        let mut translations = HashMap::new();
+        translations.insert("[DT] Recruit Local".to_string(), "征募本地".to_string());
+        let enabled_hits = filtered_mods_with_translations(
+            &rows,
+            "征募",
+            crate::ui::shell::ModFilter::Enabled,
+            crate::ui::shell::ModSort::NameAsc,
+            &translations,
+        );
+        assert_eq!(enabled_hits.len(), 1);
+        let disabled_hits = filtered_mods_with_translations(
+            &rows,
+            "征募",
+            crate::ui::shell::ModFilter::Disabled,
+            crate::ui::shell::ModSort::NameAsc,
+            &translations,
+        );
+        assert!(disabled_hits.is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_untranslated_query_without_hits_is_the_category_empty_state() {
+        let rows = sample();
+        let translations = HashMap::new();
+        let hits = filtered_mods_with_translations(
+            &rows,
+            "no-such-mod",
+            crate::ui::shell::ModFilter::All,
+            crate::ui::shell::ModSort::NameAsc,
+            &translations,
+        );
+        assert!(hits.is_empty());
+        let enabled = filtered_mods_with_translations(
+            &rows,
+            "",
+            crate::ui::shell::ModFilter::Enabled,
+            crate::ui::shell::ModSort::NameAsc,
+            &translations,
+        );
+        assert_eq!(enabled.len(), 2, "an empty query keeps every enabled row");
+    }
 }
