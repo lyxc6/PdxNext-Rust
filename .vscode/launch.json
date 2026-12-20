@@ -1,0 +1,16 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "PdxNext 开发版",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "preLaunchTask": "PdxNext: 编译开发版",
+            "program": "${workspaceFolder}/target/debug/pdxnext-rust.exe",
+            "args": ["--data-root", "${workspaceFolder}/local-artifacts/dev-data"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "stopAtEntry": false
+        }
+    ]
+}

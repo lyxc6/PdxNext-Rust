@@ -1,0 +1,18 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "PdxNext: 编译开发版",
+            "type": "process",
+            "command": "cargo",
+            "args": ["xtask", "build"],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": { "CARGO_TARGET_DIR": "${workspaceFolder}/target" }
+            },
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": [],
+            "presentation": { "reveal": "silent", "clear": true }
+        }
+    ]
+}

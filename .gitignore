@@ -32,7 +32,9 @@
 # Personal OS / editor state
 /.codex/
 /.idea/
-/.vscode/
+/.vscode/*
+!/.vscode/launch.json
+!/.vscode/tasks.json
 *.user
 *.suo
 Thumbs.db
