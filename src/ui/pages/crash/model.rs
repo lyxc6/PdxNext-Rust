@@ -1,95 +1,164 @@
-//! Crash Analysis page state, columns and section metadata.
+//! Crash page view model: record summaries, verdict, conflict grouping and runtime evidence.
+//!
+//! The page only projects facts supplied by the deterministic crash backend,
+//! the playset store and launch sessions. Anything that cannot be observed is
+//! rendered as unknown, never as a zero or a guessed cause.
 
 use super::prelude::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
-pub(super) const LIST_WIDTH: f32 = 172.0;
-/// Page margin on either side of the content column (matches the shell).
-pub(super) const PAGE_MARGIN: f32 = 24.0;
-/// Gap between the record column and the record detail.
-pub(super) const COLUMN_GAP: f32 = 12.0;
-/// Narrowest log column that still reads well; below this the table stacks.
-pub(super) const MIN_LOG_COLUMN: f32 = 180.0;
-/// Horizontal padding of a table row: five cells at the default `px_2` each.
-pub(super) const ROW_PADDING: f32 = 80.0;
-/// The table cell's own minimum width; narrower columns are widened to it.
-pub(super) const MIN_CELL_WIDTH: f32 = 100.0;
-/// Tail lines shown when a log file is previewed inline.
-pub(super) const PREVIEW_LINES: usize = 240;
-/// Longest single preview line before it is cut short.
-pub(super) const PREVIEW_LINE_CHARS: usize = 320;
-/// Longest record name shown in the compact list.
-pub(super) const LIST_NAME_CHARS: usize = 18;
-/// Longest path shown on one line.
 pub(super) const PATH_CHARS: usize = 72;
+pub(super) const SECTIONS: usize = 5;
+pub(super) const SECTION_TRAVEL: f32 = 8.0;
+pub(super) const LIST_WIDTH: f32 = 172.0;
+pub(super) const MIN_LOG_COLUMN: f32 = 180.0;
+pub(super) const MIN_CELL_WIDTH: f32 = 100.0;
+pub(super) const ROW_PADDING: f32 = 80.0;
+pub(super) const PREVIEW_LINES: usize = 240;
 
-/// The collapsible parts of the crash record detail.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum CrashSection {
-    Evidence,
-    Suspects,
-    Files,
+/// The user-visible parts of the dedicated crash-analysis subpage.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub(super) enum CrashPanel {
+    #[default]
+    Results,
+    Mods,
+    Runtime,
+    Troubleshooting,
+    Report,
 }
 
-impl CrashSection {
+impl CrashPanel {
+    pub(super) const ALL: [Self; SECTIONS] = [
+        Self::Results,
+        Self::Mods,
+        Self::Runtime,
+        Self::Troubleshooting,
+        Self::Report,
+    ];
+
     pub(super) fn index(self) -> usize {
         match self {
-            Self::Evidence => 0,
-            Self::Suspects => 1,
-            Self::Files => 2,
+            Self::Results => 0,
+            Self::Mods => 1,
+            Self::Runtime => 2,
+            Self::Troubleshooting => 3,
+            Self::Report => 4,
         }
     }
 
-    pub(super) fn title(self, lang: Lang) -> &'static str {
+    pub(super) fn label(self, lang: Lang) -> &'static str {
         match (self, lang) {
-            (Self::Evidence, Lang::Zh) => "证据",
-            (Self::Evidence, Lang::En) => "Evidence",
-            (Self::Suspects, Lang::Zh) => "疑似 Mod",
-            (Self::Suspects, Lang::En) => "Possible mods",
-            (Self::Files, Lang::Zh) => "源文件",
-            (Self::Files, Lang::En) => "Source files",
+            (Self::Results, Lang::Zh) => "诊断结果",
+            (Self::Results, Lang::En) => "Findings",
+            (Self::Mods, Lang::Zh) => "Mod 冲突",
+            (Self::Mods, Lang::En) => "Mod conflicts",
+            (Self::Runtime, Lang::Zh) => "运行变化",
+            (Self::Runtime, Lang::En) => "Run changes",
+            (Self::Troubleshooting, Lang::Zh) => "排障助手",
+            (Self::Troubleshooting, Lang::En) => "Troubleshooting",
+            (Self::Report, Lang::Zh) => "技术报告",
+            (Self::Report, Lang::En) => "Technical report",
         }
     }
 
-    /// Unique motion slot name, so two sections never share an animation id.
-    pub(super) fn motion_name(self) -> &'static str {
-        match self {
-            Self::Evidence => "crash-fold-evidence",
-            Self::Suspects => "crash-fold-suspects",
-            Self::Files => "crash-fold-files",
-        }
+    pub(super) fn key(self) -> u64 {
+        self.index() as u64 + 1
     }
 }
 
-/// Open state and animation bookkeeping of one section.
-///
-/// The motion itself comes from [`motion`]: the slot is advanced while the
-/// section renders, so a new content key interrupts the running animation from
-/// the value on screen and no frame is requested once the section is closed.
-#[derive(Clone)]
-pub(super) struct SectionFold {
-    pub(super) open: bool,
-    /// True while the closing fade runs, so the content stays mounted until it
-    /// finishes.
-    pub(super) closing: bool,
-    /// Bumped on every toggle; it keys the animation and makes a pending close
-    /// timer stale.
-    pub(super) epoch: u64,
-    /// Created on first use, when the section is rendered.
-    pub(super) slot: RefCell<Option<MotionSlot>>,
+/// The motion state for one panel switch, mirroring the settings tab strip:
+/// 120 ms, 8 DIP horizontal travel, direction depends on the target.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PanelMotion {
+    pub(super) panel: CrashPanel,
+    pub(super) from: f32,
+    pub(super) offset: f32,
+    pub(super) generation: u64,
+    pub(super) painted: Rc<Cell<f32>>,
 }
 
-impl Default for SectionFold {
+impl Default for PanelMotion {
     fn default() -> Self {
         Self {
-            open: true,
-            closing: false,
-            epoch: 0,
-            slot: RefCell::new(None),
+            panel: CrashPanel::Results,
+            from: 0.0,
+            offset: 0.0,
+            generation: 0,
+            painted: Rc::new(Cell::new(0.0)),
         }
     }
+}
+
+/// Seed an in-flight horizontal switch from what is already painted.
+pub(super) fn section_motion_seed(
+    painted: f32,
+    previous_from: f32,
+    previous_offset: f32,
+    direction: f32,
+) -> (f32, f32) {
+    let painted = painted.clamp(0.0, 1.0);
+    if painted >= 0.999 {
+        return (0.0, SECTION_TRAVEL * direction);
+    }
+    let progress = if previous_from < 0.999 {
+        ((painted - previous_from) / (1.0 - previous_from)).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    (painted, previous_offset * (1.0 - progress))
+}
+
+/// A conservative headline, derived only from observed evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CrashVerdict {
+    pub(super) headline: String,
+    pub(super) reason: String,
+    pub(super) tone: Tone,
+    /// The single most useful real next action, with its evidence index.
+    pub(super) next_step: String,
+    pub(super) next_done: bool,
+}
+
+/// One real runtime fact. `None` means it could not be observed and is shown
+/// as unknown, never as a clean result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RuntimeFact {
+    pub(super) label: &'static str,
+    pub(super) value: String,
+    pub(super) tone: Tone,
+}
+
+/// Facts read from the store for the current game, captured off the UI thread.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CrashRuntime {
+    pub(super) available: bool,
+    pub(super) error: Option<String>,
+    pub(super) active_playset: Option<String>,
+    pub(super) active_mod_ids: Vec<String>,
+    pub(super) active_enabled: usize,
+    pub(super) diff: Option<crate::playsets::ModDiffSummary>,
+    pub(super) session: Option<crate::launch::session::LaunchSession>,
+    pub(super) load_revision: Option<String>,
+    /// Read-only dependency model of the active playset, from the real
+    /// troubleshooting service. `None` means it could not be derived.
+    pub(super) dependency: Option<crate::crash::troubleshoot::DependencyModel>,
+    pub(super) dependency_error: Option<String>,
+    /// Persisted troubleshooting sessions and run history, newest first.
+    pub(super) troubleshoot_sessions: Vec<crate::crash::troubleshoot::TroubleshootSession>,
+    pub(super) troubleshoot_error: Option<String>,
+    pub(super) run_history: Vec<crate::crash::snapshot::RunSnapshot>,
+    pub(super) run_history_error: Option<String>,
+}
+
+/// The locally rendered Markdown report derived from this record analysis.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CrashReport {
+    pub(super) markdown: String,
 }
 
 /// A suspected mod merged from every evidence item that pointed at it.
+#[derive(Clone)]
 pub(super) struct SuspectMod {
     pub(super) entry: ModEntry,
     pub(super) confidence: String,
@@ -101,29 +170,36 @@ pub(super) struct SuspectMod {
 #[derive(Default)]
 pub(crate) struct CrashPageState {
     /// Bumped whenever the record list is rebuilt.
-    pub(super) generation: u64,
+    pub(crate) generation: u64,
     /// Bumped whenever an analysis is requested, so stale results are dropped.
-    pub(super) analysis_token: u64,
-    pub(super) records: Vec<CrashRecord>,
-    pub(super) selected: Option<usize>,
-    pub(super) scanning: bool,
-    pub(super) error: Option<String>,
-    pub(super) analysis: Option<RecordAnalysis>,
-    pub(super) preview_ticket: u64,
-    pub(super) preview: Option<LogPreview>,
+    pub(crate) analysis_token: u64,
+    pub(crate) records: Vec<CrashRecord>,
+    pub(crate) selected: Option<usize>,
+    pub(crate) scanning: bool,
+    pub(crate) error: Option<String>,
+    pub(crate) analysis: Option<RecordAnalysis>,
+    pub(crate) preview_ticket: u64,
+    pub(crate) preview: Option<LogPreview>,
     /// Focus target for the record list, so the list can be driven by keyboard.
-    pub(super) list_focus: Option<FocusHandle>,
-    /// Scroll position of the record list, so the selected row can be revealed.
-    pub(super) list_scroll: ScrollHandle,
-    /// Collapse state of the detail sections, kept across record refreshes.
-    pub(super) folds: [SectionFold; 3],
+    pub(crate) list_focus: Option<FocusHandle>,
+    pub(crate) list_scroll: ScrollHandle,
+    /// The active subpage section and its shared horizontal transition state.
+    pub(crate) panel: CrashPanel,
+    pub(crate) panel_motion: PanelMotion,
+    pub(crate) panel_motion_key: u64,
+    /// Store-derived real runtime facts for the selected game.
+    pub(crate) runtime: Option<CrashRuntime>,
+    pub(crate) runtime_loading: bool,
+    pub(crate) report: Option<CrashReport>,
     /// Unified store handle, opened in the background on first use.
-    pub(super) store: Option<Store>,
+    pub(crate) store: Option<Store>,
     /// Window width in DIP reported by the shell; `0` until it reports one.
     pub(crate) viewport_width: f32,
+    /// Evidence groups the user expanded after their repeated items were folded.
+    pub(crate) expanded_evidence: HashSet<String>,
 }
 
-/// Column widths of the log table.
+/// Column widths of the evidence table.
 pub(super) struct CrashColumns {
     pub(super) kind: f32,
     pub(super) location: f32,

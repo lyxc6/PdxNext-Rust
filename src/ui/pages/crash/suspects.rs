@@ -3,33 +3,8 @@ use super::model::*;
 use super::helpers::*;
 
 impl AppView {
-    /// Mods that only look responsible; never mixed with the evidence above.
-    pub(super) fn crash_suspects(&self, report: &RecordAnalysis, cx: &mut Context<Self>) -> AnyElement {
-        let suspects = collect_suspects(report);
-        let count = suspects.len();
-        self.crash_fold(CrashSection::Suspects, count, None, cx, |this, cx| {
-            this.crash_suspects_body(&suspects, cx)
-        })
-    }
-
-    pub(super) fn crash_suspects_body(&self, suspects: &[SuspectMod], cx: &mut Context<Self>) -> AnyElement {
-        let lang = self.lang;
-        let mut list = div().flex().flex_col();
-        if suspects.is_empty() {
-            return list
-                .child(muted(pick(
-                    lang,
-                    "证据没有指向任何已安装或已知的 Mod。",
-                    "No evidence points at a known or installed mod.",
-                )))
-                .into_any_element();
-        }
-        for (index, suspect) in suspects.iter().enumerate() {
-            list = list.child(self.crash_suspect(suspect, index, cx));
-        }
-        list.into_any_element()
-    }
-
+    /// One mod merged from every evidence item that pointed at it. The card
+    /// states what was observed and never turns correlation into a verdict.
     pub(super) fn crash_suspect(
         &self,
         suspect: &SuspectMod,
@@ -61,28 +36,21 @@ impl AppView {
             }
         }
         let support = match lang {
-            Lang::Zh => format!(
-                "支持证据 {} 条· {}",
-                suspect.evidence.len(),
-                kinds.join("、")
-            ),
+            Lang::Zh => format!("支持证据 {} 条 · {}", suspect.evidence.len(), kinds.join("、")),
             Lang::En => format!(
                 "supported by {} evidence items · {}",
                 suspect.evidence.len(),
                 kinds.join(", ")
             ),
         };
-        div()
-            .flex()
-            .flex_col()
+        card()
+            .w_full()
             .gap_2()
-            .py_3()
-            .border_b_1()
-            .border_color(gpui::rgb(theme::BORDER_SOFT()))
             .child(
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(styled_text(
@@ -94,10 +62,16 @@ impl AppView {
                     .child(badge(
                         confidence_label(&suspect.confidence, lang),
                         confidence_tone(&suspect.confidence),
-                    )),
+                    ))
+                    .when(!can_open_folder, |row| {
+                        row.child(badge(
+                            pick(lang, "目录未知", "Folder unknown"),
+                            BadgeTone::Neutral,
+                        ))
+                    }),
             )
-            .child(muted(reasons))
-            .when_some(ownership, |row, ownership| row.child(tiny(ownership)))
+            .when(!reasons.is_empty(), |card| card.child(muted(reasons)))
+            .when_some(ownership, |card, ownership| card.child(tiny(ownership)))
             .child(tiny(support))
             .child(
                 div()

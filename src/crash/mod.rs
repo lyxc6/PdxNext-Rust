@@ -1,20 +1,37 @@
-//! Read-only crash and log analysis.
+//! Read-only, local crash and log analysis.
 //!
-//! The module locates game logs, crash bundles (`exception.txt`, `meta.yml`,
-//! `minidump.dmp`, snapshot logs), parses error blocks and
-//! `database_conflicts.log`, and conservatively attributes evidence to enabled
-//! mods. Clean logs produce no findings. Nothing under the game or user data
-//! directory is modified.
+//! The module locates game logs and crash bundles (`exception.txt`, `meta.yml`,
+//! `minidump.dmp`, snapshot logs), classifies evidence with deterministic
+//! rules, attributes evidence to enabled mods, and separates current-run crash
+//! evidence from historical records and ordinary hints. It never modifies the
+//! game or user data directory, never starts a game, and performs no network,
+//! AI, MCP or translation calls.
 
 use crate::contracts::{AppError, AppResult, CrashFinding, GameInstallation, ModEntry, ModSource};
 use crate::games::{self, fs_util::norm_key};
 use crate::mods;
 use crate::saves::container::format_system_time;
-use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+
+pub mod diff;
+pub mod index;
+pub mod model;
+pub mod report;
+pub(crate) mod rules;
+pub mod snapshot;
+pub mod troubleshoot;
+
+pub use model::{
+    AnalysisSupplement, AnalysisVerdict, CachedAnalysis, CandidateMatch, CrashContext,
+    CrashBundle, CrashRecord, Definition, EvidenceKind, EvidenceRef, EvidenceStrength,
+    FindingSeverity, IndexedFile, IndexedGame, IndexedMod, LogFile, LogRole, MatchReason,
+    ModIssue, ModIssueKind, ProcessScope, RecordAnalysis, RecordEvidence, RecordKind,
+    RecordNotice, RuleCode, ScanScope, SupplementSource,
+};
+pub use report::{export_redacted_report, redact_for_report, render_redacted_report};
 
 pub const DEFAULT_LOG_TAIL_BYTES: u64 = 256 * 1024;
 pub const MAX_LOG_TAIL_BYTES: u64 = 2 * 1024 * 1024;
@@ -23,27 +40,6 @@ const MAX_ANALYSIS_LOGS: usize = 8;
 const MAX_FINDINGS: usize = 40;
 const MAX_EXCERPT_CHARS: usize = 420;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LogFile {
-    pub name: String,
-    pub path: PathBuf,
-    pub size_bytes: u64,
-    pub modified: String,
-    pub kind: String,
-    pub from_crash_bundle: bool,
-    pub error_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CrashBundle {
-    pub directory: PathBuf,
-    pub name: String,
-    pub modified: String,
-    pub exception_path: Option<PathBuf>,
-    pub meta_path: Option<PathBuf>,
-    pub minidump_path: Option<PathBuf>,
-    pub log_paths: Vec<PathBuf>,
-}
 
 #[derive(Clone, Debug)]
 struct ModCandidate {
@@ -120,6 +116,7 @@ fn log_file_from_path(path: &Path, name: String, kind: &str, from_crash_bundle: 
         .and_then(|meta| meta.modified().ok())
         .map(format_system_time)
         .unwrap_or_default();
+    let role = log_role_from_kind(kind, from_crash_bundle);
     LogFile {
         name,
         path: path.to_path_buf(),
@@ -128,6 +125,8 @@ fn log_file_from_path(path: &Path, name: String, kind: &str, from_crash_bundle: 
         kind: kind.to_string(),
         from_crash_bundle,
         error_count: 0,
+        role,
+        process_scope: process_scope_for(path, from_crash_bundle, role),
     }
 }
 
@@ -329,6 +328,85 @@ fn collect_log_files(game: &GameInstallation, include_bundles: bool) -> Vec<LogF
                 .map(|text| count_error_lines(&text))
                 .unwrap_or(0)
         };
+    }
+    output
+}
+
+/// Convert a troubleshooting session into neutral advisories. Session results
+/// are correlations/experiments, never direct evidence of a crash.
+pub fn supplements_from_troubleshoot(
+    game: &GameInstallation,
+    session: &troubleshoot::TroubleshootSession,
+    record: &CrashRecord,
+) -> Vec<AnalysisSupplement> {
+    let mut output = Vec::new();
+    let mut files = Vec::new();
+    if let Some(path) = &session.load_file_path {
+        files.push(EvidenceRef {
+            path: path.clone(),
+            line: 0,
+        });
+    }
+    if files.is_empty() {
+        if let Some(first) = record.logs.first() {
+            files.push(EvidenceRef {
+                path: first.path.clone(),
+                line: 0,
+            });
+        }
+    }
+    for finding in &session.findings {
+        let summary = redact_for_report(
+            &format!(
+                "排障会话候选：{}（置信度 {}；依据：{}）；这是隔离试验的相关性结论，不是崩溃因果证明。",
+                finding.names.join("、"),
+                finding.confidence,
+                finding.basis.join("；")
+            ),
+            game,
+        );
+        output.push(canonicalize_supplement(AnalysisSupplement {
+            source: SupplementSource::Troubleshooting,
+            code: "troubleshoot_candidate".to_string(),
+            title: "隔离排障候选".to_string(),
+            summary: summary.clone(),
+            recommendation: "在独立的排障播放集中继续分组复验，并核对运行差异；不要把候选直接当作已确认原因。".to_string(),
+            strength: EvidenceStrength::Indirect,
+            severity: if session.status == troubleshoot::SessionStatus::Completed {
+                FindingSeverity::Warning
+            } else {
+                FindingSeverity::Info
+            },
+            is_crash: false,
+            files: files.clone(),
+            mod_ids: finding.mod_ids.clone(),
+            mod_names: finding.names.clone(),
+            dedupe_key: format!(
+                "troubleshoot:{}:{}:{}",
+                session.id,
+                finding.mod_ids.join(","),
+                finding.confidence
+            ),
+            evidence: finding.basis.clone(),
+        }));
+    }
+    for warning in &session.warnings {
+        let summary = redact_for_report(warning, game);
+        output.push(canonicalize_supplement(AnalysisSupplement {
+            source: SupplementSource::Troubleshooting,
+            code: "troubleshoot_warning".to_string(),
+            title: "排障会话提示".to_string(),
+            summary: summary.clone(),
+            recommendation: "该提示来自排障会话，不等同于崩溃结论；请先补齐缺失信息再继续验证。".to_string(),
+            strength: EvidenceStrength::Unknown,
+            severity: FindingSeverity::Info,
+            is_crash: false,
+            files: files.clone(),
+            mod_ids: Vec::new(),
+            mod_names: Vec::new(),
+            dedupe_key: format!("troubleshoot-warning:{}:{}", session.id, summary),
+            evidence: vec![summary],
+        }));
     }
     output
 }
@@ -772,6 +850,16 @@ fn mod_id_variants(entry: &ModEntry) -> Vec<String> {
 }
 
 fn eligible_mods(game: &GameInstallation) -> Vec<ModCandidate> {
+    if crate::mods::cities1::is_cities1(game) {
+        return mods::scan_mods(game, &[])
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entry| ModCandidate {
+                enabled_known: entry.warning.as_deref().is_none_or(|w| !w.contains("写操作已禁用") && !w.contains("无法读取实际启用状态")),
+                entry,
+            })
+            .collect();
+    }
     let load_exists = games::loadfile::load_file_path(game).is_file();
     match mods::scan_mods(game, &[]) {
         Ok(rows) => {
@@ -999,60 +1087,6 @@ fn parse_db_override(line: &str) -> Option<DbOverride> {
     })
 }
 
-fn db_findings(
-    log_path: &Path,
-    text: &str,
-    candidates: &[ModCandidate],
-    archive_cache: &mut HashMap<String, Vec<String>>,
-    findings: &mut Vec<RecordEvidence>,
-) {
-    let mut seen = HashSet::new();
-    let mut emitted = 0usize;
-    for line in text.lines() {
-        let Some(record) = parse_db_override(line) else {
-            continue;
-        };
-        let dedup_key = format!(
-            "{}\u{1f}{}",
-            record.key.to_ascii_lowercase(),
-            record.database
-        );
-        if !seen.insert(dedup_key) {
-            continue;
-        }
-        if findings.len() >= MAX_FINDINGS || emitted >= 12 {
-            break;
-        }
-        let matches = matching_mods(
-            line,
-            std::slice::from_ref(&record.file_path),
-            candidates,
-            archive_cache,
-        );
-        let excerpt = truncate_chars(line.trim(), MAX_EXCERPT_CHARS);
-        let mut sources = vec![record.file_path.clone()];
-        if let Some(line) = record.line {
-            if let Some(source) = sources.first_mut() {
-                source.push(':');
-                source.push_str(&line.to_string());
-            }
-        }
-        findings.push(evidence(
-            EvidenceKind::DatabaseOverride,
-            &format!(
-                "{}:{}:{}",
-                record.database,
-                record.key,
-                record.line.unwrap_or_default()
-            ),
-            log_path,
-            excerpt,
-            sources,
-            matches,
-        ));
-        emitted += 1;
-    }
-}
 
 fn parse_crash_meta(text: &str) -> HashMap<String, String> {
     let mut values = HashMap::new();
@@ -1119,22 +1153,79 @@ fn exception_text_summary(text: &str) -> (Option<String>, String) {
     )
 }
 
-fn bundle_inputs(bundle: &CrashBundle) -> Vec<(PathBuf, String)> {
-    let mut paths = Vec::new();
-    if let Some(path) = &bundle.exception_path {
-        paths.push((path.clone(), "exception".to_string()));
+/// Document key of the last record index for one game.
+pub fn records_cache_key(game_id: &str) -> String {
+    format!("crash/{game_id}/records")
+}
+
+/// Document key of one record's cached analysis.
+pub fn analysis_cache_key(game_id: &str, record: &CrashRecord) -> String {
+    let identity = record
+        .directory
+        .as_ref()
+        .map(|directory| directory.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_else(|| "live".to_string());
+    format!(
+        "crash/{game_id}/analysis/{:016x}",
+        crate::games::fs_util::fnv1a64(identity.as_bytes())
+    )
+}
+
+/// Fingerprint of everything one analysis depends on. The version prefix
+/// intentionally invalidates caches written by older rule engines.
+pub fn analysis_fingerprint(record: &CrashRecord, mods: &[ModEntry]) -> u64 {
+    let mut source = String::from("crash-rules-v2\n");
+    if let Some(directory) = &record.directory {
+        source.push_str(&directory.to_string_lossy());
     }
-    if let Some(path) = &bundle.meta_path {
-        paths.push((path.clone(), "crash_meta".to_string()));
+    source.push('\n');
+    source.push_str(&format!("{:?}|{}\n", record.kind, record.has_crash_artifact));
+    for log in &record.logs {
+        source.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            log.path.display(),
+            log.size_bytes,
+            log.modified,
+            log.kind,
+            log.from_crash_bundle
+        ));
     }
-    paths.extend(
-        bundle
-            .log_paths
-            .iter()
-            .cloned()
-            .map(|path| (path, "log".into())),
-    );
-    paths
+    for entry in mods {
+        source.push_str(&format!(
+            "{}\t{}\t{:?}\t{:?}\n",
+            entry.id, entry.enabled, entry.path, entry.archive_path
+        ));
+    }
+    crate::games::fs_util::fnv1a64(source.as_bytes())
+}
+
+fn record_logs(
+    inputs: Vec<(PathBuf, String)>,
+    root: &Path,
+    from_crash_bundle: bool,
+) -> Vec<LogFile> {
+    let mut seen = HashSet::new();
+    inputs
+        .into_iter()
+        .filter(|(path, _)| seen.insert(norm_key(path)))
+        .take(MAX_LISTED_LOGS)
+        .map(|(path, kind)| {
+            let name = path
+                .strip_prefix(root)
+                .ok()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .or_else(|| path.file_name().map(|p| p.to_string_lossy().into_owned()))
+                .unwrap_or_default();
+            let mut log = log_file_from_path(&path, name, &kind, from_crash_bundle);
+            log.role = log_role_from_kind(&kind, from_crash_bundle);
+            log.process_scope = if kind == "previous_log" {
+                ProcessScope::PreviousProcess
+            } else {
+                process_scope_for(&path, from_crash_bundle, log.role)
+            };
+            log
+        })
+        .collect()
 }
 
 fn live_analysis_inputs(game: &GameInstallation) -> Vec<(PathBuf, String)> {
@@ -1171,186 +1262,36 @@ fn sort_analysis_inputs(inputs: &mut [(PathBuf, String)], priority: impl Fn(&Pat
     });
 }
 
-fn gather_analysis_inputs(game: &GameInstallation) -> Vec<(PathBuf, String)> {
-    if let Some(bundle) = discover_crash_bundles(game).first() {
-        let mut inputs = bundle_inputs(bundle);
-        if bundle.log_paths.is_empty() {
-            inputs.extend(
-                live_analysis_inputs(game)
-                    .into_iter()
-                    .take(MAX_ANALYSIS_LOGS),
-            );
-        }
-        return inputs;
-    }
-    live_analysis_inputs(game)
-        .into_iter()
-        .take(MAX_ANALYSIS_LOGS)
-        .collect()
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum EvidenceKind {
-    Exception,
-    DatabaseOverride,
-    ScriptError,
-    LogError,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CandidateMatch {
-    pub entry: ModEntry,
-    pub reasons: Vec<MatchReason>,
-    pub confidence: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum MatchReason {
-    File(String),
-    ArchiveEntry(String),
-    ModPath,
-    ArchivePath,
-    ModId,
-    FolderName,
-    ModName,
-}
-
-impl MatchReason {
-    fn description(&self) -> String {
-        match self {
-            Self::File(path) => format!("脚本文件命中 {path}"),
-            Self::ArchiveEntry(path) => format!("压缩包条目命中 {path}"),
-            Self::ModPath => "日志引用了 Mod 实际路径".into(),
-            Self::ArchivePath => "日志引用了 Mod 压缩包路径".into(),
-            Self::ModId => "日志引用了 Mod 标识".into(),
-            Self::FolderName => "日志引用了 Mod 文件夹".into(),
-            Self::ModName => "日志出现 Mod 名称".into(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RecordEvidence {
-    pub id: String,
-    pub kind: EvidenceKind,
-    pub path: PathBuf,
-    pub excerpt: String,
-    /// Script locations that point at the problem, `path:line` when known.
-    pub sources: Vec<String>,
-    pub candidates: Vec<CandidateMatch>,
-}
-
-impl EvidenceKind {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Exception => "检测到未处理的游戏崩溃",
-            Self::DatabaseOverride => "Mod 数据库定义覆盖",
-            Self::ScriptError => "疑似 Mod 脚本错误",
-            Self::LogError => "日志中检测到错误",
-        }
-    }
-
-    fn severity(self) -> &'static str {
-        if self == Self::Exception {
-            "critical"
+fn live_inputs_with_previous(game: &GameInstallation) -> Vec<(PathBuf, String)> {
+    let mut inputs = Vec::new();
+    for (path, kind) in live_analysis_inputs(game) {
+        let previous = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                let lower = name.to_ascii_lowercase();
+                lower.contains("prev") || lower.contains("previous")
+            });
+        let kind = if previous {
+            "previous_log".to_string()
+        } else if kind == "log"
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("database_conflicts.log"))
+        {
+            "db_conflicts".to_string()
         } else {
-            "warning"
-        }
+            kind
+        };
+        inputs.push((path, kind));
     }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CrashRecord {
-    pub directory: Option<PathBuf>,
-    pub name: String,
-    pub modified: String,
-    pub logs: Vec<LogFile>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct RecordAnalysis {
-    pub evidence: Vec<RecordEvidence>,
-    pub unreadable: Vec<(PathBuf, String)>,
-    pub skipped_logs: usize,
-    pub truncated_logs: usize,
-}
-
-/// Document key of the last record index for one game.
-pub fn records_cache_key(game_id: &str) -> String {
-    format!("crash/{game_id}/records")
-}
-
-/// Document key of one record's cached analysis.
-///
-/// The key is stable per record, so the cache keeps at most one entry per
-/// record. Invalidation happens through the fingerprint stored beside the
-/// analysis, not through the key.
-pub fn analysis_cache_key(game_id: &str, record: &CrashRecord) -> String {
-    let identity = record
-        .directory
-        .as_ref()
-        .map(|directory| directory.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_else(|| "live".to_string());
-    format!(
-        "crash/{game_id}/analysis/{:016x}",
-        crate::games::fs_util::fnv1a64(identity.as_bytes())
-    )
-}
-
-/// Fingerprint of everything one analysis depends on: the record's files
-/// (path, size, modified) and the mod catalog snapshot (id, enabled,
-/// directory, archive). A changed fingerprint means the cached analysis is
-/// stale.
-pub fn analysis_fingerprint(record: &CrashRecord, mods: &[ModEntry]) -> u64 {
-    let mut source = String::new();
-    if let Some(directory) = &record.directory {
-        source.push_str(&directory.to_string_lossy());
-    }
-    source.push('\n');
-    for log in &record.logs {
-        source.push_str(&format!(
-            "{}\t{}\t{}\n",
-            log.path.display(),
-            log.size_bytes,
-            log.modified
-        ));
-    }
-    for entry in mods {
-        source.push_str(&format!(
-            "{}\t{}\t{:?}\t{:?}\n",
-            entry.id, entry.enabled, entry.path, entry.archive_path
-        ));
-    }
-    crate::games::fs_util::fnv1a64(source.as_bytes())
-}
-
-/// A cached analysis together with the fingerprint it was computed from.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CachedAnalysis {
-    pub fingerprint: u64,
-    pub analysis: RecordAnalysis,
-}
-
-fn record_logs(
-    inputs: Vec<(PathBuf, String)>,
-    root: &Path,
-    from_crash_bundle: bool,
-) -> Vec<LogFile> {
-    let mut seen = HashSet::new();
+    // Current-process logs are analyzed first; previous logs remain available
+    // but are routed to historical evidence.
+    inputs.sort_by_key(|(path, kind)| {
+        (kind == "previous_log", modified_string(path), path.clone())
+    });
     inputs
-        .into_iter()
-        .filter(|(path, _)| seen.insert(norm_key(path)))
-        .take(MAX_LISTED_LOGS)
-        .map(|(path, kind)| {
-            let name = path
-                .strip_prefix(root)
-                .ok()
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .or_else(|| path.file_name().map(|p| p.to_string_lossy().into_owned()))
-                .unwrap_or_default();
-            log_file_from_path(&path, name, &kind, from_crash_bundle)
-        })
-        .collect()
 }
 
 /// Catalog records without opening or scanning log contents.
@@ -1358,32 +1299,36 @@ pub fn list_records(game: &GameInstallation) -> AppResult<Vec<CrashRecord>> {
     let mut records = discover_crash_bundles(game)
         .into_iter()
         .map(|bundle| {
-            let mut inputs = bundle_inputs(&bundle);
-            sort_analysis_inputs(&mut inputs, |path| {
-                match path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-                    .as_str()
-                {
-                    "exception.txt" | "meta.yml" | "meta.yaml" => 0,
-                    "error.log" | "database_conflicts.log" => 1,
-                    _ => 2,
-                }
-            });
+            let inputs = bundle_inputs(&bundle);
+            let has_crash_artifact =
+                bundle.exception_path.is_some() || bundle.minidump_path.is_some();
+            let mut logs = record_logs(inputs, &bundle.directory, true);
             if let Some(path) = bundle.minidump_path {
-                inputs.push((path, "minidump".into()));
+                let mut log = log_file_from_path(
+                    &path,
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("minidump.dmp")
+                        .to_string(),
+                    "minidump",
+                    true,
+                );
+                log.role = LogRole::Minidump;
+                log.process_scope = ProcessScope::Unknown;
+                logs.push(log);
             }
             CrashRecord {
-                logs: record_logs(inputs, &bundle.directory, true),
+                logs,
                 directory: Some(bundle.directory),
                 name: bundle.name,
                 modified: bundle.modified,
+                kind: RecordKind::CrashBundle,
+                has_crash_artifact,
             }
         })
         .collect::<Vec<_>>();
-    let logs = record_logs(live_analysis_inputs(game), &game.user_data_dir, false);
+    let live_inputs = live_inputs_with_previous(game);
+    let logs = record_logs(live_inputs, &game.user_data_dir, false);
     if !logs.is_empty() {
         records.push(CrashRecord {
             directory: None,
@@ -1395,74 +1340,111 @@ pub fn list_records(game: &GameInstallation) -> AppResult<Vec<CrashRecord>> {
                 .cloned()
                 .unwrap_or_default(),
             logs,
+            kind: RecordKind::CurrentLogs,
+            has_crash_artifact: false,
         });
     }
     Ok(records)
 }
 
+/// Backward-compatible single-record entry point. It analyzes only the files
+/// listed in `record` and never touches another record's directory.
 pub fn analyze_record(game: &GameInstallation, record: &CrashRecord) -> RecordAnalysis {
-    let selected = record
+    analyze_record_with_supplements(game, record, &[])
+}
+
+/// Analyze one record plus optional deterministic supplements from the Mod
+/// index, run-diff and troubleshooting modules.
+pub fn analyze_record_with_supplements(
+    game: &GameInstallation,
+    record: &CrashRecord,
+    supplements: &[AnalysisSupplement],
+) -> RecordAnalysis {
+    let text_logs: Vec<&LogFile> = record
         .logs
         .iter()
-        .filter(|log| log.kind != "minidump")
+        .filter(|log| log.kind != "minidump" && log.role != LogRole::Minidump)
+        .collect();
+    let selected: Vec<(PathBuf, String, ProcessScope)> = text_logs
+        .iter()
         .take(MAX_ANALYSIS_LOGS)
-        .map(|log| (log.path.clone(), log.kind.clone()))
-        .collect::<Vec<_>>();
-    let skipped = record
-        .logs
-        .iter()
-        .filter(|log| log.kind != "minidump")
-        .count()
-        .saturating_sub(selected.len());
-    let mut result = analyze_inputs(game, &selected);
-    result.skipped_logs = skipped;
-    result
+        .map(|log| {
+            let scope = if log.process_scope == ProcessScope::PreviousProcess
+                || log.kind == "previous_log"
+            {
+                ProcessScope::PreviousProcess
+            } else if log.process_scope != ProcessScope::Unknown {
+                log.process_scope
+            } else if record.kind == RecordKind::CrashBundle {
+                ProcessScope::CrashSnapshot
+            } else {
+                process_scope_for(&log.path, false, log.role)
+            };
+            (log.path.clone(), log.kind.clone(), scope)
+        })
+        .collect();
+    let skipped = text_logs.len().saturating_sub(selected.len());
+    let artifact = record.has_crash_artifact
+        || record
+            .logs
+            .iter()
+            .any(|log| log.role == LogRole::CrashException || log.role == LogRole::Minidump);
+    analyze_inputs(
+        game,
+        Some(record),
+        &selected,
+        skipped,
+        artifact,
+        supplements,
+    )
 }
 
-fn evidence(
-    kind: EvidenceKind,
-    basis: &str,
-    path: &Path,
-    excerpt: String,
-    sources: Vec<String>,
-    matches: Vec<BlockMatch>,
-) -> RecordEvidence {
-    let multiple = matches.len() > 1;
-    RecordEvidence {
-        id: finding_id(kind.title(), None, &format!("{}:{basis}", path.display())),
-        kind,
-        path: path.to_path_buf(),
-        excerpt,
-        sources,
-        candidates: matches
-            .into_iter()
-            .map(|matched| CandidateMatch {
-                confidence: confidence_label(matched.path_hit, multiple, matched.enabled_known)
-                    .to_string(),
-                entry: matched.mod_entry,
-                reasons: matched.reasons,
-            })
-            .collect(),
-    }
-}
-
-fn analyze_inputs(game: &GameInstallation, inputs: &[(PathBuf, String)]) -> RecordAnalysis {
+fn analyze_inputs(
+    game: &GameInstallation,
+    record: Option<&CrashRecord>,
+    inputs: &[(PathBuf, String, ProcessScope)],
+    skipped: usize,
+    has_crash_artifact: bool,
+    supplements: &[AnalysisSupplement],
+) -> RecordAnalysis {
     let mut result = RecordAnalysis::default();
-    if inputs.is_empty() {
+    let record_kind = record.map(|value| value.kind).unwrap_or(RecordKind::CurrentLogs);
+    result.record_kind = record_kind;
+    result.has_crash_artifact = has_crash_artifact;
+    result.scope.max_bytes_per_file = MAX_LOG_TAIL_BYTES;
+    result.scope.max_files = MAX_ANALYSIS_LOGS;
+    result.scope.max_findings = MAX_FINDINGS;
+    result.scope.files_in_scope = inputs.len() + skipped;
+    result.scope.files_skipped = skipped;
+    result.skipped_logs = skipped;
+    result.scope.files_discovered = record
+        .map(|value| value.logs.len().max(inputs.len() + skipped))
+        .unwrap_or(inputs.len() + skipped);
+
+    if inputs.is_empty() && supplements.is_empty() && !has_crash_artifact {
+        result.scope.tail_relative_line_numbers = false;
+        result.verdict = AnalysisVerdict::NoEvidence;
+        result.summary = "未发现崩溃包或可分析的日志文件，无法给出结论。".to_string();
+        result.recommendations.push(
+            "确认游戏已产生当前日志或崩溃包，再重新分析；不要仅凭空记录判断游戏正常或崩溃。"
+                .to_string(),
+        );
+        result.insufficient_evidence = true;
         return result;
     }
+
     let candidates = eligible_mods(game);
     let mut archive_cache = HashMap::new();
-    let mut findings: Vec<RecordEvidence> = Vec::new();
     let mut meta_text = String::new();
-    let mut error_blocks: Vec<LogBlock> = Vec::new();
-    let mut db_conflict_inputs: Vec<(PathBuf, String)> = Vec::new();
-    let mut exception_input: Option<(PathBuf, String)> = None;
+    let mut crash_context = CrashContext::default();
+    crash_context.directory = record.and_then(|value| value.directory.clone());
+    let mut meta: HashMap<String, String> = HashMap::new();
+    let mut occurrences: BTreeMap<String, (rules::ParsedBlock, rules::RuleMatch, HashMap<String, usize>, Vec<EvidenceRef>)> = BTreeMap::new();
+    let mut db_override_map: BTreeMap<String, (DbOverride, HashMap<String, usize>, Vec<EvidenceRef>)> = BTreeMap::new();
+    let mut previous_blocks: Vec<(rules::ParsedBlock, rules::RuleMatch)> = Vec::new();
 
-    for (path, kind) in inputs {
-        if kind == "minidump" {
-            continue;
-        }
+    for (path, kind, scope) in inputs {
+        result.scope.files_scanned += 1;
         let text = match read_file_tail(path, MAX_LOG_TAIL_BYTES) {
             Ok(text) => text,
             Err(error) => {
@@ -1470,151 +1452,488 @@ fn analyze_inputs(game: &GameInstallation, inputs: &[(PathBuf, String)]) -> Reco
                 continue;
             }
         };
-        if fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_TAIL_BYTES) {
+        let length = fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0);
+        let truncated = length > MAX_LOG_TAIL_BYTES;
+        result.scope.bytes_read = result
+            .scope
+            .bytes_read
+            .saturating_add(length.min(MAX_LOG_TAIL_BYTES));
+        if truncated {
             result.truncated_logs += 1;
         }
         if kind == "crash_meta" {
             meta_text.push_str(&text);
             meta_text.push('\n');
+            meta = parse_crash_meta(&meta_text);
             continue;
         }
         if kind == "exception" {
-            exception_input = Some((path.clone(), text));
+            if has_crash_artifact || !text.trim().is_empty() {
+                result.has_crash_artifact = true;
+                if let Some((rule, info, block)) = parse_exception_for_rules(path, &text, 0) {
+                    if let Some(code) = &info.code {
+                        crash_context.code = Some(code.clone());
+                    }
+                    crash_context.name = info.name.clone().or(crash_context.name);
+                    crash_context.address = info.address.clone();
+                    crash_context.timestamp = info.timestamp.clone();
+                    crash_context.app_name = info.app_name.clone();
+                    crash_context.app_version = info.version.clone();
+                    let file_key = norm_key(path);
+                    let entry = occurrences.entry(dedupe_signature_for_exception(&info, &rule)).or_insert_with(|| {
+                        (block.clone(), rule.clone(), HashMap::new(), Vec::new())
+                    });
+                    *entry.2.entry(file_key).or_insert(0) += 1;
+                    // Keep every exception line: stack entries carry the
+                    // script paths and line numbers used for attribution.
+                    for line in &block.lines {
+                        if !entry.3.iter().any(|r| same_ref(r, path, line.number)) {
+                            entry.3.push(EvidenceRef {
+                                path: path.clone(),
+                                line: line.number,
+                            });
+                        }
+                    }
+                }
+            }
             continue;
         }
-        let filename = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if filename == "database_conflicts.log" {
-            db_conflict_inputs.push((path.clone(), text));
+        if kind == "db_conflicts" || is_database_conflicts_path(path) {
+            for (line_number, line) in text.lines().enumerate() {
+                let Some(record_override) = parse_db_override(line) else {
+                    continue;
+                };
+                let key = format!(
+                    "{}\u{1f}{}",
+                    record_override.key.to_ascii_lowercase(),
+                    record_override.database
+                );
+                let entry = db_override_map.entry(key).or_insert_with(|| {
+                    (record_override.clone(), HashMap::new(), Vec::new())
+                });
+                *entry.1.entry(norm_key(path)).or_insert(0) += 1;
+                let evidence_line = record_override.line.map(|value| value as usize).unwrap_or(line_number + 1);
+                if !entry.2.iter().any(|r| same_ref(r, path, evidence_line)) {
+                    entry.2.push(EvidenceRef {
+                        path: path.clone(),
+                        line: evidence_line,
+                    });
+                }
+            }
             continue;
         }
-        for block in parse_log_blocks(path, &text) {
-            if is_error_block(&block) {
-                error_blocks.push(block);
+        let historical_file = *scope == ProcessScope::PreviousProcess
+            || path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    let lower = name.to_ascii_lowercase();
+                    lower.contains("prev") || lower.contains("previous")
+                });
+        let parsed = rules::parse_log_blocks(path, &text, 0);
+        for block in parsed {
+            let Some(rule) = rules::classify_block(&block) else {
+                continue;
+            };
+            if historical_file {
+                previous_blocks.push((block, rule));
+                continue;
+            }
+            let signature = rules::dedupe_signature(&block, rule.code);
+            let file_key = norm_key(path);
+            let entry = occurrences.entry(signature).or_insert_with(|| {
+                (block.clone(), rule.clone(), HashMap::new(), Vec::new())
+            });
+            *entry.2.entry(file_key).or_insert(0) += 1;
+            if !entry.3.iter().any(|r| same_ref(r, path, block.line)) {
+                entry.3.push(EvidenceRef {
+                    path: path.clone(),
+                    line: block.line,
+                });
+            }
+            // Keep the earliest (first) source as the primary block.
+            if block.line < entry.0.line && path == &entry.0.file {
+                entry.0 = block;
             }
         }
     }
 
-    // Deduplicate errors repeated across logs, retaining the highest-priority
-    // (first) source file and count of occurrences.
-    let mut seen_errors: HashMap<String, (usize, LogBlock)> = HashMap::new();
-    let mut order = Vec::new();
-    for block in error_blocks {
-        let signature = format!(
-            "{}|{}|{}",
-            block.time,
-            block.origin,
-            block
-                .lines
-                .first()
-                .cloned()
-                .unwrap_or_else(|| block.message.clone())
+    if crash_context.app_name.is_none() {
+        crash_context.app_name = meta.get("AppName").cloned();
+    }
+    if crash_context.app_version.is_none() {
+        crash_context.app_version = meta.get("AppVersion").cloned();
+    }
+    if crash_context.code.is_none() {
+        crash_context.code = meta.get("ExceptionCode").cloned();
+    }
+    if crash_context.code.is_some()
+        || crash_context.name.is_some()
+        || crash_context.app_name.is_some()
+        || crash_context.app_version.is_some()
+        || crash_context.timestamp.is_some()
+    {
+        result.crash = Some(crash_context);
+    }
+
+    let mut current_evidence = Vec::new();
+    let mut historic_evidence = Vec::new();
+    let mut advisories: Vec<RecordNotice> = Vec::new();
+
+    // Database override hints. They are Info/Hint evidence (kept for the
+    // existing UI and legacy flat contract) and are also listed as advisories.
+    for (_key, (override_record, per_file, files)) in db_override_map {
+        let basis = format!(
+            "{}:{}:{}",
+            override_record.database,
+            override_record.key,
+            override_record.line.unwrap_or_default()
         );
-        if let Some((count, existing)) = seen_errors.get_mut(&signature) {
-            if norm_key(&block.file) != norm_key(&existing.file) {
-                *count += 1;
+        let excerpt = format!(
+            "Overriding entry '{}' for database '{}' in 'file: {} line {}'",
+            override_record.key,
+            override_record.database,
+            override_record.file_path,
+            override_record.line.unwrap_or_default()
+        );
+        let mut source_locations = vec![override_record.file_path.clone()];
+        if let Some(line) = override_record.line {
+            if let Some(source) = source_locations.first_mut() {
+                source.push(':');
+                source.push_str(&line.to_string());
             }
-        } else {
-            order.push(signature.clone());
-            seen_errors.insert(signature, (1, block));
         }
-    }
-
-    let meta = parse_crash_meta(&meta_text);
-    for (path, text) in &db_conflict_inputs {
-        db_findings(path, text, &candidates, &mut archive_cache, &mut findings);
-    }
-
-    if let Some((path, text)) = exception_input {
-        let (header, summary) = exception_text_summary(&text);
-        if header.is_some() || !summary.trim().is_empty() {
-            let mut match_text = text.clone();
-            match_text.push('\n');
-            match_text.push_str(&meta_text);
-            let locations = extract_source_locations(&match_text);
-            let source_paths = locations
-                .iter()
-                .map(|location| location_path(location).to_string())
-                .collect::<Vec<_>>();
-            let matches =
-                matching_mods(&match_text, &source_paths, &candidates, &mut archive_cache);
-            let meta_summary = meta
-                .get("AppName")
-                .or_else(|| meta.get("AppVersion"))
-                .map(|value| format!("（{value}）"))
-                .unwrap_or_default();
-            let base = format!(
-                "崩溃包 {}：{}{meta_summary}；摘要: {summary}",
-                path.parent()
-                    .and_then(|parent| parent.file_name())
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("crash"),
-                header.unwrap_or_else(|| "未解析出异常码".to_string())
-            );
-            findings.push(evidence(
-                EvidenceKind::Exception,
-                &truncate_chars(&text, 120),
-                &path,
-                base,
-                locations,
-                matches,
-            ));
-        }
-    }
-
-    for signature in order {
-        if findings.len() >= MAX_FINDINGS {
-            break;
-        }
-        let Some((occurrences, block)) = seen_errors.get(&signature) else {
-            continue;
+        let matches = matching_mods(
+            &excerpt,
+            std::slice::from_ref(&override_record.file_path),
+            &candidates,
+            &mut archive_cache,
+        );
+        let primary = files.first().cloned().unwrap_or_else(|| EvidenceRef {
+            path: PathBuf::new(),
+            line: override_record.line.unwrap_or(0) as usize,
+        });
+        let template = rules::templates(RuleCode::DatabaseOverrideNotice, &truncate_chars(&excerpt, MAX_EXCERPT_CHARS));
+        let rule = rules::RuleMatch {
+            code: RuleCode::DatabaseOverrideNotice,
+            kind: EvidenceKind::DatabaseOverride,
+            is_crash: false,
+            strength: EvidenceStrength::Hint,
+            severity: FindingSeverity::Info,
+            summary: template.0,
+            recommendation: template.1,
         };
-        let block_text = block.lines.join("\n");
+        let mut item = evidence_from_rule(
+            &primary.path,
+            primary.line,
+            &rule,
+            truncate_chars(&excerpt, MAX_EXCERPT_CHARS),
+            source_locations,
+            matches,
+            &basis,
+        );
+        item.files = files;
+        item.occurrences = per_file.values().copied().max().unwrap_or(1);
+        item.summary = format!(
+            "检测到数据库定义覆盖提示（普通覆盖不是崩溃）：{} 覆盖 {} 的定义 {}。",
+            override_record.file_path, override_record.database, override_record.key
+        );
+        let mod_names = item.candidates.iter().map(|c| c.entry.name.clone()).collect();
+        advisories.push(RecordNotice {
+            code: RuleCode::DatabaseOverrideNotice,
+            path: primary.path.clone(),
+            line: primary.line,
+            summary: item.summary.clone(),
+            recommendation: item.recommendation.clone(),
+            severity: FindingSeverity::Info,
+            strength: EvidenceStrength::Hint,
+            mod_names,
+        });
+        current_evidence.push(item);
+    }
+
+    for (block, rule, per_file, files) in occurrences.values() {
+        let block_text = block.text();
         let excerpt = truncate_chars(
-            block.lines.first().unwrap_or(&block.message),
+            block.lines.first().map(|l| l.text.as_str()).unwrap_or(&block.message),
             MAX_EXCERPT_CHARS,
         );
-        let locations = extract_source_locations(&block_text);
-        let source_paths = locations
-            .iter()
-            .map(|location| location_path(location).to_string())
-            .collect::<Vec<_>>();
+        let source_locations = extract_source_locations(&block_text);
+        let source_paths = source_location_paths(&source_locations);
         let matches = matching_mods(&block_text, &source_paths, &candidates, &mut archive_cache);
-        let count_note = if *occurrences > 1 {
-            format!("；跨日志重复 {occurrences} 次")
-        } else {
-            String::new()
-        };
-        let base = format!("证据: {excerpt}{count_note}");
-        let kind = if source_paths.is_empty() {
-            EvidenceKind::LogError
-        } else {
-            EvidenceKind::ScriptError
-        };
-        findings.push(evidence(
-            kind,
-            &signature,
+        let mut item = evidence_from_rule(
             &block.file,
-            base,
-            locations,
+            block.line,
+            rule,
+            excerpt,
+            source_locations,
             matches,
-        ));
+            &format!("{}:{}", rule.code.as_str(), block.line),
+        );
+        item.files = files.clone();
+        item.occurrences = per_file.values().copied().max().unwrap_or(1);
+        if rule.code == RuleCode::ModVersionNotice {
+            let mod_names = item.candidates.iter().map(|c| c.entry.name.clone()).collect();
+            advisories.push(RecordNotice {
+                code: rule.code,
+                path: item.path.clone(),
+                line: item.line,
+                summary: item.summary.clone(),
+                recommendation: item.recommendation.clone(),
+                severity: FindingSeverity::Info,
+                strength: EvidenceStrength::Hint,
+                mod_names,
+            });
+            continue;
+        }
+        current_evidence.push(item);
     }
 
-    findings.sort_by_key(|finding| finding.kind != EvidenceKind::Exception);
-    findings.truncate(MAX_FINDINGS);
-    result.evidence = findings;
+    // Historical evidence is classified the same way but never contributes to
+    // the current record's verdict, direct-crash flag or recommendation set.
+    let mut historical_aggregate: BTreeMap<String, (rules::ParsedBlock, rules::RuleMatch, usize)> =
+        BTreeMap::new();
+    for (block, rule) in previous_blocks {
+        let signature = rules::dedupe_signature(&block, rule.code);
+        let entry = historical_aggregate
+            .entry(signature)
+            .or_insert_with(|| (block.clone(), rule.clone(), 0));
+        entry.2 += 1;
+    }
+    result.scope.files_historical = historical_aggregate.len();
+    for (block, rule, count) in historical_aggregate.values() {
+        let block_text = block.text();
+        let excerpt = truncate_chars(
+            block.lines.first().map(|l| l.text.as_str()).unwrap_or(&block.message),
+            MAX_EXCERPT_CHARS,
+        );
+        let source_locations = extract_source_locations(&block_text);
+        let source_paths = source_location_paths(&source_locations);
+        let matches = matching_mods(&block_text, &source_paths, &candidates, &mut archive_cache);
+        let mut item = evidence_from_rule(
+            &block.file,
+            block.line,
+            rule,
+            excerpt,
+            source_locations,
+            matches,
+            &format!("historical:{}:{}", rule.code.as_str(), block.line),
+        );
+        item.occurrences = *count;
+        item.summary = format!("历史进程记录（不参与当前崩溃判定）：{}", item.summary);
+        historic_evidence.push(item);
+    }
+
+    apply_corroboration(&mut current_evidence);
+    apply_corroboration(&mut historic_evidence);
+
+    // Sort stable: crash evidence first, then by strength/severity, preserving
+    // deterministic insertion order for equal items.
+    current_evidence.sort_by(|left, right| {
+        (
+            !left.is_crash,
+            std::cmp::Reverse(left.strength.rank()),
+            std::cmp::Reverse(left.severity.rank()),
+            left.path.to_string_lossy().to_ascii_lowercase(),
+            left.line,
+            left.id.as_str(),
+        )
+            .cmp(&(
+                !right.is_crash,
+                std::cmp::Reverse(right.strength.rank()),
+                std::cmp::Reverse(right.severity.rank()),
+                right.path.to_string_lossy().to_ascii_lowercase(),
+                right.line,
+                right.id.as_str(),
+            ))
+    });
+    if current_evidence.len() > MAX_FINDINGS {
+        current_evidence.truncate(MAX_FINDINGS);
+        result.scope.findings_truncated = true;
+    }
+    result.evidence = current_evidence;
+    result.historical_evidence = historic_evidence;
+    advisories.sort_by(|left, right| {
+        (left.path.to_string_lossy().to_ascii_lowercase(), left.line, left.summary.as_str())
+            .cmp(&(right.path.to_string_lossy().to_ascii_lowercase(), right.line, right.summary.as_str()))
+    });
+    advisories.dedup_by(|left, right| {
+        left.code == right.code && left.path == right.path && left.line == right.line
+    });
+    result.advisories = advisories;
+    // `truncated_logs` is accumulated while reading each tail; project it
+    // into the scope instead of overwriting the count with the (previously
+    // never incremented) scope field.
+    result.scope.files_truncated = result.truncated_logs;
+    result.scope.files_unreadable = result.unreadable.len();
+    result.scope.files_historical = result.scope.files_historical.max(result.historical_evidence.len());
+
+    result.has_direct_crash = result.evidence.iter().any(|item| item.is_crash);
+    merge_supplements(&mut result, supplements);
+
+    let has_anomaly = result.evidence.iter().any(|item| {
+        !item.is_crash
+            && matches!(
+                item.strength,
+                EvidenceStrength::Indirect | EvidenceStrength::Corroborated
+            )
+    });
+    let has_hint = !result.advisories.is_empty()
+        || result.evidence.iter().any(|item| item.strength == EvidenceStrength::Hint);
+    result.scope.tail_relative_line_numbers = result.truncated_logs > 0;
+    result.verdict = if result.has_direct_crash {
+        AnalysisVerdict::CrashDetected
+    } else if result.has_crash_artifact {
+        AnalysisVerdict::CrashArtifactWithoutDirectEvidence
+    } else if has_anomaly {
+        AnalysisVerdict::AnomaliesWithoutCrash
+    } else if has_hint {
+        AnalysisVerdict::HintsOnly
+    } else {
+        AnalysisVerdict::NoEvidence
+    };
+
+    result.insufficient_evidence = match result.verdict {
+        AnalysisVerdict::CrashDetected => false,
+        AnalysisVerdict::CrashArtifactWithoutDirectEvidence
+        | AnalysisVerdict::NoEvidence
+        | AnalysisVerdict::HintsOnly => true,
+        AnalysisVerdict::AnomaliesWithoutCrash => {
+            result.truncated_logs > 0 || !result.unreadable.is_empty()
+        }
+    };
+
+    let mut recommendations: Vec<String> = Vec::new();
+    for item in &result.evidence {
+        if !recommendations.contains(&item.recommendation) {
+            recommendations.push(item.recommendation.clone());
+        }
+    }
+    for item in &result.supplements {
+        if !recommendations.contains(&item.recommendation) {
+            recommendations.push(item.recommendation.clone());
+        }
+    }
+
+    result.summary = match result.verdict {
+        AnalysisVerdict::CrashDetected => {
+            let top = result
+                .evidence
+                .iter()
+                .find(|item| item.is_crash)
+                .map(|item| item.summary.as_str())
+                .unwrap_or("存在直接崩溃证据。");
+            format!("检测到真实崩溃：{top}")
+        }
+        AnalysisVerdict::CrashArtifactWithoutDirectEvidence => format!(
+            "存在崩溃产物（{}），但文本中未发现足够的直接崩溃证据；请结合截断、读取失败与大日志限制谨慎判断。{}",
+            if result.crash.is_some() { "异常文件已读取但未解析出可确认的崩溃头" } else { "可能仅有 minidump 或缺失关键异常文本" },
+            if result.truncated_logs > 0 || !result.unreadable.is_empty() {
+                "部分文件被截断或读取失败，结论可能不完整。"
+            } else {
+                ""
+            }
+        ),
+        AnalysisVerdict::AnomaliesWithoutCrash => format!(
+            "发现 {} 条日志异常（间接变化/多源印证），但没有直接崩溃证据或真实崩溃产物；这不等同于真实崩溃。{}",
+            result.evidence.len(),
+            if result.truncated_logs > 0 || !result.unreadable.is_empty() {
+                "部分文件被截断或读取失败，需谨慎解读。"
+            } else {
+                ""
+            }
+        ),
+        AnalysisVerdict::HintsOnly => format!(
+            "仅有 {} 条提示（普通数据库覆盖、旧版本声明或其他低优先级提示），未发现真实崩溃证据，不判定为崩溃。",
+            result.advisories.len().max(
+                result
+                    .evidence
+                    .iter()
+                    .filter(|item| item.strength == EvidenceStrength::Hint)
+                    .count()
+            )
+        ),
+        AnalysisVerdict::NoEvidence => {
+            "扫描完成，未发现崩溃、异常或提示证据。".to_string()
+        }
+    };
+    if result.verdict == AnalysisVerdict::HintsOnly {
+        recommendations.insert(
+            0,
+            "普通数据库覆盖或旧版本声明本身不代表崩溃；若游戏出现异常退出，应补充异常堆栈、崩溃包或运行差异再做判断。".to_string(),
+        );
+    }
+    if result.truncated_logs > 0 {
+        recommendations.push(format!(
+            "{} 个超大文件仅分析了尾部 {} 字节；如需确认更早内容，请先保留原文件并在隔离环境分段检查。",
+            result.truncated_logs, MAX_LOG_TAIL_BYTES
+        ));
+    }
+    if !result.unreadable.is_empty() {
+        recommendations.push(format!(
+            "{} 个文件读取失败；请确认文件未被锁占用、权限可读且仍存在后重试。",
+            result.unreadable.len()
+        ));
+    }
+    if skipped > 0 {
+        recommendations.push(format!(
+            "本次只分析前 {} 个文本文件，已跳过 {} 个；完整排查时请按修改时间优先检查未扫描文件。",
+            MAX_ANALYSIS_LOGS, skipped
+        ));
+    }
+    if result.has_direct_crash {
+        recommendations.push(
+            "保留原始崩溃包与日志，先用最小 Mod 集复现，再逐个启用最近变更的 Mod 验证；不要覆盖或删除游戏原文件。"
+                .to_string(),
+        );
+    }
+    result.recommendations = recommendations;
     result
 }
 
-/// Analyze the default record, retaining the flat contract used by diagnostics and MCP.
+fn same_ref(left: &EvidenceRef, path: &Path, line: usize) -> bool {
+    left.line == line && norm_key(&left.path) == norm_key(path)
+}
+
+fn dedupe_signature_for_exception(info: &rules::ExceptionInfo, rule: &rules::RuleMatch) -> String {
+    format!(
+        "{}|exception|{}|{}",
+        rule.code.as_str(),
+        info.code.as_deref().unwrap_or(""),
+        info.name.as_deref().unwrap_or("")
+    )
+}
+
+/// Analyze the default record, retaining the flat contract used by diagnostics
+/// and MCP. Only direct/indirect evidence is flattened; version notices stay in
+/// structured analysis. Ordinary database overrides remain visible as Info
+/// hints for backward compatibility with existing callers.
 pub fn analyze_crash(game: &GameInstallation, _data_root: &Path) -> AppResult<Vec<CrashFinding>> {
-    let analysis = analyze_inputs(game, &gather_analysis_inputs(game));
+    let (inputs, artifact) = gathering_inputs(game);
+    let scoped_inputs: Vec<(PathBuf, String, ProcessScope)> = inputs
+        .into_iter()
+        .map(|(path, kind)| {
+            let scope = process_scope_for(
+                &path,
+                kind == "exception" || kind == "crash_meta" || kind == "log" && artifact,
+                log_role_from_kind(&kind, artifact),
+            );
+            (path, kind, scope)
+        })
+        .collect();
+    let analysis = analyze_inputs(game, None, &scoped_inputs, 0, artifact, &[]);
     let mut findings = Vec::new();
     for item in analysis.evidence {
+        if item.strength == EvidenceStrength::Hint && item.candidates.is_empty() {
+            continue;
+        }
+        let title = match item.kind {
+            EvidenceKind::Exception => item.kind.title().to_string(),
+            EvidenceKind::DatabaseOverride => item.kind.title().to_string(),
+            EvidenceKind::ScriptError => item.kind.title().to_string(),
+            EvidenceKind::LogError => item.kind.title().to_string(),
+        };
+        let severity = item.severity.as_str().to_string();
         let location = if item.sources.is_empty() {
             String::new()
         } else {
@@ -1623,9 +1942,9 @@ pub fn analyze_crash(game: &GameInstallation, _data_root: &Path) -> AppResult<Ve
         if item.candidates.is_empty() {
             findings.push(CrashFinding {
                 id: item.id,
-                title: item.kind.title().into(),
-                detail: format!("{}{location}；未定位到已启用 Mod", item.excerpt),
-                severity: item.kind.severity().into(),
+                title,
+                detail: format!("{}{location}；未定位到已启用 Mod：{}", item.summary, item.excerpt),
+                severity,
                 mod_id: None,
                 mod_name: None,
                 evidence_path: Some(item.path),
@@ -1648,16 +1967,16 @@ pub fn analyze_crash(game: &GameInstallation, _data_root: &Path) -> AppResult<Ve
                 .join("、");
             findings.push(CrashFinding {
                 id: finding_id(
-                    item.kind.title(),
+                    &title,
                     Some(candidate.entry.id.as_str()),
-                    &item.id,
+                    &format!("{}:{}", item.id, candidate.entry.id),
                 ),
-                title: item.kind.title().into(),
+                title: title.clone(),
                 detail: format!(
-                    "候选 Mod: {}；命中原因: {reasons}；全部候选: {summary}；{}{location}",
-                    candidate.entry.name, item.excerpt
+                    "{}；候选 Mod: {}；命中原因: {reasons}；全部候选: {summary}；{}{location}",
+                    item.summary, candidate.entry.name, item.excerpt
                 ),
-                severity: item.kind.severity().into(),
+                severity: severity.clone(),
                 mod_id: Some(candidate.entry.id),
                 mod_name: Some(candidate.entry.name),
                 evidence_path: Some(item.path.clone()),
@@ -1667,7 +1986,11 @@ pub fn analyze_crash(game: &GameInstallation, _data_root: &Path) -> AppResult<Ve
     }
     findings.sort_by_key(|finding| {
         (
-            finding.severity != "critical",
+            match finding.severity.as_str() {
+                "critical" => 0,
+                "warning" => 1,
+                _ => 2,
+            },
             match finding.confidence.as_str() {
                 "high" => 0,
                 "medium" => 1,
@@ -1686,6 +2009,615 @@ pub fn analyze_crash_by_id(game_id: &str, data_root: &Path) -> AppResult<Vec<Cra
     };
     analyze_crash(&game, data_root)
 }
+
+
+pub(crate) fn evidence_kind_title(kind: EvidenceKind) -> &'static str {
+    kind.title()
+}
+
+fn log_role_from_kind(kind: &str, from_bundle: bool) -> LogRole {
+    match kind {
+        "exception" => LogRole::CrashException,
+        "crash_meta" => LogRole::CrashMeta,
+        "minidump" => LogRole::Minidump,
+        "install_log" => LogRole::InstallLog,
+        "crash_reporter" => LogRole::CrashReporter,
+        "log" if from_bundle => LogRole::CrashLog,
+        _ => LogRole::Log,
+    }
+}
+
+fn process_scope_for(path: &Path, from_bundle: bool, role: LogRole) -> ProcessScope {
+    if role == LogRole::Minidump {
+        return ProcessScope::Unknown;
+    }
+    if from_bundle {
+        return ProcessScope::CrashSnapshot;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(role, LogRole::InstallLog | LogRole::CrashReporter) {
+        ProcessScope::Auxiliary
+    } else if file_name.contains("prev") || file_name.contains("previous") {
+        ProcessScope::PreviousProcess
+    } else if file_name == "player.log" || file_name.ends_with(".log") {
+        ProcessScope::CurrentProcess
+    } else {
+        ProcessScope::Unknown
+    }
+}
+
+fn is_database_conflicts_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("database_conflicts.log"))
+}
+
+fn scan_candidate_files(directory: &Path, output: &mut Vec<PathBuf>) {
+    let mut entries: Vec<_> = fs::read_dir(directory)
+        .map(|iter| iter.flatten().collect())
+        .unwrap_or_default();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        if output.len() >= MAX_LISTED_LOGS {
+            break;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_file() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.ends_with(".log") || name == "exception.txt" || name == "meta.yml" || name == "meta.yaml" {
+                output.push(entry.path());
+            }
+        } else if kind.is_dir() {
+            scan_candidate_files(&entry.path(), output);
+        }
+    }
+}
+
+fn bundle_inputs(bundle: &CrashBundle) -> Vec<(PathBuf, String)> {
+    let mut paths = Vec::new();
+    if let Some(path) = &bundle.exception_path {
+        paths.push((path.clone(), "exception".to_string()));
+    }
+    if let Some(path) = &bundle.meta_path {
+        paths.push((path.clone(), "crash_meta".to_string()));
+    }
+    for path in &bundle.log_paths {
+        let filename = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let kind = if filename == "database_conflicts.log" {
+            "db_conflicts"
+        } else {
+            "log"
+        };
+        paths.push((path.clone(), kind.to_string()));
+    }
+    paths.sort_by_cached_key(|(path, _)| {
+        (
+            match path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "exception.txt" | "meta.yml" | "meta.yaml" => 0,
+                "error.log" => 1,
+                "database_conflicts.log" => 2,
+                _ => 3,
+            },
+            path.clone(),
+        )
+    });
+    paths
+}
+
+fn gathering_inputs(game: &GameInstallation) -> (Vec<(PathBuf, String)>, bool) {
+    if let Some(bundle) = discover_crash_bundles(game).first() {
+        let mut inputs = bundle_inputs(bundle);
+        // A bundle's logs are its own snapshot. Live logs are added only when
+        // the bundle has no snapshot log at all, and are treated as auxiliary
+        // fallback after the bundle evidence so they cannot masquerade as the
+        // crash-time snapshot.
+        if bundle.log_paths.is_empty() {
+            inputs.extend(
+                live_analysis_inputs(game)
+                    .into_iter()
+                    .take(MAX_ANALYSIS_LOGS),
+            );
+        }
+        let artifact = bundle.exception_path.is_some() || bundle.minidump_path.is_some();
+        return (inputs, artifact);
+    }
+    (
+        live_analysis_inputs(game)
+            .into_iter()
+            .take(MAX_ANALYSIS_LOGS)
+            .collect(),
+        false,
+    )
+}
+
+fn parse_exception_for_rules(
+    path: &Path,
+    text: &str,
+    line_base: usize,
+) -> Option<(rules::RuleMatch, rules::ExceptionInfo, rules::ParsedBlock)> {
+    rules::classify_exception_text(path, text, line_base)
+}
+
+fn evidence_from_rule(
+    path: &Path,
+    block_line: usize,
+    rule: &rules::RuleMatch,
+    excerpt: String,
+    sources: Vec<String>,
+    matches: Vec<BlockMatch>,
+    dedupe_basis: &str,
+) -> RecordEvidence {
+    let multiple = matches.len() > 1;
+    RecordEvidence {
+        id: finding_id(rule.code.as_str(), None, &format!("{}:{dedupe_basis}", path.display())),
+        kind: rule.kind,
+        path: path.to_path_buf(),
+        excerpt,
+        sources,
+        candidates: matches
+            .into_iter()
+            .map(|matched| CandidateMatch {
+                confidence: confidence_label(matched.path_hit, multiple, matched.enabled_known)
+                    .to_string(),
+                entry: matched.mod_entry,
+                reasons: matched.reasons,
+            })
+            .collect(),
+        code: rule.code,
+        strength: rule.strength,
+        severity: rule.severity,
+        is_crash: rule.is_crash,
+        summary: rule.summary.clone(),
+        recommendation: rule.recommendation.clone(),
+        line: block_line,
+        files: vec![EvidenceRef {
+            path: path.to_path_buf(),
+            line: block_line,
+        }],
+        occurrences: 1,
+        corroborated_by: Vec::new(),
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Occurrence {
+    block: rules::ParsedBlock,
+    rule: rules::RuleMatch,
+    files: Vec<EvidenceRef>,
+    occurrences: usize,
+}
+
+fn source_location_paths(locations: &[String]) -> Vec<String> {
+    locations
+        .iter()
+        .map(|location| location_path(location).to_string())
+        .collect()
+}
+
+fn diagnostic_item_from_notice(notice: &RecordNotice) -> AnalysisSupplement {
+    let title = match notice.code {
+        RuleCode::DatabaseOverrideNotice => "数据库定义覆盖提示".to_string(),
+        RuleCode::ModVersionNotice => "Mod 版本声明提示".to_string(),
+        _ => "日志提示".to_string(),
+    };
+    let dedupe_key = format!(
+        "notice:{}:{}:{}:{}",
+        notice.code.as_str(),
+        notice.path.display(),
+        notice.line,
+        notice.summary
+    );
+    AnalysisSupplement {
+        source: SupplementSource::ModIndex,
+        code: notice.code.as_str().to_string(),
+        title,
+        summary: notice.summary.clone(),
+        recommendation: notice.recommendation.clone(),
+        strength: notice.strength,
+        severity: notice.severity,
+        is_crash: false,
+        files: vec![EvidenceRef {
+            path: notice.path.clone(),
+            line: notice.line,
+        }],
+        mod_ids: Vec::new(),
+        mod_names: notice.mod_names.clone(),
+        dedupe_key,
+        evidence: vec![notice.summary.clone()],
+    }
+}
+
+fn canonicalize_supplement(mut item: AnalysisSupplement) -> AnalysisSupplement {
+    // Hints from other modules may never promote themselves to a crash.
+    let hint_source = matches!(
+        item.source,
+        SupplementSource::ModIndex
+    ) || item.code.eq_ignore_ascii_case("database_override_notice")
+        || item.code.eq_ignore_ascii_case("mod_version_notice");
+    if hint_source {
+        item.is_crash = false;
+        item.strength = EvidenceStrength::Hint;
+        item.severity = FindingSeverity::Info;
+    } else if !item.is_crash && item.severity == FindingSeverity::Critical {
+        item.severity = FindingSeverity::Warning;
+    }
+    if !item.is_crash && item.strength == EvidenceStrength::Direct {
+        item.strength = EvidenceStrength::Indirect;
+    }
+    if item.dedupe_key.trim().is_empty() {
+        item.dedupe_key = format!("{}:{}:{}", item.source.label_zh(), item.code, item.summary);
+    }
+    item
+}
+
+/// Build the Mod index best-effort and convert it into neutral supplements.
+/// A scan failure yields an empty index and no supplements; log analysis is
+/// never blocked by the index.
+pub fn index_supplements(game: &GameInstallation) -> Vec<AnalysisSupplement> {
+    supplements_from_index(&index::build_index_best_effort(game, None))
+}
+
+/// Convert an index line result into neutral analysis supplements. Index
+/// notices are hints and never trigger a crash verdict on their own.
+pub fn supplements_from_index(index: &IndexedGame) -> Vec<AnalysisSupplement> {
+    let mut output = Vec::new();
+    for issue in index.diagnostics.iter().chain(index.mods.iter().flat_map(|m| m.diagnostics.iter())) {
+        let severity = match issue.kind {
+            ModIssueKind::OverrideNotice | ModIssueKind::VersionMismatch => FindingSeverity::Info,
+            _ => issue.severity,
+        };
+        let strength = match issue.kind {
+            ModIssueKind::OverrideNotice | ModIssueKind::VersionMismatch => EvidenceStrength::Hint,
+            _ if severity == FindingSeverity::Critical || severity == FindingSeverity::Warning => {
+                EvidenceStrength::Indirect
+            }
+            _ => EvidenceStrength::Unknown,
+        };
+        let code = match issue.kind {
+            ModIssueKind::OverrideNotice => "database_override_notice",
+            ModIssueKind::VersionMismatch => "mod_version_notice",
+            ModIssueKind::DuplicateDefinition => "duplicate_definition",
+            ModIssueKind::ReplacePathConflict => "replace_path_conflict",
+            ModIssueKind::MissingDependency => "missing_dependency",
+            ModIssueKind::UnknownReference => "unknown_reference",
+            ModIssueKind::SyntaxError => "syntax_error",
+            ModIssueKind::PathEscape => "path_escape",
+        };
+        let mut files = Vec::new();
+        if let Some(path) = &issue.path {
+            let path_is_safe = !Path::new(path).is_absolute()
+                && !path.contains(":\\")
+                && !path.contains(":/");
+            if path_is_safe {
+                files.push(EvidenceRef {
+                    path: PathBuf::from(path),
+                    line: issue.line.unwrap_or(0),
+                });
+            }
+        }
+        output.push(canonicalize_supplement(AnalysisSupplement {
+            source: SupplementSource::ModIndex,
+            code: code.to_string(),
+            title: match issue.kind {
+                ModIssueKind::OverrideNotice => "数据库定义覆盖提示".to_string(),
+                ModIssueKind::VersionMismatch => "Mod 版本声明提示".to_string(),
+                _ => "Mod 索引提示".to_string(),
+            },
+            summary: issue.summary.clone(),
+            recommendation: match issue.kind {
+                ModIssueKind::OverrideNotice => "普通数据库覆盖通常是正常加载行为，不表示崩溃；仅在它与异常时间、同一脚本位置或重复定义相互印证时处理。".to_string(),
+                ModIssueKind::VersionMismatch => "旧版本声明只是兼容性提示，不直接判定崩溃；请核对更新说明后隔离验证。".to_string(),
+                _ => "这是 Mod 索引的静态提示，不直接证明崩溃；请结合运行日志和隔离测试判断。".to_string(),
+            },
+            strength,
+            severity,
+            is_crash: false,
+            files,
+            mod_ids: issue.mod_ids.clone(),
+            mod_names: Vec::new(),
+            dedupe_key: format!(
+                "index:{}:{}:{}:{}",
+                code,
+                issue.path.as_deref().unwrap_or(""),
+                issue.line.unwrap_or(0),
+                issue.summary
+            ),
+            evidence: issue.evidence.clone(),
+        }));
+    }
+    output
+}
+
+fn merge_supplements(analysis: &mut RecordAnalysis, supplements: &[AnalysisSupplement]) {
+    let mut seen = HashMap::new();
+    for existing in &analysis.supplements {
+        seen.insert(existing.dedupe_key.clone(), existing.is_crash);
+    }
+    for item in supplements {
+        let item = canonicalize_supplement(item.clone());
+        if let Some(existing_is_crash) = seen.get(&item.dedupe_key) {
+            if *existing_is_crash || !item.is_crash {
+                continue;
+            }
+        }
+        seen.insert(item.dedupe_key.clone(), item.is_crash);
+        if item.is_crash && item.strength == EvidenceStrength::Direct {
+            analysis.has_direct_crash = true;
+        }
+        analysis.supplements.push(item);
+    }
+    analysis.supplements.sort_by(|left, right| {
+        (
+            !left.is_crash,
+            std::cmp::Reverse(left.strength.rank()),
+            std::cmp::Reverse(left.severity.rank()),
+            left.source.label_zh(),
+            left.dedupe_key.as_str(),
+        )
+            .cmp(&(
+                !right.is_crash,
+                std::cmp::Reverse(right.strength.rank()),
+                std::cmp::Reverse(right.severity.rank()),
+                right.source.label_zh(),
+                right.dedupe_key.as_str(),
+            ))
+    });
+    for item in &analysis.supplements {
+        if item.is_crash
+            && item.strength == EvidenceStrength::Direct
+            && analysis.historical_evidence.is_empty()
+        {
+            analysis.has_direct_crash = true;
+        }
+    }
+}
+
+fn apply_corroboration(evidence: &mut [RecordEvidence]) {
+    // Independent sources that point at the same script location or the same
+    // normalized rule/location are multiple-source corroboration. The direct
+    // item stays `Direct`; the supporting indirect items become `Corroborated`
+    // only when a stronger independent source exists.
+    let mut by_location: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (index, item) in evidence.iter().enumerate() {
+        for location in &item.sources {
+            let key = format!(
+                "{}:{}",
+                item.kind_title_key(),
+                location_path(location).replace('\\', "/").to_ascii_lowercase()
+            );
+            let _ = key;
+            let location_key = location_path(location).replace('\\', "/").to_ascii_lowercase();
+            by_location.entry(location_key).or_default().push(index);
+        }
+    }
+    for indices in by_location.values() {
+        let unique: Vec<usize> = {
+            let mut set = indices.clone();
+            set.sort_unstable();
+            set.dedup();
+            set
+        };
+        if unique.len() < 2 {
+            continue;
+        }
+        let has_crash = unique.iter().any(|index| evidence[*index].is_crash);
+        let direct_ids: Vec<String> = unique
+            .iter()
+            .filter(|index| evidence[**index].is_crash)
+            .map(|index| evidence[*index].id.clone())
+            .collect();
+        if has_crash {
+            for index in &unique {
+                let item = &mut evidence[*index];
+                for id in &direct_ids {
+                    if id != &item.id && !item.corroborated_by.contains(id) {
+                        item.corroborated_by.push(id.clone());
+                    }
+                }
+                if item.corroborated_by.is_empty() {
+                    item.corroborated_by = direct_ids
+                        .iter()
+                        .filter(|id| **id != item.id)
+                        .cloned()
+                        .collect();
+                }
+                if !item.is_crash && !item.corroborated_by.is_empty() {
+                    item.strength = EvidenceStrength::Corroborated;
+                }
+            }
+        } else if unique.len() >= 2 {
+            for index in &unique {
+                let others: Vec<String> = unique
+                    .iter()
+                    .filter(|other| *other != index)
+                    .map(|other| evidence[*other].id.clone())
+                    .collect();
+                let item = &mut evidence[*index];
+                if !others.is_empty() {
+                    item.corroborated_by = others;
+                    if item.strength == EvidenceStrength::Indirect {
+                        item.strength = EvidenceStrength::Corroborated;
+                    }
+                }
+            }
+        }
+    }
+}
+
+trait EvidenceKey {
+    fn kind_title_key(&self) -> &'static str;
+}
+impl EvidenceKey for RecordEvidence {
+    fn kind_title_key(&self) -> &'static str {
+        self.kind.title()
+    }
+}
+
+pub fn supplements_from_run_diff(
+    game: &GameInstallation,
+    diff: &diff::SnapshotDiff,
+    record: &CrashRecord,
+    analysis: &RecordAnalysis,
+) -> Vec<AnalysisSupplement> {
+    let mut output = Vec::new();
+    let base = diff.baseline_id.clone();
+    let summary = diff.summary_lines().join("；");
+    let evidence = diff
+        .summary_lines()
+        .into_iter()
+        .take(12)
+        .map(|line| redact_for_report(&line, game))
+        .collect::<Vec<_>>();
+    let mut files = Vec::new();
+    if let Some(directory) = &record.directory {
+        files.push(EvidenceRef {
+            path: directory.clone(),
+            line: 0,
+        });
+    } else if let Some(first) = record.logs.first() {
+        files.push(EvidenceRef {
+            path: first.path.clone(),
+            line: 0,
+        });
+    }
+    let candidate_ids = diff.candidate_mod_ids();
+    let summary = redact_for_report(&summary, game);
+    let recommendation = "运行差异仅表示与上次有证据的成功运行相比的变化，不直接证明崩溃原因；请优先核对最近新增、更新、启用或顺序变化的 Mod，并在隔离播放集复验。".to_string();
+    let _ = analysis;
+    let severity_for = |changed: bool| {
+        if changed {
+            FindingSeverity::Warning
+        } else {
+            FindingSeverity::Info
+        }
+    };
+    let strength_for = |changed: bool, unverified: bool| {
+        if unverified && !changed {
+            EvidenceStrength::Unknown
+        } else if changed {
+            EvidenceStrength::Indirect
+        } else {
+            EvidenceStrength::Hint
+        }
+    };
+    let mut push = |changed: bool,
+                    unverified: bool,
+                    code: &str,
+                    title: &str,
+                    detail: String| {
+        let key = format!("runtime-diff:{base}:{code}:{detail}");
+        output.push(canonicalize_supplement(AnalysisSupplement {
+            source: SupplementSource::RuntimeDiff,
+            code: code.to_string(),
+            title: title.to_string(),
+            summary: detail.clone(),
+            recommendation: recommendation.clone(),
+            strength: strength_for(changed, unverified),
+            severity: severity_for(changed),
+            is_crash: false,
+            files: files.clone(),
+            mod_ids: candidate_ids.clone(),
+            mod_names: Vec::new(),
+            dedupe_key: key,
+            evidence: evidence.clone(),
+        }));
+    };
+    push(
+        diff.has_observed_change(),
+        diff.has_unverified(),
+        "runtime_diff_summary",
+        "与成功运行的差异",
+        if summary.trim().is_empty() {
+            "未观察到运行快照差异。".to_string()
+        } else {
+            summary
+        },
+    );
+    if diff.game_version.changed {
+        push(
+            true,
+            false,
+            "runtime_game_version_changed",
+            "游戏版本变化",
+            format!(
+                "游戏版本从 {} 变为 {}（原始 {} → {}），版本变化只作为排查线索。",
+                diff.game_version.baseline_version,
+                diff.game_version.current_version,
+                diff.game_version.baseline_raw_version,
+                diff.game_version.current_raw_version
+            ),
+        );
+    }
+    if !diff.added.is_empty() || !diff.removed.is_empty() || !diff.updated.is_empty() {
+        push(
+            true,
+            false,
+            "runtime_mod_set_changed",
+            "Mod 集合变化",
+            format!(
+                "与基准相比：新增 {} 个、移除 {} 个、变更 {} 个 Mod；这些是变化线索，不是崩溃因果证明。",
+                diff.added.len(),
+                diff.removed.len(),
+                diff.updated.len()
+            ),
+        );
+    }
+    if diff.reordered {
+        push(
+            true,
+            false,
+            "runtime_order_changed",
+            "加载顺序变化",
+            format!(
+                "{} 个启用 Mod 的相对加载顺序发生变化；顺序变化仅作为排查线索。",
+                diff.order_changes.len()
+            ),
+        );
+    }
+    if !diff.unverified.is_empty() {
+        push(
+            false,
+            true,
+            "runtime_unverified_mods",
+            "Mod 内容未能核验",
+            format!(
+                "{} 个 Mod 的内容指纹无法比较，不能判定为未变化；请重新采集运行快照。",
+                diff.unverified.len()
+            ),
+        );
+    }
+    for note in &diff.notes {
+        push(
+            false,
+            true,
+            "runtime_diff_note",
+            "运行差异限制",
+            redact_for_report(note, game),
+        );
+    }
+    output
+}
+
+
 
 #[cfg(test)]
 mod tests {

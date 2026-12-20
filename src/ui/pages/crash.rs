@@ -12,3 +12,6 @@ mod render;
 mod suspects;
 
 pub(crate) use model::CrashPageState;
+
+#[cfg(test)]
+mod tests;
