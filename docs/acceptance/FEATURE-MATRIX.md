@@ -16,7 +16,7 @@
 
 - 可运行产品、真实游戏发现、播放集与 Mod 核心读写、三页紧凑 UI、工坊与 Mod 创作本地 UI、安装器与 MCP 本地授权均已有实现和本轮证据。
 - 真实用户配置写入仅做 HOI4 可逆验证：写入生效且新服务、新扫描能读回，随后逐字节恢复；不等同于游戏内加载验证。
-- 真实 Steamworks 订阅、发布、成就、DLC 补丁、Paradox 账号登录、游戏内验证与帧级性能对照仍未实现或未采集，继续列在矩阵内。
+- 真实 Steamworks 订阅、发布、Paradox 账号登录、游戏内验证与帧级性能对照仍未实现或未采集，继续列在矩阵内；DLC 补丁已实现 fixture/隔离路径，真实游戏内加载未执行。
 - 最新全量测试见 `evidence/logs/test/integration-test-final.log` 与 `evidence/logs/test/integration-test-3.log`，全绿；4 个真实机探针按设计 `ignored`，由独立脚本运行并记录证据。
 
 ## 用户工作流矩阵
@@ -32,13 +32,14 @@
 | LAUNCH-03 | 真实游戏进程交接与游戏内验证 | `launch::launch` | NOT_RUN | 本轮未启动真实游戏，无游戏内验证证据。 |
 | PS-01 | 播放集创建、重命名、删除与复制 | `PlaySetService::{create,rename,delete,duplicate}` | PASS | `tests/games_playsets.rs`、`tests/ui_three_pages.rs`；删除活动集有确认与唯一活动集保护。 |
 | PS-02 | 激活播放集并写 v0、v1、v1.1、CS2、EU5 加载文件 | `activate`, `games::loadfile::apply_playset` | PASS | 真实副本 6/6 读写重开；`evidence/qa/real-copy-write.json`；`tests/ui_three_pages.rs`；sentinel 保留。 |
-| PS-03 | 添加/移除 Mod、启停、批量启停、搜索与多选 | `PlaySetService`, `page_playsets`, `page_mod_library` | PASS | 三页 P0 修复后批量条、勾选、搜索、键盘焦点均已接；`tests/ui_three_pages.rs` 7/7；截图 `after-playsets.png`、`after-modlibrary*.png`。 |
+| PS-03 | 添加/移除 Mod、启停、批量启停、搜索与多选 | `PlaySetService`, `page_playsets`（启停/排序）, `page_mod_library`（仅加入目标集） | PASS | 三页 P0 修复后批量条、勾选、搜索、键盘焦点均已接；`tests/ui_three_pages.rs` 7/7；截图 `after-playsets.png`、`after-modlibrary*.png`。方案 B 将启停收口到播放集，Mod 库加入目标集待重验（MOD-03）。 |
 | PS-04 | 手动上下移、指定序号与自动排序 | `reorder`, `move_mod`, `move_mod_to`, `auto_sort` | PARTIAL | 服务层与 UI 自动排序、上下移可用；指定序号和自动排序预览/撤销未完整实现。 |
 | PS-05 | 导入与导出播放集 | `export`, `import` | PASS | `tests/games_playsets.rs`、`tests/ui_three_pages.rs`；本地 Mod 排除统计已修。 |
 | PS-06 | 缺路径与非 ASCII 标注、路径修复不搬内容 | `mods::repair`, `apply_single_repair_to_descriptor` | PARTIAL | 核心修复与测试通过；正式 UI 按钮和对话框未完整接入。 |
 | PS-07 | 保存冲突、坏 JSON、替换失败保留原文件与备份 | `atomic_write`, `games::loadfile` | PASS | `tests/games_playsets.rs`；`fs_util::replace_file_windows` 修复 1175 偶发失败并连续复测。 |
 | MOD-01 | 本地 Mod 合并扫描、来源、版本、封面与警告 | `mods::scan_mods` | PASS | 真实数据 7 游戏扫描；`evidence/qa/real-data-probe.md`；`after-modlibrary.png` 显示真实缩略图与详情。 |
-| MOD-02 | 打开本地目录、Steam 页面、工坊详情与安装状态 | `page_mod_library`, `workshop` | PARTIAL | 打开目录、工坊页面、加入播放集、快捷启停已接；真实 Steam 下载状态与翻译未实现。 |
+| MOD-02 | 打开本地目录、Steam 页面、工坊详情与安装状态 | `page_mod_library`, `workshop` | PARTIAL | 打开目录、工坊页面与加入目标播放集已接；启停/移除/排序只在播放集页，Mod 库无旁路；真实 Steam 下载状态与翻译未实现。 |
+| MOD-03 | 方案 B：Mod 库只做库存管理与加入目标本地播放集 | `page_mod_library`, `PlaySetService::add_mods` | NOT_RUN | 待 UI/领域线交接后统一验证：无启停/移除/排序入口（含右键与快捷键）、停用成员仍视为已加入且仅显示状态可跳转播放集、批量去重、目标集不自动激活、游戏配置不变、工坊详情返回位置保持、库存显示排序不影响加载顺序；专项回归待补。 |
 | WS-01 | 工坊浏览、搜索、筛选、排序、详情与依赖 | `workshop::online::{browse,detail,comments,changelog}`, `src/ui/pages/workshop/**` | PASS | 本地扫描、缓存、六档排序、依赖树与详情；`tests/workshop_studio_ui.rs` 7/7。联机浏览、搜索、详情、依赖、评论与更新日志由 `tests/workshop_live.rs` 独立 smoke 实测通过（CS1 与 V3 在线 + 断网缓存回落）。 |
 | WS-02 | 缓存封面与元数据、离线回落 | `workshop::load_cached_workshop_items`, `refresh_workshop_page` | PASS | 真实缓存扫描与合并；`tests/steam_workshop.rs` 13/13；curl 手动代理已接并脱敏。 |
 | WS-03 | Steamworks 订阅、取消订阅与下载状态回流 | `workshop::subscription::{status,subscribe,unsubscribe}`, `--steam-host workshop_*` | PARTIAL | 短命宿主已接通 Steamworks：CS1（app 255710）实机读回 `stateBits=5`（已订阅+已安装）。真实订阅/取消订阅写入与下载状态回流**未执行**（会改用户账号状态）；V3 取接口路径已修但未复测。旧的 `workshop-actions.json` 本地队列已从代码中移除，页面直接调用 Steamworks 宿主并按读回状态显示订阅、安装、等待与下载。 |
@@ -49,7 +50,7 @@
 | DLC-01 | 本地 DLC 扫描与元数据 | `dlc::scan_dlc` | PASS | 真实 DLC 26、8、31、18 等计数见真实数据探针；`tests/dlc_studio.rs`。封面与联网简介未完整实现。 |
 | DLC-02 | 已拥有、未拥有、未知与 Steam 离线表现 | `DlcEntry` | PARTIAL | 本地状态、未知所有权与离线只读展示可用；Steam 在线拥有权未接。 |
 | DLC-03 | DLC 开关并同步加载文件、重开读回 | `dlc::set_dlc_enabled` | PASS | 真实数据副本中 CK3、V3、Stellaris、HOI4 通过；`evidence/qa/real-copy-write.json`。 |
-| DLC-04 | DLC 补丁应用与恢复 | `dlc::apply_patch`, `restore_patch` | NOT_IMPLEMENTED | 后端明确 Unsupported，页面只读展示补丁状态。 |
+| DLC-04 | DLC 补丁应用与恢复 | `dlc::apply_patch`, `apply_patch_confirmed`, `restore_patch`, `patch_status` | PASS（fixture，真实副本待测） | 状态区分原版/未验证原版/已应用/第三方补丁/Steam 覆盖；未知原版与应用均需确认；原子备份目标游戏自己的 DLL、拒绝覆盖第三方 ini、恢复原字节；`src/dlc/patch.rs` 3/3、`tests/dlc_studio.rs` 2/2。页面已接官方 AlertDialog、忙碌态与结果提示；真实游戏内加载未执行。 |
 | SAVE-01 | 按游戏定位存档并两段式摘要 | `saves::scan_saves`, `saves::container` | PASS | 真实数据探针覆盖多游戏存档；`tests/saves_achievements_crash.rs` 覆盖容器解析。 |
 | SAVE-02 | 存档备份到独立 data root 与配额提示 | `saves::backup` | PASS | `tests/saves_achievements_crash.rs`；UI 双栏备份页。 |
 | SAVE-03 | 恢复副本、移入回收区、清理旧与孤儿备份 | `saves::{restore,trash,cleanup}` | PASS | `tests/saves_achievements_crash.rs`；UI 有动作。 |
@@ -63,8 +64,8 @@
 | ACC-01 | 账号入口、本地会话边界与清除 marker | `accounts::status` | PARTIAL | 本地边界与 Steam 本地账号提示可用；Paradox 登录和 DPAPI 会话未实现。 |
 | MCP-01 | 客户端配置、密钥管理、只读与读写模式 | `mcp`, `pdxnext-mcp` | PASS | `evidence/qa/mcp-smoke.json`；错误密钥、禁用、审计、明文密钥不外泄。 |
 | MCP-02 | 工具清单、授权拒绝与调用记录 | `handle_request` | PASS | 9 只读、22 授权工具、白名单写、审计落盘；每密钥能力和有效期未实现。 |
-| UPD-01 | Windows x64 Release、每用户、自选目录、卸载保留数据 | `installer/**`, `scripts/build-installer.ps1` | PARTIAL | 默认每用户与非 ASCII 自定义目录覆盖安装 PASS；每机器安装因 UAC 未跑。 |
-| UPD-02 | 更新清单、SHA-256 与隔离测试更新 | `updates::{check,verify,stage_update}` | PARTIAL | 本地 manifest、校验、错哈希拒绝 PASS；退出后自动替换消费者与正式发布渠道未实现。 |
+| UPD-01 | Windows x64 Release、每用户、自选目录、卸载保留数据 | `installer/inno/PdxNext.iss`, `xtask/src/package.rs` | PARTIAL | Inno 每用户安装静态 manifest=asInvoker；2026-12-20 修复隔离编译宏后，ISCC 静态编译 PASS，隔离脚本默认模式测试构建编译 PASS（`evidence/qa/inno-isolated-lifecycle.json`，仅 isolated-compile，未执行安装器）。**真实安装/升级/卸载/每机器 UAC 未实测（NOT_RUN）**，不记 PASS。 |
+| UPD-02 | 更新清单、SHA-256 与隔离测试更新 | `updates::{check,verify,stage_update,prepare_staged,stage_update_recorded}`, `src/updates/install.ps1` | PARTIAL | 本地 manifest、SHA-256、错哈希拒绝和清单变更清除未就绪包（`persistence` 回归待主线编译）；更新页/首页检查共用共享 Store 与一次性结果消费；安装助手隔离验证 7/7（错哈希拒绝、替换/删除后回滚重启、备份损坏不回滚、成功替换重启、重启失败保留新版、非文件目标保护），证据 `evidence/qa/updates/updater-rollback-cases.json`；**Cargo 回归未由更新线运行**，真实 Inno/UAC/正式渠道未实测。 |
 | UI-01 | 完整导航、真实页面、空态、加载与错误 | `src/ui/**` | PASS | 主页、游戏库、播放集、Mod 库、工坊、创作、DLC、存档、成就、诊断、设置均有真实页面；截图见 `ACCEPTANCE.md`。 |
 | UI-02 | 紧凑视觉、真实图片、窄窗、键盘与 DPI | `src/ui/**` | PARTIAL | 默认、窄窗、键盘和真实图片已验证；中英切换、IME 与高 DPI 未逐项完成；单一 36 DIP 窗口栏与 Windows 外壳行为未实机复测。 |
 | UI-03 | 单一 36 DIP 自绘窗口栏、Windows 外壳行为与 DPI | `src/ui/shell/**` | NOT_RUN | 规范：单一 36 DIP 窗口栏，全路由使用统一不透明 `TOPBAR`；无独立顶栏、路由页名与全局游戏选择器，左侧固定品牌。折叠键位于侧栏首行且展开/折叠两态均可点击；首页原画仅在顶栏下、侧栏右的内容容器内按实际宽高填充、居中并裁剪。拖动/双击/右键系统菜单/四边缩放/边缘贴靠/Win11 Snap Layouts/DWM 圆角投影/置顶/关闭悬停红待完整实机验收（100%/150%/200%）。 |
@@ -95,12 +96,19 @@ EU4、Imperator、Millennia、AoW4、Prison Architect 在本机未安装，仅�
 | Steamworks 订阅写入、取消订阅与下载状态回流 | NOT_RUN | 订阅**状态读回**已实机通过（CS1 `stateBits=5`）；订阅/取消订阅写入会改用户账号状态，本轮未执行。页面已直接调用 Steamworks 宿主，旧的 `workshop-actions.json` 本地队列已删除。 |
 | 真实 Steam Mod 发布与更新 | NOT_RUN | 发布链路已接通 `--steam-host workshop_publish` 短命宿主，创作页二次确认后调用并回写工坊 ID；**实机写入未执行**，需要明确授权的测试条目。`mod_studio::publish_draft` 仍是显式拒绝的无人值守入口。 |
 | 成就页面级 GUI 交互与降级路径实测 | NOT_RUN | 真实解锁时间与全球比例已由宿主实机读回（CS1 135/22、V3 152/27、CK3 218/55）；本机会话无可交互桌面，页面搜索/筛选/切游戏/滚动/窄窗与 Steam 未运行、未登录、无数据三条降级路径未实测。 |
-| DLC 补丁应用与恢复 | NOT_IMPLEMENTED | 后端只读检测，页面展示状态但不写游戏目录。 |
+| DLC 补丁应用与恢复 | PASS（fixture） / NOT_RUN（真实游戏内加载） | 后端应用、恢复与状态机；`tests/dlc_studio.rs` 与 `src/dlc/patch.rs`；页面确认流已接。 |
 | Paradox 账号登录、续期与 DPAPI 会话 | NOT_IMPLEMENTED | 账号页只给本地边界与 Steam 提示。 |
-| 更新暂存退出后自动替换 | NOT_IMPLEMENTED | 清单、下载、校验、暂存、隔离安装已实现，无退出后消费者。 |
+| 更新暂存退出后自动替换 | PARTIAL | 退出后助手消费者已实现并由隔离 mock 验证回滚/重启（7/7，见 `evidence/qa/updates/updater-rollback-cases.json`）；真实 Inno 安装、UAC 与正式发布渠道仍未测，主线 Cargo 回归待跑。 |
 | 每机器安装与正式发布渠道 | NOT_RUN | 需 UAC 与真实发布环境；本地 smoke 不覆盖。 |
 | 真实游戏进程启动与游戏内加载验证 | NOT_RUN | 未启动任何真实游戏，只验证计划与可逆配置写读回。 |
 | WinUI 与 Rust 帧级性能对照 | NOT_RUN | 无 PresentMon 和可比帧口径，诚实 UNKNOWN。 |
 | 中文输入法、高 DPI 与英文逐页验收 | NOT_RUN | 截图和键盘验收覆盖默认与窄窗；这些场景未在最终轮逐项采集。 |
 
 本文件按当前工作树和证据真实状态维护。后续若补齐任一缺口，需同时更新本矩阵与 `ACCEPTANCE.md`，不得只改 UI 文案。
+
+## 更新与回退专项（2026-12-20，更新线）
+
+- 改动范围：`src/updates/{mod,persistence,install.ps1}`、`src/ui/pages/updates/{entry,lifecycle,download,state,sections,status}.rs`、`src/ui/pages/updates.rs`、`src/ui/shell/actions/updates.rs`、`tests/updates.rs`；`src/ui/pages/mod.rs` 仍由壳层调用 `updates::render`，页面按需通过 `attach_store` 接共享 Store，不改跨线共享入口。
+- 生效调用点：首页 `AppView::stage_update` → `updates::stage_update_recorded`；检查统一 `updates::check_and_record` 并回填页面状态；更新页 `begin_download` → `updates::prepare_staged`；`install` → `launch_installer`；`ensure_state`/`shell_check_finished` → `consume_install_result`。
+- 隔离证据：`evidence/qa/updates/updater-rollback-cases.json`（实际 `src/updates/install.ps1` + mock 安装器 7 例 PASS）；`evidence/qa/updates/updates-line-evidence-20261220.json`（范围、测试名与待测项；`rustTestsNotRun=true`）。
+- 尚未验证：主线 `cargo test --locked -j 2 --test updates`、`cargo test --lib` 中更新状态文案/持久化新用例；真实 Inno 安装、每用户/每机器 UAC、正式发布渠道与真实桌面升级。上述未通过前 UPD-02 保持 PARTIAL。

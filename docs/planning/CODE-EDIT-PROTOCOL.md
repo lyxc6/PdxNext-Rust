@@ -5,14 +5,14 @@
 
 ## 0. 核心原则
 
-- 先快照，后修改；没有可校验的快照不改码。
+- 每批次一次快照，内部共享；没有可校验的快照不改码，不重复创建或全量验证。
 - 禁止默认编码覆盖。读写一律显式 UTF-8（原文件有 BOM 才保留 BOM），或直接按字节读写。
 - 单文件、可校验、可回滚：每个文件改前有哈希，改后有校验，失败可单文件恢复。
 - 不用 Cargo 之外的隐式重写；格式化/批量脚本也必须遵守本协议。
 
 ## 1. 批改前快照
 
-在 `local-artifacts/` 下建立 `src` 的原字节快照（不覆盖旧快照）：
+每批次在 `local-artifacts/` 下建立一次可复用的 `src` 原字节快照（不覆盖旧快照）：
 
 ```powershell
 scripts\New-SourceSnapshot.ps1 -Reason '改码前快照：<任务说明>'
@@ -22,7 +22,7 @@ scripts\New-SourceSnapshot.ps1 -Reason '改码前快照：<任务说明>'
 - 生成 `MANIFEST.sha256`、`MANIFEST.sha256.sha256` 与 `SNAPSHOT-INFO.txt`。
 - **记录清单哈希**（`MANIFEST.sha256.sha256` 的内容）到交接记录，作为本轮批改的基线。
 
-校验快照并确认源树未漂移：
+批次开始时核对一次源树未漂移；同一快照不重复校验：
 
 ```powershell
 scripts\Verify-SourceSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-<时间戳> -CheckSource
@@ -31,7 +31,7 @@ scripts\Verify-SourceSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-<时
 ## 2. 批改前清单
 
 每个待改文件先登记一行：`相对路径`、`当前 SHA256`、`目标内容文件`。
-清单哈希即上述快照清单哈希；若中途重做快照，必须更新清单哈希并说明原因。
+清单哈希沿用本批次快照；同批内不重做快照。后续变化和新增文件在首次写入前补单文件备份。
 
 ## 3. 禁止默认编码覆盖
 
@@ -51,6 +51,7 @@ scripts\Safe-EditFile.ps1 -Path src\foo.rs -SnapshotDir local-artifacts\src-snap
 - 当前哈希 ≠ 预改哈希时立即拒绝覆盖（说明文件被并发修改）。
 - 写入前在目标同目录生成临时文件，再次核对哈希后才原子替换。
 - 写后校验最终哈希与严格 UTF-8，并把旧字节备份到 `local-artifacts/edit-backups/`。
+- Safe-EditFile 已自动完成预哈希核对、并发拒写、写后哈希与严格 UTF-8 校验；不要手工重复，缺项合在一次调用补做。
 
 ## 5. 严格 UTF-8 校验
 
@@ -59,7 +60,7 @@ scripts\Test-StrictUtf8.ps1 -Path src -Detailed
 ```
 
 判定为失败的情形：非法 UTF-8 序列、UTF-8 BOM（未显式允许）、UTF-16/32 BOM、NUL 字节、U+FFFD 替换符。
-同时统计中文字符与直/弯引号数量，便于确认没有损坏。每次写入前后都应校验。
+同时统计中文字符与直/弯引号数量，便于确认没有损坏。每次写入前后各校验一次，不循环打印哈希或日志。
 
 ## 6. 单文件安全恢复
 

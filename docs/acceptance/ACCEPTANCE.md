@@ -147,14 +147,21 @@
 
 - 真实 Steamworks 订阅/取消订阅写入与下载状态回流、真实 Mod 发布（状态读回已实机验证，写入未执行；发布按钮明确禁用）。
 - 成就页面级 GUI 交互（搜索/筛选/切游戏/滚动/窄窗）未实测：本机会话无可交互桌面，只完成真实数据读回与截图。
-- DLC 本地补丁应用与恢复（只读检测）。
+- DLC 本地补丁的真实游戏内加载与卸载（fixture 和隔离副本的应用/恢复已验证；不触碰用户真实安装）。
 - Paradox 账号真实登录（仅本地边界与 Steam 本地账号线索）。
-- 更新暂存的“退出后自动替换”消费者（清单、校验、暂存、隔离覆盖安装已验证）。
+- 更新“退出后自动替换”消费者：已接共享 Store、回滚结果展示与隔离 mock 验证（7/7，见 `evidence/qa/updates/updater-rollback-cases.json`）；真实 Inno 安装/UAC/正式渠道及主线 Cargo 回归待测。
 - 每机器安装（需 UAC）与正式发布渠道更新。
 - 真实游戏进程交接与游戏内加载验证（本轮未启动任何游戏）。
 - 同机 WinUI/Rust 帧级性能对照（口径不可采集）。
 - 首页正式公告（无真实数据源，整块隐藏）。
 
+## DLC 本地补丁（隔离与 fixture）
+
+- 入口：DLC 页底部「本地补丁状态」；状态覆盖不可用、未检测到 API、已识别原版、版本未验证、已应用、其他工具补丁、可能被 Steam 更新覆盖。
+- 写入安全：应用前必须二次确认；未知原版额外确认；先核对目标游戏自己的备份与第三方 `cream_api.ini`，拒绝覆盖；使用同目录临时文件原子替换；成功后读回状态。
+- 恢复安全：只把本应用 loader 换回目标游戏自己的 `_o` 备份，只删除带 `; PdxNext` 标记的 ini；第三方文件保留。
+- 隔离证据：`src/dlc/patch.rs` 3/3（确认闸门、原字节恢复、第三方保护）；`tests/dlc_studio.rs` 2/2（Victoria 3 app 529340、幂等重应用、空安装与第三方拒绝）。
+- 边界：补丁只改变本地授权读取，不下载或提供 DLC 内容；真实游戏内加载/卸载未执行。本机 Stellaris 已存在旧整合包 loader 与 `_o` 备份，本应用只读识别，不接管。
 ## 视觉基线
 
 按更新后的 `../planning/IMPLEMENTATION-PLAN.md`「产品视觉与截图验收」：全局 Linear 现代暗色，工具页参考 Longbridge Pro 与 Zed 的密集操作布局，媒体页沿用 Spotify 的内容层次与旧版 PdxNext 的游戏美术。
@@ -179,3 +186,10 @@
 .\target\release\pdxnext-rust.exe                 # 完整产品，扫描真实游戏
 .\target\release\pdxnext-rust.exe --data-root .\local-data
 ```
+
+## 更新与回退（更新线专项）
+
+- 实现调用点：`updates::prepare_staged`（`src/updates/persistence.rs`；校验通过且清单哈希未变化才登记就绪，失败/取消/清单变化清理 `updates/package-*`）；`updates::stage_update_recorded`（首页暂存走共享 Store，不再写无消费者的 `pending-update.json`）；`AppView::check_updates`（`src/ui/shell/actions/updates.rs`）统一 `check_and_record` 并同步页面；页面 `entry.rs` 的 `attach_store`/`shell_check_finished` 只消费一次安装结果。
+- 安装助手（`src/updates/install.ps1`）：备份原 exe 并校验哈希；安装器失败时原子恢复原 exe 并校验，回滚成功才重启旧版；备份不可信时保留备份、报告回滚失败且不启动坏目标；成功替换后重启新版，重启失败报告且不回滚；结果显示区分“已安装 / 失败已回滚 / 失败回滚未完成”（`status.rs::install_result_title/format_install_result`）。
+- 隔离证据：`evidence/qa/updates/updater-rollback-cases.json`（实际脚本 + mock，7/7）；可重跑命令 `pwsh -NoProfile -File local-artifacts/updater-harness/cases.ps1`（只在 `local-artifacts` 与 `evidence/qa/updates` 写入，不触碰真实数据/桌面）。
+- 待主线验证（本线未运行 Cargo）：`cargo test --locked -j 2 --test updates`（4 用例，含清单变化丢弃未注册包）；`cargo test --locked -j 2 --lib updates`（`staged_package_is_only_ready_after_verification_and_is_cleaned_on_reject`、`install_result_titles_keep_success_rollback_and_plain_failure_distinct`、`install_result_detail_explains_unrecovered_rollback_without_dropping_cause`）、`--lib updates::tests`；真实 Inno 升级/UAC/正式渠道 NOT_RUN。
