@@ -149,29 +149,71 @@ pub fn is_windows_reserved(name: &str) -> bool {
 /// The display name keeps its Unicode. The folder only gets ASCII letters,
 /// digits and single underscores. A name with no ASCII letters (Chinese, for
 /// example) falls back to `mod_` plus a short stable hash, since no pinyin
-/// table is bundled.
+/// table is bundled. Mixed names keep a readable ASCII prefix and append a
+/// stable hash whenever non-ASCII characters were dropped, so `Mod 中文`
+/// and `中文 名称` can never collapse onto the same on-disk directory.
 pub fn folder_slug(name: &str) -> String {
+    let trimmed = name.trim();
     let mut slug = String::new();
-    for ch in name.chars() {
+    let mut had_non_ascii = false;
+    for ch in trimmed.chars() {
         if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
-        } else if !slug.ends_with('_') {
-            slug.push('_');
-        }
-        if slug.len() >= 48 {
-            break;
+            if slug.len() < 40 {
+                slug.push(ch.to_ascii_lowercase());
+            }
+        } else {
+            if !ch.is_ascii() {
+                had_non_ascii = true;
+            }
+            if !slug.ends_with('_') && slug.len() < 40 {
+                slug.push('_');
+            }
         }
     }
     let slug = slug.trim_matches('_');
-    if slug.is_empty() {
-        use sha2::{Digest as _, Sha256};
-        let digest = Sha256::digest(name.as_bytes());
-        return format!("mod_{}", &format!("{digest:x}")[..8]);
+    if slug.is_empty() && !had_non_ascii {
+        return hashed_folder_slug("mod", trimmed);
     }
-    if slug.as_bytes()[0].is_ascii_digit() {
+    if !had_non_ascii {
+        let slug = slug.to_string();
+        if slug.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            return format!("mod_{slug}");
+        }
+        return slug;
+    }
+    let prefix = if slug.is_empty() {
+        "mod".to_string()
+    } else if slug.as_bytes()[0].is_ascii_digit() {
         format!("mod_{slug}")
     } else {
         slug.to_string()
+    };
+    hashed_folder_slug(&prefix, trimmed)
+}
+
+fn hashed_folder_slug(prefix: &str, raw: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    let digest = Sha256::digest(raw.as_bytes());
+    let hex = format!("{digest:x}");
+    let hash = &hex[..8];
+    let keep = 64usize
+        .saturating_sub(hash.len() + 1)
+        .min(prefix.len());
+    let mut base = prefix[..keep]
+        .trim_end_matches(|ch| ch == '_' || ch == '-')
+        .to_string();
+    if base.is_empty() {
+        base = "mod".to_string();
+    }
+    let candidate = if is_windows_reserved(&format!("{base}_{hash}")) {
+        format!("mod_{hash}")
+    } else {
+        format!("{base}_{hash}")
+    };
+    if validate_folder_name(&candidate).is_ok() {
+        candidate
+    } else {
+        format!("mod_{hash}")
     }
 }
 
@@ -216,6 +258,18 @@ mod tests {
         assert_eq!(chinese, folder_slug("中文名称"));
         assert!(chinese.is_ascii());
         assert!(validate_folder_name(&chinese).is_ok());
+        let left = folder_slug("中文 甲");
+        let right = folder_slug("中文 乙");
+        assert!(left.is_ascii() && right.is_ascii());
+        assert_ne!(left, right);
+        assert_ne!(folder_slug("Mod 中文"), folder_slug("Mod"));
+        assert_ne!(folder_slug("中文 123"), folder_slug("123"));
+        for mixed in ["中文 Test", "Mod 中文", "中文123", "测试-Mod-2", "测试 mod", "中文 CAFÉ"] {
+            let slug = folder_slug(mixed);
+            assert!(slug.is_ascii(), "{mixed} -> {slug}");
+            assert!(validate_folder_name(&slug).is_ok(), "{mixed} -> {slug}");
+            assert_eq!(slug, folder_slug(mixed));
+        }
     }
 
     #[test]
@@ -502,6 +556,60 @@ pub fn edit_metadata_json(
         "tags".to_string(),
         Value::Array(tags.iter().cloned().map(Value::String).collect()),
     );
+    pretty_json(&value)
+}
+
+pub fn edit_legacy_descriptor_picture(text: &str, picture: &str) -> String {
+    let replacement = quote_legacy(picture);
+    let ranges = top_level_value_ranges(text);
+    if let Some((start, end)) = ranges
+        .iter()
+        .find(|(key, _, _)| key.eq_ignore_ascii_case("picture"))
+        .map(|(_, start, end)| (*start, *end))
+    {
+        let mut updated = text.to_string();
+        if start <= end && end <= updated.len() {
+            updated.replace_range(start..end, &replacement);
+        }
+        return updated;
+    }
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let line = format!("picture={replacement}{eol}");
+    if let Some((_, _, name_end)) = ranges
+        .into_iter()
+        .find(|(key, _, _)| key.eq_ignore_ascii_case("name"))
+    {
+        let insert_at = text[name_end..]
+            .find('\n')
+            .map(|offset| name_end + offset + 1)
+            .unwrap_or(text.len());
+        let mut updated = text.to_string();
+        let prefix = if insert_at > 0 && !updated[..insert_at].ends_with('\n') {
+            eol
+        } else {
+            ""
+        };
+        updated.insert_str(insert_at, &format!("{prefix}{line}"));
+        return updated;
+    }
+    format!("{line}{text}")
+}
+
+pub fn edit_metadata_json_picture(text: &str, picture: &str) -> AppResult<String> {
+    let stripped = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut value: Value = serde_json::from_str(stripped).map_err(|error| {
+        AppError::new(
+            ErrorKind::InvalidData,
+            format!("metadata.json 损坏，未写入: {error}"),
+        )
+    })?;
+    let Some(object) = value.as_object_mut() else {
+        return Err(AppError::new(
+            ErrorKind::InvalidData,
+            "metadata.json 顶层必须是 JSON 对象，未写入",
+        ));
+    };
+    set_string(object, "picture", picture);
     pretty_json(&value)
 }
 

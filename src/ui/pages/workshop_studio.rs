@@ -3,6 +3,7 @@ mod actions_publish;
 mod render_editor;
 mod render_publish;
 mod state;
+mod workflow;
 #[cfg(test)]
 mod tests;
 

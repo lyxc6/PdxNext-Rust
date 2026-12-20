@@ -461,13 +461,27 @@ impl StudioRepo {
     pub fn snapshots(&self, project_id: &str, limit: usize) -> AppResult<Vec<StudioSnapshot>> {
         let project_id = project_id.to_string();
         let limit = limit.clamp(1, 1000) as i64;
+        self.snapshots_page(&project_id, 0, limit as usize)
+    }
+
+    /// One page of a project's snapshots, newest first. `offset` is the
+    /// number of newer rows to skip.
+    pub fn snapshots_page(
+        &self,
+        project_id: &str,
+        offset: i64,
+        limit: usize,
+    ) -> AppResult<Vec<StudioSnapshot>> {
+        let project_id = project_id.to_string();
+        let limit = limit.clamp(1, 1000) as i64;
+        let offset = offset.max(0);
         self.store.read(move |connection| {
             let mut statement = connection.prepare(
                 "SELECT id, project_id, path, fingerprint, bytes, created_at, validated_at
                  FROM studio_snapshots WHERE project_id = ?1
-                 ORDER BY created_at DESC, id DESC LIMIT ?2",
+                 ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
             )?;
-            let rows = statement.query_map(params![project_id, limit], |row| {
+            let rows = statement.query_map(params![project_id, limit, offset], |row| {
                 Ok(StudioSnapshot {
                     id: row.get(0)?,
                     project_id: row.get(1)?,
@@ -483,6 +497,65 @@ impl StudioRepo {
                 snapshots.push(row?);
             }
             Ok(snapshots)
+        })
+    }
+
+    /// Snapshots across every project, newest first. Used by the recovery
+    /// service to detect lost snapshot content without guessing project ids.
+    pub fn all_snapshots(&self, limit: usize) -> AppResult<Vec<StudioSnapshot>> {
+        self.all_snapshots_page(0, limit)
+    }
+
+    /// One page across every project's snapshots, newest first.
+    pub fn all_snapshots_page(&self, offset: i64, limit: usize) -> AppResult<Vec<StudioSnapshot>> {
+        let limit = limit.clamp(1, 1000) as i64;
+        let offset = offset.max(0);
+        self.store.read(move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT id, project_id, path, fingerprint, bytes, created_at, validated_at
+                 FROM studio_snapshots
+                 ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2",
+            )?;
+            let rows = statement.query_map(params![limit, offset], |row| {
+                Ok(StudioSnapshot {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    path: row.get(2)?,
+                    fingerprint: row.get(3)?,
+                    bytes: row.get(4)?,
+                    created_at: row.get(5)?,
+                    validated_at: row.get(6)?,
+                })
+            })?;
+            let mut snapshots = Vec::new();
+            for row in rows {
+                snapshots.push(row?);
+            }
+            Ok(snapshots)
+        })
+    }
+
+    /// Read one snapshot row by id without relying on a bounded list.
+    pub fn snapshot_by_id(&self, id: i64) -> AppResult<Option<StudioSnapshot>> {
+        self.store.read(move |connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT id, project_id, path, fingerprint, bytes, created_at, validated_at
+                     FROM studio_snapshots WHERE id = ?1",
+                    params![id],
+                    |row| {
+                        Ok(StudioSnapshot {
+                            id: row.get(0)?,
+                            project_id: row.get(1)?,
+                            path: row.get(2)?,
+                            fingerprint: row.get(3)?,
+                            bytes: row.get(4)?,
+                            created_at: row.get(5)?,
+                            validated_at: row.get(6)?,
+                        })
+                    },
+                )
+                .optional()?)
         })
     }
 
@@ -593,7 +666,8 @@ impl StudioRepo {
 
     /// Read one restore task.
     pub fn restore_task(&self, id: i64) -> AppResult<Option<RestoreTask>> {
-        self.store.read(move |connection| read_restore(connection, id))
+        self.store
+            .read(move |connection| read_restore(connection, id))
     }
 
     /// Studio preferences (auto-restore is off by default).
@@ -696,7 +770,13 @@ impl StudioRepo {
                     sidecar_json = ?3,
                     updated_at = ?4
                  WHERE project_id = ?5",
-                params![workshop_id, i64::from(published), sidecar_json, now_ms(), project.project_id],
+                params![
+                    workshop_id,
+                    i64::from(published),
+                    sidecar_json,
+                    now_ms(),
+                    project.project_id
+                ],
             )?;
             transaction.execute(
                 "INSERT INTO studio_migrations (source_path, sha256, status, message, imported_at)

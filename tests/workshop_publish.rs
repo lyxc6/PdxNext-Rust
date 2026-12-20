@@ -181,3 +181,89 @@ fn publish_host_child_reports_a_missing_steam_library() {
 fn publish_host_verb_matches_the_dispatch_name() {
     assert_eq!(PUBLISH_VERB, "workshop_publish");
 }
+
+#[test]
+fn publish_request_rejects_preview_size_count_and_text_limits() {
+    let temp = TempDir::new();
+    let mut empty = draft(temp.path());
+    let content = temp.path().join("publish_probe");
+    fs::write(content.join("empty.png"), []).expect("empty preview");
+    empty.attachments = vec![PathBuf::from("empty.png")];
+    assert_eq!(
+        build_publish_request(&empty).expect_err("empty preview").kind,
+        ErrorKind::InvalidData
+    );
+
+    let mut huge = draft(temp.path());
+    fs::write(content.join("huge.png"), vec![0u8; 1024 * 1024]).expect("huge preview");
+    huge.attachments = vec![PathBuf::from("huge.png")];
+    assert_eq!(
+        build_publish_request(&huge).expect_err("large preview").kind,
+        ErrorKind::InvalidData
+    );
+
+    let mut many = draft(temp.path());
+    for index in 0..9 {
+        fs::write(content.join(format!("p{index}.png")), b"png").expect("preview");
+    }
+    many.attachments = (0..9).map(|index| PathBuf::from(format!("p{index}.png"))).collect();
+    assert_eq!(
+        build_publish_request(&many).expect_err("too many previews").kind,
+        ErrorKind::InvalidData
+    );
+
+    let mut long_title = draft(temp.path());
+    long_title.name = "汉".repeat(43);
+    assert_eq!(
+        build_publish_request(&long_title).expect_err("title bytes").kind,
+        ErrorKind::InvalidData
+    );
+
+    let mut long_desc = draft(temp.path());
+    long_desc.description = "a".repeat(8001);
+    assert_eq!(
+        build_publish_request(&long_desc).expect_err("description bytes").kind,
+        ErrorKind::InvalidData
+    );
+}
+
+#[test]
+fn ownership_gate_and_verify_mode_never_update_without_owned_item() {
+    use pdxnext_rust::mod_studio::publish::{
+        workshop_ownership, OwnedWorkshopItem, WorkshopOwnership,
+    };
+    let temp = TempDir::new();
+    let mut bound = draft(temp.path());
+    bound.workshop_id = Some("42".to_string());
+    let request = build_publish_request(&bound).expect("request");
+    assert_eq!(request.published_file_id, Some(42));
+    assert!(!request.verify_only);
+    assert!(WorkshopOwnership::Unbound.allows_update());
+    let item = OwnedWorkshopItem {
+        published_file_id: 42,
+        title: "发布探针".into(),
+        tags: vec![],
+        visibility: 1,
+        owner_steam_id: 76_561_198_370_719_182,
+        creator_app_id: 1_158_310,
+        time_updated: 1,
+    };
+    assert_eq!(
+        workshop_ownership(76_561_198_370_719_182, 1_158_310, Some(&item)),
+        WorkshopOwnership::Owned
+    );
+    assert_eq!(
+        workshop_ownership(1, 1_158_310, Some(&item)),
+        WorkshopOwnership::OtherAccount
+    );
+    assert_eq!(
+        workshop_ownership(76_561_198_370_719_182, 529_340, Some(&item)),
+        WorkshopOwnership::OtherApp
+    );
+    assert!(!WorkshopOwnership::OtherAccount.allows_update());
+    assert!(!WorkshopOwnership::OtherApp.allows_update());
+    assert!(!WorkshopOwnership::Unverified.allows_update());
+    // Ownership checks validate the same positive numeric id before touching Steam.
+    let invalid = pdxnext_rust::mod_studio::verify_workshop_ownership("ck3", "not-an-id");
+    assert_eq!(invalid.expect_err("invalid id").kind, ErrorKind::InvalidData);
+}

@@ -30,6 +30,14 @@ pub const PUBLISH_VERB: &str = "workshop_publish";
 
 const RESULT_OK: i32 = 1;
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(90);
+/// Steam rejects a single preview image of 1 MB or more.
+pub const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
+/// Steam accepts at most eight additional previews (images and videos).
+pub const MAX_ADDITIONAL_PREVIEWS: usize = 8;
+/// Longest update note the upload accepts.
+pub const MAX_CHANGE_NOTE_BYTES: usize = 8_000;
+/// Content descriptor ids Steam defines (`EUGCContentDescriptorID`).
+pub const CONTENT_DESCRIPTOR_IDS: [u32; 5] = [1, 2, 3, 4, 5];
 /// The upload child may run several Steam calls in a row, so it gets its own
 /// deadline: the shared host helper stops a child after twenty seconds,
 /// which is enough for a read but far too short for an upload.
@@ -45,6 +53,9 @@ const CREATE_RESULT_CALLBACK: i32 = 3403;
 
 /// Callback identifier Steam reports the finished upload under.
 const SUBMIT_RESULT_CALLBACK: i32 = 3404;
+
+/// `RemoteStorageGetPublishedFileDetailsResult_t::k_iCallback`.
+const DETAIL_RESULT_CALLBACK: i32 = 1318;
 
 /// One localized title and description submitted after the main upload.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +81,76 @@ pub struct PublishRequest {
     pub tags: Vec<String>,
     pub visibility: u32,
     pub change_note: String,
+    #[serde(default)]
+    pub content_descriptors: Vec<u32>,
     pub localizations: Vec<PublishLocalization>,
+    /// When true this request only reads and verifies ownership; nothing is
+    /// created, updated, or submitted to Steam.
+    #[serde(default)]
+    pub verify_only: bool,
+}
+
+/// Whether a Steam Workshop id may be used for an update.
+///
+/// A local sidecar id is only a claim. Updating is allowed only after the
+/// authenticated Steam detail read confirmed that the item belongs to the
+/// signed-in account and was created for this game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkshopOwnership {
+    /// No id is bound: the upload creates a new item.
+    Unbound,
+    /// Steam confirmed the signed-in account owns the item for this app.
+    Owned,
+    /// Steam confirmed a different owner.
+    OtherAccount,
+    /// Steam answered, but the item was created for another app.
+    OtherApp,
+    /// The detail read failed or was never run.
+    Unverified,
+}
+
+impl WorkshopOwnership {
+    pub fn allows_update(self) -> bool {
+        matches!(self, Self::Unbound | Self::Owned)
+    }
+}
+
+/// What the authenticated read of one of the account's Workshop items said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnedWorkshopItem {
+    pub published_file_id: u64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Steam side visibility: 0 public, 1 friends, 2 private, 3 unlisted.
+    pub visibility: i32,
+    pub owner_steam_id: u64,
+    pub creator_app_id: u32,
+    #[serde(default)]
+    pub time_updated: u32,
+}
+
+/// Decide ownership from the signed-in account and the item detail.
+///
+/// `item` is `None` when Steam could not answer, so an unknown item is never
+/// treated as editable.
+pub fn workshop_ownership(
+    account_steam_id: u64,
+    app_id: u32,
+    item: Option<&OwnedWorkshopItem>,
+) -> WorkshopOwnership {
+    let Some(item) = item else {
+        return WorkshopOwnership::Unverified;
+    };
+    if item.creator_app_id != 0 && item.creator_app_id != app_id {
+        return WorkshopOwnership::OtherApp;
+    }
+    if account_steam_id == 0 || item.owner_steam_id != account_steam_id {
+        return WorkshopOwnership::OtherAccount;
+    }
+    WorkshopOwnership::Owned
 }
 
 /// What Steam confirmed after the upload.
@@ -105,7 +185,25 @@ pub fn build_request(draft: &ModDraft) -> AppResult<PublishRequest> {
     if title.is_empty() {
         return Err(AppError::new(ErrorKind::InvalidData, "标题不能为空"));
     }
+    if title.len() > 128 {
+        return Err(AppError::new(
+            ErrorKind::InvalidData,
+            format!(
+                "标题为 {} 个 UTF-8 字节，超过 Steam 上限 128（一个汉字按 3 字节计）",
+                title.len()
+            ),
+        ));
+    }
     let description = draft.description.trim().to_string();
+    if description.len() > 8_000 {
+        return Err(AppError::new(
+            ErrorKind::InvalidData,
+            format!(
+                "描述为 {} 个 UTF-8 字节，超过 Steam 上限 8000",
+                description.len()
+            ),
+        ));
+    }
     let visibility = visibility_number(&draft.visibility).ok_or_else(|| {
         AppError::new(
             ErrorKind::InvalidData,
@@ -119,13 +217,32 @@ pub fn build_request(draft: &ModDraft) -> AppResult<PublishRequest> {
         .ok_or_else(|| {
             AppError::new(ErrorKind::InvalidData, "缺少可用的主封面 previewPath")
         })?;
-    let preview_paths = draft
-        .attachments
-        .iter()
-        .filter_map(|attachment| resolve_attachment(&target, attachment))
-        .filter(|path| is_preview_image(path))
-        .map(|path| path.to_string_lossy().to_string())
-        .collect();
+    let mut preview_paths = Vec::new();
+    for attachment in &draft.attachments {
+        let Some(path) = resolve_attachment(&target, attachment) else {
+            continue;
+        };
+        if !is_preview_image(&path) {
+            continue;
+        }
+        if preview_paths.len() >= MAX_ADDITIONAL_PREVIEWS {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                format!("附加预览最多 {MAX_ADDITIONAL_PREVIEWS} 个"),
+            ));
+        }
+        let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        if size == 0 || size >= MAX_PREVIEW_BYTES {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "预览图 {} 必须是 1 MB 以下的非空图片",
+                    path.display()
+                ),
+            ));
+        }
+        preview_paths.push(path.to_string_lossy().to_string());
+    }
     let preview_video_ids = youtube_video_id(&draft.youtube_url).into_iter().collect();
     let mut localizations = Vec::new();
     for language in &draft.languages {
@@ -149,6 +266,13 @@ pub fn build_request(draft: &ModDraft) -> AppResult<PublishRequest> {
         })?),
         _ => None,
     };
+    let change_note = format!("PdxNext 发布 {}", draft.version.trim());
+    if change_note.len() > MAX_CHANGE_NOTE_BYTES {
+        return Err(AppError::new(
+            ErrorKind::InvalidData,
+            format!("更新说明超过 Steam 上限 {MAX_CHANGE_NOTE_BYTES} 字节"),
+        ));
+    }
     Ok(PublishRequest {
         app_id,
         published_file_id,
@@ -160,8 +284,10 @@ pub fn build_request(draft: &ModDraft) -> AppResult<PublishRequest> {
         preview_video_ids,
         tags: clean_tags(&draft.tags),
         visibility,
-        change_note: format!("PdxNext 发布 {}", draft.version.trim()),
+        change_note,
+        content_descriptors: Vec::new(),
         localizations,
+        verify_only: false,
     })
 }
 
@@ -330,6 +456,14 @@ struct HostReport {
     warnings: Option<Vec<String>>,
     code: Option<HostErrorCode>,
     error: Option<String>,
+    #[serde(default)]
+    ownership: Option<String>,
+    #[serde(default)]
+    owner_steam_id: Option<u64>,
+    #[serde(default)]
+    creator_app_id: Option<u32>,
+    #[serde(default)]
+    title: Option<String>,
 }
 
 fn write_request_file(request: &PublishRequest) -> AppResult<PathBuf> {
@@ -353,29 +487,85 @@ fn write_request_file(request: &PublishRequest) -> AppResult<PathBuf> {
 
 /// Execute the upload inside the one-shot Steam host child.
 pub fn run_publish_host_verb(library_path: &Path, request_path: &Path) -> String {
-    let result = read_request(request_path).and_then(|request| {
-        SteamSession::load(library_path, request.app_id)
-            .and_then(|session| upload(&session, &request))
-    });
-    let (file_id, created, localizations, warnings, code, error) = match result {
-        Ok(outcome) => (
-            Some(outcome.published_file_id),
-            Some(outcome.created),
-            Some(outcome.localizations_applied),
-            Some(outcome.warnings),
-            None,
-            None,
-        ),
-        Err((code, message)) => (None, None, None, None, Some(code), Some(message)),
-    };
-    let report = HostReport {
-        ok: file_id.is_some(),
-        published_file_id: file_id,
-        created,
-        localizations_applied: localizations,
-        warnings,
-        code,
-        error,
+    let request = read_request(request_path);
+    let report = match request {
+        Ok(request) if request.verify_only => {
+            let result = SteamSession::load(library_path, request.app_id)
+                .and_then(|session| verify_request(&session, &request));
+            match result {
+                Ok(check) => HostReport {
+                    ok: true,
+                    published_file_id: check.file_id,
+                    created: None,
+                    localizations_applied: None,
+                    warnings: Some(Vec::new()),
+                    code: None,
+                    error: None,
+                    ownership: Some(check.ownership.clone()),
+                    owner_steam_id: check.owner_steam_id,
+                    creator_app_id: check.creator_app_id,
+                    title: check.title,
+                },
+                Err((code, message)) => HostReport {
+                    ok: false,
+                    published_file_id: None,
+                    created: None,
+                    localizations_applied: None,
+                    warnings: None,
+                    code: Some(code),
+                    error: Some(message),
+                    ownership: None,
+                    owner_steam_id: None,
+                    creator_app_id: None,
+                    title: None,
+                },
+            }
+        }
+        Ok(request) => {
+            let result = SteamSession::load(library_path, request.app_id)
+                .and_then(|session| upload(&session, &request));
+            match result {
+                Ok(outcome) => HostReport {
+                    ok: true,
+                    published_file_id: Some(outcome.published_file_id),
+                    created: Some(outcome.created),
+                    localizations_applied: Some(outcome.localizations_applied),
+                    warnings: Some(outcome.warnings),
+                    code: None,
+                    error: None,
+                    ownership: None,
+                    owner_steam_id: None,
+                    creator_app_id: None,
+                    title: None,
+                },
+                Err((code, message)) => HostReport {
+                    ok: false,
+                    published_file_id: None,
+                    created: None,
+                    localizations_applied: None,
+                    warnings: None,
+                    code: Some(code),
+                    error: Some(message),
+                    ownership: None,
+                    owner_steam_id: None,
+                    creator_app_id: None,
+                    title: None,
+                },
+            }
+        }
+        Err((code, message)) => HostReport {
+            ok: false,
+            published_file_id: None,
+            created: None,
+            localizations_applied: None,
+            warnings: None,
+            code: Some(code),
+            error: Some(message),
+            ownership: None,
+            owner_steam_id: None,
+            creator_app_id: None,
+            title: None,
+        },
     };
     format!(
         "{RESULT_PREFIX}{}",
@@ -401,17 +591,200 @@ fn read_request(path: &Path) -> Result<PublishRequest, (HostErrorCode, String)> 
 type HostFailure = (HostErrorCode, String);
 type HostResult<T> = Result<T, HostFailure>;
 
+struct OwnershipCheck {
+    file_id: Option<u64>,
+    ownership: String,
+    owner_steam_id: Option<u64>,
+    creator_app_id: Option<u32>,
+    title: Option<String>,
+}
+
+/// Read-only ownership verification for binding a local draft to an existing
+/// Steam Workshop item. This never starts an item update.
+fn verify_request(session: &SteamSession, request: &PublishRequest) -> HostResult<OwnershipCheck> {
+    let Some(file_id) = request.published_file_id.filter(|id| *id > 0) else {
+        return Err((
+            HostErrorCode::InvalidData,
+            "verify request requires a positive Workshop item id".into(),
+        ));
+    };
+    let account = current_steam_id(session)?;
+    let item = read_own_item(session, file_id)?;
+    let ownership = workshop_ownership(account, request.app_id, item.as_ref());
+    let label = match ownership {
+        WorkshopOwnership::Owned => "owned",
+        WorkshopOwnership::OtherAccount => "otherAccount",
+        WorkshopOwnership::OtherApp => "otherApp",
+        WorkshopOwnership::Unverified => "unverified",
+        WorkshopOwnership::Unbound => "unbound",
+    };
+    Ok(OwnershipCheck {
+        file_id: item.as_ref().map(|item| item.published_file_id).or(Some(file_id)),
+        ownership: label.to_string(),
+        owner_steam_id: item.as_ref().map(|item| item.owner_steam_id),
+        creator_app_id: item.as_ref().map(|item| item.creator_app_id),
+        title: item.as_ref().map(|item| item.title.clone()),
+    })
+}
+
+/// Whether a bound Workshop item belongs to the signed-in account and game.
+/// This runs only the read-only detail host; it never uploads or changes the
+/// draft sidecar.
+pub fn check_workshop_ownership(
+    game_id: &str,
+    workshop_id: &str,
+) -> AppResult<(WorkshopOwnership, Option<OwnedWorkshopItem>)> {
+    let workshop_id = workshop_id.trim();
+    if workshop_id.is_empty()
+        || !workshop_id.chars().all(|ch| ch.is_ascii_digit())
+        || workshop_id.parse::<u64>().ok().filter(|id| *id > 0).is_none()
+    {
+        return Err(AppError::new(
+            ErrorKind::InvalidData,
+            format!("无效 Workshop id '{workshop_id}'，必须是正整数"),
+        ));
+    }
+    let app_id = steam::known_app_id(game_id).ok_or_else(|| {
+        AppError::new(
+            ErrorKind::InvalidData,
+            format!("未知游戏 {game_id} 的 Steam appId"),
+        )
+    })?;
+    let file_id = workshop_id.parse::<u64>().unwrap_or(0);
+    let request = PublishRequest {
+        app_id,
+        published_file_id: Some(file_id),
+        title: String::new(),
+        description: String::new(),
+        content_path: String::new(),
+        preview_path: None,
+        preview_paths: Vec::new(),
+        preview_video_ids: Vec::new(),
+        tags: Vec::new(),
+        visibility: 0,
+        change_note: String::new(),
+        content_descriptors: Vec::new(),
+        localizations: Vec::new(),
+        verify_only: true,
+    };
+    let libraries = steam::discover_libraries()?;
+    let install_root = steam::find_appmanifest(&libraries, app_id)
+        .map(|path| steam::parse_appmanifest(&path))
+        .transpose()?
+        .map(|manifest| manifest.install_path)
+        .unwrap_or_default();
+    let steam_root = steam::find_steam_root();
+    let library = host::locate_steam_api(&install_root, steam_root.as_deref()).ok_or_else(|| {
+        AppError::new(
+            ErrorKind::NotFound,
+            format!("Could not find steam_api64.dll for Steam app {app_id}"),
+        )
+    })?;
+    let request_path = write_request_file(&request)?;
+    let output = run_publish_host(app_id, &library, &request_path);
+    let _ = std::fs::remove_file(&request_path);
+    let output = output.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::TimedOut {
+            AppError::new(
+                ErrorKind::Io,
+                "The Steam ownership check timed out.",
+            )
+        } else {
+            AppError::io("Run the Steam ownership host", error)
+        }
+    })?;
+    let payload = output.result_json().ok_or_else(|| {
+        AppError::new(ErrorKind::InvalidData, "Missing Steam ownership host result")
+    })?;
+    let report: HostReport = serde_json::from_value(payload)
+        .map_err(|_| AppError::new(ErrorKind::InvalidData, "Invalid Steam ownership host response"))?;
+    if !report.ok {
+        return Err(AppError::new(
+            match report.code {
+                Some(HostErrorCode::NoAccount) => ErrorKind::Permission,
+                Some(HostErrorCode::MissingLibrary) => ErrorKind::NotFound,
+                Some(HostErrorCode::Unsupported) => ErrorKind::Unsupported,
+                Some(HostErrorCode::BadRequest) | Some(HostErrorCode::InvalidData) => {
+                    ErrorKind::InvalidData
+                }
+                _ => ErrorKind::Io,
+            },
+            report.error.unwrap_or_else(|| "Steam ownership check failed".to_string()),
+        ));
+    }
+    let ownership = match report.ownership.as_deref() {
+        Some("owned") => WorkshopOwnership::Owned,
+        Some("otherAccount") => WorkshopOwnership::OtherAccount,
+        Some("otherApp") => WorkshopOwnership::OtherApp,
+        _ => WorkshopOwnership::Unverified,
+    };
+    let item = match (
+        report.owner_steam_id,
+        report.creator_app_id,
+        report.published_file_id,
+    ) {
+        (Some(owner_steam_id), Some(creator_app_id), Some(published_file_id)) => {
+            Some(OwnedWorkshopItem {
+                published_file_id,
+                title: report.title.unwrap_or_default(),
+                tags: Vec::new(),
+                visibility: 0,
+                owner_steam_id,
+                creator_app_id,
+                time_updated: 0,
+            })
+        }
+        _ => None,
+    };
+    Ok((ownership, item))
+}
+
 fn upload(session: &SteamSession, request: &PublishRequest) -> HostResult<PublishOutcome> {
     let ugc = interface(session, "SteamUGC", &[22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12])?;
     let utils = interface(session, "SteamUtils", &[10, 9, 8, 7])?;
 
     let (file_id, created) = match request.published_file_id {
-        Some(file_id) => (file_id, false),
+        Some(file_id) => {
+            // A bound id is only a local claim. The same authenticated read the
+            // bind flow uses must confirm the signed-in account owns it before
+            // anything is overwritten.
+            let account = current_steam_id(session)?;
+            let item = read_own_item(session, file_id)?;
+            match workshop_ownership(account, request.app_id, item.as_ref()) {
+                WorkshopOwnership::Owned => {}
+                WorkshopOwnership::OtherAccount => {
+                    return Err((
+                        HostErrorCode::NoAccount,
+                        format!(
+                            "Workshop item {file_id} belongs to another Steam account; refusing to update it"
+                        ),
+                    ))
+                }
+                WorkshopOwnership::OtherApp => {
+                    return Err((
+                        HostErrorCode::InvalidData,
+                        format!(
+                            "Workshop item {file_id} was not created for Steam app {}",
+                            request.app_id
+                        ),
+                    ))
+                }
+                WorkshopOwnership::Unbound | WorkshopOwnership::Unverified => {
+                    return Err((
+                        HostErrorCode::AccountDataUnavailable,
+                        format!(
+                            "Steam could not verify the owner of Workshop item {file_id}; refusing to update it"
+                        ),
+                    ))
+                }
+            }
+            (file_id, false)
+        }
         None => {
             let call = unsafe {
                 let create = export(session, "SteamAPI_ISteamUGC_CreateItem")?;
                 let function: unsafe extern "C" fn(*mut c_void, u32, u32) -> u64 =
-                    unsafe { std::mem::transmute(create) };
+                    std::mem::transmute(create);
                 function(ugc, request.app_id, ITEM_TYPE_COMMUNITY)
             };
             if call == 0 {
@@ -443,7 +816,7 @@ fn upload(session: &SteamSession, request: &PublishRequest) -> HostResult<Publis
     let handle = unsafe {
         let start = export(session, "SteamAPI_ISteamUGC_StartItemUpdate")?;
         let function: unsafe extern "C" fn(*mut c_void, u32, u64) -> u64 =
-            unsafe { std::mem::transmute(start) };
+            std::mem::transmute(start);
         function(ugc, request.app_id, file_id)
     };
     if handle == 0 {
@@ -486,11 +859,12 @@ fn upload(session: &SteamSession, request: &PublishRequest) -> HostResult<Publis
     set_visibility(session, ugc, handle, request.visibility)?;
     set_tags(session, ugc, handle, &request.tags)?;
     set_extra_previews(session, ugc, handle, request)?;
+    set_content_descriptors(session, ugc, handle, &request.content_descriptors)?;
 
     let submit_call = unsafe {
         let submit = export(session, "SteamAPI_ISteamUGC_SubmitItemUpdate")?;
         let function: unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> u64 =
-            unsafe { std::mem::transmute(submit) };
+            std::mem::transmute(submit);
         let note = CString::new(request.change_note.as_str()).map_err(|_| {
             (
                 HostErrorCode::InvalidData,
@@ -561,7 +935,7 @@ fn submit_localization(
     let handle = unsafe {
         let start = export(session, "SteamAPI_ISteamUGC_StartItemUpdate")?;
         let function: unsafe extern "C" fn(*mut c_void, u32, u64) -> u64 =
-            unsafe { std::mem::transmute(start) };
+            std::mem::transmute(start);
         function(ugc, app_id, file_id)
     };
     if handle == 0 {
@@ -597,7 +971,7 @@ fn submit_localization(
     let call = unsafe {
         let submit = export(session, "SteamAPI_ISteamUGC_SubmitItemUpdate")?;
         let function: unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> u64 =
-            unsafe { std::mem::transmute(submit) };
+            std::mem::transmute(submit);
         let note = CString::new("PdxNext localized title").unwrap();
         function(ugc, handle, note.as_ptr())
     };
@@ -632,6 +1006,38 @@ fn submit_localization(
     Ok(())
 }
 
+fn set_content_descriptors(
+    session: &SteamSession,
+    ugc: *mut c_void,
+    handle: u64,
+    descriptors: &[u32],
+) -> HostResult<()> {
+    if descriptors.is_empty() {
+        return Ok(());
+    }
+    for descriptor in descriptors {
+        if !CONTENT_DESCRIPTOR_IDS.contains(descriptor) {
+            return Err((
+                HostErrorCode::InvalidData,
+                format!("invalid content descriptor {descriptor}"),
+            ));
+        }
+        let ok = unsafe {
+            let address = export(session, "SteamAPI_ISteamUGC_AddContentDescriptor")?;
+            let function: unsafe extern "C" fn(*mut c_void, u64, u32) -> bool =
+                std::mem::transmute(address);
+            function(ugc, handle, *descriptor)
+        };
+        if !ok {
+            return Err((
+                HostErrorCode::AccountDataUnavailable,
+                format!("Steam refused content descriptor {descriptor}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn set_text(
     session: &SteamSession,
     ugc: *mut c_void,
@@ -648,7 +1054,7 @@ fn set_text(
     let ok = unsafe {
         let address = export(session, symbol)?;
         let function: unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> bool =
-            unsafe { std::mem::transmute(address) };
+            std::mem::transmute(address);
         function(ugc, handle, text.as_ptr())
     };
     if ok {
@@ -670,7 +1076,7 @@ fn set_visibility(
     let ok = unsafe {
         let address = export(session, "SteamAPI_ISteamUGC_SetItemVisibility")?;
         let function: unsafe extern "C" fn(*mut c_void, u64, i32) -> bool =
-            unsafe { std::mem::transmute(address) };
+            std::mem::transmute(address);
         function(ugc, handle, visibility as i32)
     };
     if ok {
@@ -705,7 +1111,7 @@ fn set_tags(
     let ok = unsafe {
         let address = export(session, "SteamAPI_ISteamUGC_SetItemTags")?;
         let function: unsafe extern "C" fn(*mut c_void, u64, *const SteamParamStringArray) -> bool =
-            unsafe { std::mem::transmute(address) };
+            std::mem::transmute(address);
         let array = SteamParamStringArray {
             strings: pointers.as_ptr(),
             count: pointers.len() as i32,
@@ -738,7 +1144,7 @@ fn set_extra_previews(
         let ok = unsafe {
             let address = export(session, "SteamAPI_ISteamUGC_AddItemPreviewFile")?;
             let function: unsafe extern "C" fn(*mut c_void, u64, *const c_char, i32) -> bool =
-                unsafe { std::mem::transmute(address) };
+                std::mem::transmute(address);
             function(ugc, handle, path.as_ptr(), PREVIEW_TYPE_IMAGE)
         };
         if !ok {
@@ -758,7 +1164,7 @@ fn set_extra_previews(
         let ok = unsafe {
             let address = export(session, "SteamAPI_ISteamUGC_AddItemPreviewVideo")?;
             let function: unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> bool =
-                unsafe { std::mem::transmute(address) };
+                std::mem::transmute(address);
             function(ugc, handle, id.as_ptr())
         };
         if !ok {
@@ -802,7 +1208,7 @@ fn wait_for_result(
     let is_complete = unsafe {
         let address = export(session, "SteamAPI_ISteamUtils_IsAPICallCompleted")?;
         let function: unsafe extern "C" fn(*mut c_void, u64, *mut bool) -> bool =
-            unsafe { std::mem::transmute(address) };
+            std::mem::transmute(address);
         function
     };
     let get_result = unsafe {
@@ -814,12 +1220,12 @@ fn wait_for_result(
             i32,
             i32,
             *mut bool,
-        ) -> bool = unsafe { std::mem::transmute(address) };
+        ) -> bool = std::mem::transmute(address);
         function
     };
     let run_callbacks = unsafe {
         let address = export(session, "SteamAPI_RunCallbacks")?;
-        let function: unsafe extern "C" fn() = unsafe { std::mem::transmute(address) };
+        let function: unsafe extern "C" fn() = std::mem::transmute(address);
         function
     };
 
@@ -900,6 +1306,11 @@ fn wait_for_next_poll(deadline: Instant) -> HostResult<()> {
     Ok(())
 }
 
+fn export_fn<T: Copy>(session: &SteamSession, symbol: &str) -> HostResult<T> {
+    let address = export(session, symbol)?;
+    Ok(unsafe { std::mem::transmute_copy(&address) })
+}
+
 fn export(session: &SteamSession, symbol: &str) -> HostResult<*mut c_void> {
     session.export(symbol).ok_or_else(|| {
         (
@@ -950,6 +1361,134 @@ fn interface(session: &SteamSession, name: &str, versions: &[u8]) -> HostResult<
         HostErrorCode::Unsupported,
         format!("Steamworks interface {name} is unavailable"),
     ))
+}
+
+/// The signed-in account's SteamID64, read from the live session.
+fn current_steam_id(session: &SteamSession) -> HostResult<u64> {
+    let user = interface(session, "SteamUser", &[23, 22, 21, 20, 19])?;
+    let get_steam_id = export_fn::<unsafe extern "C" fn(*mut c_void) -> u64>(
+        session,
+        "SteamAPI_ISteamUser_GetSteamID",
+    )?;
+    let account = unsafe { get_steam_id(user) };
+    if account == 0 || account as u32 == 0 {
+        return Err((
+            HostErrorCode::NoAccount,
+            "Sign in to Steam to verify Workshop ownership".into(),
+        ));
+    }
+    Ok(account)
+}
+
+/// `RemoteStorageGetPublishedFileDetailsResult_t` (callback 1318).
+///
+/// The field order follows `isteamremotestorage.h`; fixed-size UTF-8 buffers
+/// are byte arrays read up to the first NUL, and the three `bool`s are one
+/// byte each. Only the fields the ownership decision needs are decoded.
+#[repr(C)]
+struct OwnFileDetailResult {
+    result: i32,
+    published_file_id: u64,
+    creator_app_id: u32,
+    consumer_app_id: u32,
+    title: [u8; 129],
+    description: [u8; 8000],
+    file_handle: u64,
+    preview_file_handle: u64,
+    owner_steam_id: u64,
+    time_created: u32,
+    time_updated: u32,
+    visibility: i32,
+    banned: bool,
+    tags: [u8; 1025],
+    tags_truncated: bool,
+    file_name: [u8; 260],
+    file_size: i32,
+    preview_file_size: i32,
+    url: [u8; 256],
+    file_type: i32,
+    accepted_for_use: bool,
+}
+
+impl Default for OwnFileDetailResult {
+    fn default() -> Self {
+        // The response buffer is filled by Steam; zero-init is the only
+        // sound default for the large NUL-terminated C character arrays.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+fn read_fixed_utf8(buffer: &[u8]) -> String {
+    let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
+    String::from_utf8_lossy(&buffer[..end]).trim().to_string()
+}
+
+/// Read one Workshop item's detail through the authenticated session.
+fn read_own_item(
+    session: &SteamSession,
+    file_id: u64,
+) -> HostResult<Option<OwnedWorkshopItem>> {
+    let remote_storage = interface(session, "SteamRemoteStorage", &[16, 15, 14, 13])?;
+    let get_details = export_fn::<unsafe extern "C" fn(*mut c_void, u64, u32) -> u64>(
+        session,
+        "SteamAPI_ISteamRemoteStorage_GetPublishedFileDetails",
+    )?;
+    let call = unsafe { get_details(remote_storage, file_id, 0) };
+    if call == 0 {
+        return Ok(None);
+    }
+    let utils = interface(session, "SteamUtils", &[10, 9, 8, 7])?;
+    let is_complete = export_fn::<
+        unsafe extern "C" fn(*mut c_void, u64, *mut bool) -> bool,
+    >(session, "SteamAPI_ISteamUtils_IsAPICallCompleted")?;
+    let get_result = export_fn::<
+        unsafe extern "C" fn(*mut c_void, u64, *mut c_void, i32, i32, *mut bool) -> bool,
+    >(session, "SteamAPI_ISteamUtils_GetAPICallResult")?;
+    let run_callbacks = export_fn::<unsafe extern "C" fn()>(session, "SteamAPI_RunCallbacks")?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        unsafe { run_callbacks() };
+        let mut failed = false;
+        if unsafe { is_complete(utils, call, &mut failed) } {
+            if failed {
+                return Ok(None);
+            }
+            let mut detail = OwnFileDetailResult::default();
+            let mut io_failed = false;
+            let received = unsafe {
+                get_result(
+                    utils,
+                    call,
+                    (&mut detail as *mut OwnFileDetailResult).cast(),
+                    std::mem::size_of::<OwnFileDetailResult>() as i32,
+                    DETAIL_RESULT_CALLBACK,
+                    &mut io_failed,
+                )
+            };
+            if !received || io_failed || detail.result != RESULT_OK {
+                return Ok(None);
+            }
+            return Ok(Some(OwnedWorkshopItem {
+                published_file_id: if detail.published_file_id == 0 {
+                    file_id
+                } else {
+                    detail.published_file_id
+                },
+                title: read_fixed_utf8(&detail.title),
+                tags: read_fixed_utf8(&detail.tags)
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|tag| !tag.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                visibility: detail.visibility,
+                owner_steam_id: detail.owner_steam_id,
+                creator_app_id: detail.creator_app_id,
+                time_updated: detail.time_updated,
+            }));
+        }
+        wait_for_next_poll(deadline)?;
+    }
 }
 
 #[cfg(test)]
@@ -1163,5 +1702,53 @@ mod tests {
         let parsed = parse_call_result(CREATE_RESULT_CALLBACK, &rejected);
         assert_eq!(parsed.eresult, 8);
         assert_eq!(parsed.file_id, 0);
+    }
+
+    #[test]
+    fn ownership_requires_the_signed_in_owner_and_the_same_app() {
+        let item = OwnedWorkshopItem {
+            published_file_id: 42,
+            title: "发布探针".to_string(),
+            tags: vec!["Gameplay".to_string()],
+            visibility: 2,
+            owner_steam_id: 76561198370719182,
+            creator_app_id: 1158310,
+            time_updated: 1_700_000_000,
+        };
+        assert_eq!(
+            workshop_ownership(76561198370719182, 1158310, Some(&item)),
+            WorkshopOwnership::Owned
+        );
+        assert!(workshop_ownership(76561198370719182, 1158310, Some(&item)).allows_update());
+        assert_eq!(
+            workshop_ownership(76561198000000001, 1158310, Some(&item)),
+            WorkshopOwnership::OtherAccount
+        );
+        assert_eq!(
+            workshop_ownership(76561198370719182, 529340, Some(&item)),
+            WorkshopOwnership::OtherApp
+        );
+        assert_eq!(
+            workshop_ownership(0, 1158310, Some(&item)),
+            WorkshopOwnership::OtherAccount
+        );
+        assert_eq!(
+            workshop_ownership(76561198370719182, 1158310, None),
+            WorkshopOwnership::Unverified
+        );
+        assert!(!WorkshopOwnership::OtherAccount.allows_update());
+        assert!(!WorkshopOwnership::Unverified.allows_update());
+        assert!(WorkshopOwnership::Unbound.allows_update());
+    }
+
+    #[test]
+    fn fixed_utf8_buffers_stop_at_the_first_nul() {
+        let mut buffer = [0u8; 129];
+        let text = "维多利亚 3".as_bytes();
+        buffer[..text.len()].copy_from_slice(text);
+        buffer[text.len()] = 0;
+        buffer[text.len() + 1] = b'X';
+        assert_eq!(read_fixed_utf8(&buffer), "维多利亚 3");
+        assert_eq!(read_fixed_utf8(&[0u8; 8]), "");
     }
 }

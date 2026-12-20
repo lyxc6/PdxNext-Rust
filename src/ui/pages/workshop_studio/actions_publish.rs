@@ -5,6 +5,13 @@ use crate::mod_studio;
 use crate::ui::shell::AppView;
 use super::super::*;
 
+#[derive(Clone, Copy)]
+enum OwnershipFollowUp {
+    Preview,
+    RequestPublish,
+    ConfirmPublish,
+}
+
 impl AppView {
     pub(super) fn preview_studio_draft(&mut self, cx: &mut Context<Self>) {
         let candidate = match self.studio_candidate(cx) {
@@ -14,6 +21,17 @@ impl AppView {
                 return;
             }
         };
+        if candidate.workshop_id.as_deref().is_some_and(|id| !id.trim().is_empty()) {
+            let verified = matches!(self.studio_ui.studio_ownership, Some(mod_studio::WorkshopOwnership::Owned));
+            if !verified {
+                self.confirm_studio_ownership_for_update(
+                    candidate.clone(),
+                    cx,
+                    OwnershipFollowUp::Preview,
+                );
+                return;
+            }
+        }
         match mod_studio::preview_publish(&candidate) {
             Ok(preview) => {
                 self.studio_ui.studio_preview = Some(preview);
@@ -84,6 +102,22 @@ impl AppView {
                 return;
             }
         };
+        if candidate
+            .workshop_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty())
+            && !matches!(
+                self.studio_ui.studio_ownership,
+                Some(mod_studio::WorkshopOwnership::Owned)
+            )
+        {
+            self.confirm_studio_ownership_for_update(
+                candidate,
+                cx,
+                OwnershipFollowUp::RequestPublish,
+            );
+            return;
+        }
         match mod_studio::preview_publish(&candidate) {
             Ok(preview) => {
                 if !preview.can_publish {
@@ -137,6 +171,16 @@ impl AppView {
                 return;
             }
         };
+        if candidate.workshop_id.as_deref().is_some_and(|id| !id.trim().is_empty())
+            && !matches!(self.studio_ui.studio_ownership, Some(mod_studio::WorkshopOwnership::Owned))
+        {
+            self.confirm_studio_ownership_for_update(
+                candidate,
+                cx,
+                OwnershipFollowUp::ConfirmPublish,
+            );
+            return;
+        }
         let saved = match mod_studio::save_draft(&game, &candidate) {
             Ok(saved) => saved,
             Err(error) => {
@@ -146,32 +190,24 @@ impl AppView {
         };
         self.studio_ui.studio_publish_pending = false;
         self.studio_ui.studio_publishing = true;
-        let folder_name = saved.folder_name.clone();
         let worker_game = game.clone();
-        let snapshot_root = self.data_root.join("mod-studio-snapshots");
+        let notification_game = game.clone();
+        let store_root = self.data_root.clone();
         self.studio_ui.studio_publish_task = Some(cx.spawn(async move |view, cx| {
             let executor = cx.background_executor().clone();
             let result = executor
                 .spawn(async move {
-                    // Keep the exact pre-upload tree. If this fails, nothing is
-                    // sent to Steam.
-                    mod_studio::snapshot_draft(&saved, &snapshot_root)?;
-                    let outcome = mod_studio::publish_draft_to_steam(&saved)?;
-                    let workshop_id = outcome.published_file_id.to_string();
-                    // A failed local bind must not hide the fact that Steam
-                    // already accepted the upload: report both separately.
-                    let bound =
-                        mod_studio::bind_workshop_id(&worker_game, &folder_name, &workshop_id);
-                    Ok::<_, AppError>((outcome, bound))
+                    let store = crate::app_data::shared_store(&store_root)
+                        .map_err(|error| AppError::new(ErrorKind::Io, error.to_string()))?;
+                    super::workflow::run_real_publish(store, worker_game, &saved)
                 })
                 .await;
             let _ = view.update(cx, |this, cx| {
                 this.studio_ui.studio_publishing = false;
                 match result {
-                    Ok((outcome, bound)) => {
-                        this.studio_ui.studio_published_id =
-                            Some(outcome.published_file_id.to_string());
-                        this.reload_studio_drafts_for(&game);
+                    Ok(workflow) => {
+                        this.studio_ui.studio_published_id = Some(workflow.workshop_id.clone());
+                        this.reload_studio_drafts_for(&notification_game);
                         let mut message = format!(
                             "{} {}",
                             pick(
@@ -179,12 +215,9 @@ impl AppView {
                                 "已上传到 Steam 工坊：",
                                 "Uploaded to the Steam Workshop:"
                             ),
-                            outcome.published_file_id
+                            workflow.workshop_id
                         );
-                        if !outcome.warnings.is_empty() {
-                            message.push_str(&format!("（{}）", outcome.warnings.join("；")));
-                        }
-                        match bound {
+                        match workflow.bound {
                             Ok(_) => this.studio_ok(message, cx),
                             Err(error) => {
                                 message.push_str(&format!(
@@ -226,24 +259,316 @@ impl AppView {
                 return;
             }
         };
-        let result = mod_studio::save_draft(&game, &candidate).and_then(|saved| {
-            mod_studio::bind_workshop_id(&game, &saved.folder_name, &workshop_id)
-        });
-        match result {
-            Ok(bound) => {
-                self.reload_studio_drafts_for(&game);
-                self.select_studio_draft_by_folder(&bound.folder_name, window, cx);
-                self.studio_ok(
-                    format!(
-                        "{} {}",
-                        pick(self.lang, "已绑定本地工坊 ID：", "Bound local Workshop ID:"),
-                        workshop_id
-                    ),
-                    cx,
-                );
+        let saved = match mod_studio::save_draft(&game, &candidate) {
+            Ok(saved) => saved,
+            Err(error) => {
+                self.studio_fail(error.to_string(), cx);
+                return;
             }
-            Err(error) => self.studio_fail(error.to_string(), cx),
-        }
+        };
+        let lang = self.lang;
+        let owner_game = game.clone();
+        let folder = saved.folder_name.clone();
+        let id = workshop_id.clone();
+        self.studio_ui.studio_ownership_checking = true;
+        self.studio_ui.studio_ownership = None;
+        self.studio_ui.studio_ownership_task = Some(cx.spawn_in(window, async move |view, cx| {
+            let owner_game_id = owner_game.id.clone();
+            let workshop_id_for_check = id.clone();
+            let check = cx
+                .background_executor()
+                .spawn(async move {
+                    mod_studio::verify_workshop_ownership(&owner_game_id, &workshop_id_for_check)
+                })
+                .await;
+            let result = match check {
+                Ok((ownership, _item)) if ownership == mod_studio::WorkshopOwnership::Owned => {
+                    mod_studio::bind_workshop_id(&owner_game, &folder, &id)
+                        .map(|bound| (ownership, bound))
+                        .map_err(|error| (ownership, error))
+                }
+                Ok((ownership, _item)) => Err((
+                    ownership,
+                    AppError::new(
+                        ErrorKind::Permission,
+                        match ownership {
+                            mod_studio::WorkshopOwnership::OtherAccount => {
+                                "该工坊条目属于其他 Steam 账号，未绑定。".to_string()
+                            }
+                            mod_studio::WorkshopOwnership::OtherApp => {
+                                "该工坊条目属于其他游戏，未绑定。".to_string()
+                            }
+                            _ => "无法核验该工坊条目的归属，未绑定。".to_string(),
+                        },
+                    ),
+                )),
+                Err(error) => Err((mod_studio::WorkshopOwnership::Unverified, error)),
+            };
+            let _ = cx.update(|_window, app| {
+                let _ = view.update(app, |this, cx| {
+                    this.studio_ui.studio_ownership_checking = false;
+                    this.studio_ui.studio_ownership_task = None;
+                    match result {
+                        Ok((ownership, bound)) => {
+                            this.studio_ui.studio_ownership = Some(ownership);
+                            this.studio_ui.studio_published_id = bound.workshop_id.clone();
+                            if let Some(game) = this.active_game() {
+                                this.reload_studio_drafts_for(&game);
+                            }
+                            this.studio_ui.studio_published_id = bound.workshop_id.clone();
+                            this.notify_toast(
+                                pick(lang, "工坊归属已核验并绑定：", "Workshop ownership verified and bound:"),
+                                Tone::Green,
+                                cx,
+                            );
+                        }
+                        Err((ownership, error)) => {
+                            this.studio_ui.studio_ownership = Some(ownership);
+                            this.studio_fail(error.to_string(), cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn refresh_studio_recovery(&mut self, cx: &mut Context<Self>) {
+        let Some(game) = self.active_game() else {
+            return;
+        };
+        let data_root = self.data_root.clone();
+        let game_id = game.id.clone();
+        self.studio_ui.studio_recovery_busy = true;
+        self.studio_ui.studio_recovery_error = None;
+        self.studio_ui.studio_recovery_task = Some(cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let store = crate::app_data::shared_store(&data_root)
+                        .map_err(|error| AppError::new(ErrorKind::Io, error.to_string()))?;
+                    let own_items = mod_studio::refresh_own_items(&store, None)?;
+                    let recoveries = mod_studio::project_recoveries(&store, &game_id, "local")?;
+                    let missing = mod_studio::detect_missing(&store)?;
+                    Ok::<_, AppError>((recoveries, missing, own_items))
+                })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                this.studio_ui.studio_recovery_busy = false;
+                this.studio_ui.studio_recovery_task = None;
+                match result {
+                    Ok((recoveries, missing, own_items)) => {
+                        this.studio_ui.studio_recoveries = recoveries;
+                        this.studio_ui.studio_missing_snapshots = missing;
+                        this.studio_ui.studio_own_items = own_items;
+                        this.studio_ui.studio_recovery_error = None;
+                        if let Some(target) = this.studio_ui.studio_restore_select_target.take() {
+                            if let Some(folder) = this
+                                .studio_ui
+                                .studio_drafts
+                                .iter()
+                                .find(|draft| draft.path == target)
+                                .map(|draft| draft.folder_name.clone())
+                            {
+                                this.studio_ui.studio_selected = Some(folder);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        this.studio_ui.studio_recovery_error = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn confirm_studio_restore(&mut self, project_id: String, cx: &mut Context<Self>) {
+        self.studio_ui.studio_restore_pending = Some(project_id);
+        cx.notify();
+    }
+
+    pub(super) fn cancel_studio_restore(&mut self, cx: &mut Context<Self>) {
+        self.studio_ui.studio_restore_pending = None;
+        cx.notify();
+    }
+
+    pub(super) fn restore_studio_snapshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project_id) = self.studio_ui.studio_restore_pending.clone() else {
+            return;
+        };
+        let Some(game) = self.active_game() else {
+            return;
+        };
+        let data_root = self.data_root.clone();
+        self.studio_ui.studio_restore_pending = None;
+        self.studio_ui.studio_restore_can_retry = false;
+        self.studio_ui.studio_restore_task_state = Some("running".to_string());
+        self.studio_ui.studio_recovery_error = None;
+        self.studio_ui.studio_restore_last_project = Some(project_id.clone());
+        self.studio_ui.studio_recovery_busy = true;
+        self.studio_ui.studio_recovery_task = Some(cx.spawn_in(window, async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let store = crate::app_data::shared_store(&data_root)
+                        .map_err(|error| AppError::new(ErrorKind::Io, error.to_string()))?;
+                    let mut service =
+                        super::workflow::RealStudioService::new(store, game.clone());
+                    super::workflow::restore_from_confirmation(
+                        &mut service,
+                        &game.id,
+                        &project_id,
+                        "local",
+                    )
+                })
+                .await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.studio_ui.studio_recovery_busy = false;
+                this.studio_ui.studio_recovery_task = None;
+                match result {
+                    Ok(done) => {
+                        this.studio_ui.studio_recovery_error = None;
+                        this.studio_ui.studio_restore_task_state = Some(done.state.clone());
+                        let workshop_id = done.workshop_id.clone();
+                        if let Some(workshop_id) = workshop_id {
+                            this.studio_ui.studio_published_id = Some(workshop_id);
+                        }
+                        let bindings = super::workflow::restored_workshop_bindings(
+                            &this.studio_ui.studio_drafts,
+                            &done.target,
+                            done.workshop_id.as_deref(),
+                        );
+                        if let Some(game) = this.active_game() {
+                            this.reload_studio_drafts_for(&game);
+                            for (folder, workshop_id) in &bindings {
+                                if let Err(error) =
+                                    mod_studio::bind_workshop_id(&game, folder, workshop_id)
+                                {
+                                    this.studio_fail(error.to_string(), cx);
+                                    break;
+                                }
+                            }
+                            if !bindings.is_empty() {
+                                this.reload_studio_drafts_for(&game);
+                            }
+                        }
+                        if let Some(folder) = super::workflow::selected_folder_for_restore(
+                            &this.studio_ui.studio_drafts,
+                            &done.target,
+                        ) {
+                            this.select_studio_draft_by_folder(&folder, window, cx);
+                        }
+                        this.studio_ui.studio_restore_select_target = None;
+                        this.studio_ui.studio_recovery_loaded = true;
+                        this.refresh_studio_recovery(cx);
+                        this.notify_toast(
+                            if done.state == "done" {
+                                "快照已恢复并校验。"
+                            } else {
+                                "恢复任务已排队，请重试或稍后检查。"
+                            },
+                            if done.state == "done" { Tone::Green } else { Tone::Accent },
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        this.studio_ui.studio_recovery_error = Some(error.to_string());
+                        this.studio_ui.studio_restore_can_retry = true;
+                        this.notify_toast(error.to_string(), Tone::Red, cx);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn confirm_studio_ownership_for_update(
+        &mut self,
+        candidate: ModDraft,
+        cx: &mut Context<Self>,
+        follow_up: OwnershipFollowUp,
+    ) {
+        let Some(workshop_id) = candidate.workshop_id.clone() else {
+            match follow_up {
+                OwnershipFollowUp::Preview | OwnershipFollowUp::RequestPublish => {
+                    self.request_studio_publish(cx)
+                }
+                OwnershipFollowUp::ConfirmPublish => self.confirm_studio_publish(cx),
+            }
+            return;
+        };
+        let game_id = candidate.game_id.clone();
+        self.studio_ui.studio_ownership_checking = true;
+        let task = cx.spawn(async move |view, cx| {
+            let check = cx
+                .background_executor()
+                .spawn(async move {
+                    mod_studio::verify_workshop_ownership(&game_id, &workshop_id)
+                })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                this.studio_ui.studio_ownership_checking = false;
+                this.studio_ui.studio_ownership_task = None;
+                match check {
+                    Ok((ownership, _)) => {
+                        this.studio_ui.studio_ownership = Some(ownership);
+                        if ownership.allows_update() {
+                            this.studio_ui.studio_error = None;
+                            match follow_up {
+                                OwnershipFollowUp::Preview
+                                | OwnershipFollowUp::RequestPublish => {
+                                    this.request_studio_publish(cx)
+                                }
+                                OwnershipFollowUp::ConfirmPublish => this.confirm_studio_publish(cx),
+                            }
+                        } else {
+                            this.studio_fail(
+                                match follow_up {
+                                    OwnershipFollowUp::Preview
+                                    | OwnershipFollowUp::RequestPublish => pick(
+                                        this.lang,
+                                        "更新前必须核验已有工坊条目归属。",
+                                        "Verify the existing Workshop item ownership before updating.",
+                                    ),
+                                    OwnershipFollowUp::ConfirmPublish => pick(
+                                        this.lang,
+                                        "更新前必须确认该条目归当前账号和当前游戏所有。",
+                                        "Confirm ownership by the current account and game before updating.",
+                                    ),
+                                },
+                                cx,
+                            );
+                        }
+                    }
+                    Err(_error) => {
+                        this.studio_ui.studio_ownership = Some(mod_studio::WorkshopOwnership::Unverified);
+                        this.studio_fail(
+                            match follow_up {
+                                OwnershipFollowUp::Preview
+                                | OwnershipFollowUp::RequestPublish => pick(
+                                    this.lang,
+                                    "更新前必须核验已有工坊条目归属。",
+                                    "Verify the existing Workshop item ownership before updating.",
+                                ),
+                                OwnershipFollowUp::ConfirmPublish => pick(
+                                    this.lang,
+                                    "更新前必须确认该条目归当前账号和当前游戏所有。",
+                                    "Confirm ownership by the current account and game before updating.",
+                                ),
+                            },
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.studio_ui.studio_ownership_task = Some(task);
+        cx.notify();
     }
 
     pub(super) fn open_studio_directory(&mut self, cx: &mut Context<Self>) {

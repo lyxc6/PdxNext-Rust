@@ -152,6 +152,10 @@ impl AppView {
         self.studio_ui.studio_published_id = draft.workshop_id.clone();
         self.studio_ui.studio_publish_pending = false;
         self.studio_ui.studio_error = None;
+        self.studio_ui.studio_attachments = Some(draft.attachments.clone());
+        self.studio_ui.studio_ownership = None;
+        self.studio_ui.studio_ownership_checking = false;
+        self.studio_ui.studio_ownership_task = None;
         cx.notify();
     }
 
@@ -215,6 +219,9 @@ impl AppView {
             .to_string();
         draft.visibility =
             normalize_visibility_choice(&self.studio_ui.studio_visibility).to_string();
+        if let Some(attachments) = self.studio_ui.studio_attachments.clone() {
+            draft.attachments = attachments;
+        }
         Ok(draft)
     }
 
@@ -299,6 +306,124 @@ impl AppView {
             }
             Err(error) => self.studio_fail(error.to_string(), cx),
         }
+    }
+
+    pub(super) fn toggle_studio_tag(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut tags = split_tags(self.studio_ui.tags_input.read(cx).value().as_ref());
+        mod_studio::toggle_tag(&mut tags, tag);
+        let value = tags.join(", ");
+        self.studio_ui
+            .tags_input
+            .update(cx, |state, cx| state.set_value(value, window, cx));
+        self.invalidate_studio_preview(cx);
+    }
+
+    pub(super) fn pick_studio_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(pick(self.lang, "选择 Mod 媒体文件", "Choose mod media files").into()),
+        };
+        let receiver = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |view, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let _ = cx.update(|_window, app| {
+                let _ = view.update(app, |this, cx| {
+                    let mut attachments = this
+                        .studio_ui
+                        .studio_attachments
+                        .clone()
+                        .or_else(|| {
+                            this.studio_ui
+                                .studio_selected
+                                .as_ref()
+                                .and_then(|folder| {
+                                    this.studio_ui
+                                        .studio_drafts
+                                        .iter()
+                                        .find(|draft| &draft.folder_name == folder)
+                                        .map(|draft| draft.attachments.clone())
+                                })
+                        })
+                        .unwrap_or_default();
+                    for path in paths {
+                        if !attachments.contains(&path) {
+                            attachments.push(path);
+                        }
+                    }
+                    this.studio_ui.studio_attachments = Some(attachments);
+                    this.invalidate_studio_preview(cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn remove_studio_media(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(attachments) = self.studio_ui.studio_attachments.as_mut() {
+            if index < attachments.len() {
+                attachments.remove(index);
+                self.invalidate_studio_preview(cx);
+            }
+        }
+    }
+
+    pub(super) fn pick_studio_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(game) = self.active_game() else {
+            return;
+        };
+        let Some(folder) = self.studio_ui.studio_selected.clone() else {
+            self.studio_fail(pick(self.lang, "请先选择草稿。", "Select a draft first."), cx);
+            return;
+        };
+        let options = PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(pick(self.lang, "选择主封面图片", "Choose the main cover image").into()),
+        };
+        let receiver = cx.prompt_for_paths(options);
+        let lang = self.lang;
+        cx.spawn_in(window, async move |view, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(source) = paths.into_iter().next() else {
+                return;
+            };
+            let worker_game = game.clone();
+            let worker_folder = folder.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let draft = mod_studio::load_draft(&worker_game, &worker_folder)?;
+                    mod_studio::replace_draft_cover(&worker_game, &draft, &source)
+                })
+                .await;
+            let _ = cx.update(|_window, app| {
+                view.update(app, |this, cx| match result {
+                    Ok(updated) => {
+                        if let Some(game) = this.active_game() {
+                            this.reload_studio_drafts_for(&game);
+                        }
+                        this.studio_ui.studio_published_id = updated.workshop_id.clone();
+                        this.studio_ui.studio_preview = None;
+                        this.studio_ui.studio_error = None;
+                        this.notify_toast(
+                            pick(lang, "主封面已替换并回读。", "Main cover replaced and reloaded."),
+                            Tone::Green,
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                    Err(error) => this.studio_fail(error.to_string(), cx),
+                });
+            });
+        })
+        .detach();
     }
 
     pub(super) fn save_studio_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {

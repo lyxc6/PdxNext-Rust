@@ -290,3 +290,92 @@ fn mod_studio_page_rejects_invalid_binding_and_missing_drafts() {
     let missing = bind_workshop_id(&game, "missing_mod", "1234").expect_err("missing draft");
     assert_eq!(missing.kind, ErrorKind::NotFound);
 }
+
+#[test]
+fn mixed_chinese_and_ascii_names_never_share_an_ascii_folder() {
+    use pdxnext_rust::mod_studio::folder_slug;
+    let left = folder_slug("中文 甲");
+    let right = folder_slug("中文 乙");
+    assert_ne!(left, right);
+    assert!(left.is_ascii() && right.is_ascii());
+    assert_eq!(folder_slug("Mod 中文"), folder_slug("Mod 中文"));
+    assert_ne!(folder_slug("Mod 中文"), folder_slug("Mod"));
+    assert_ne!(folder_slug("中文123"), folder_slug("123"));
+    // All generated folders remain valid ASCII components for Victoria 3.
+    for label in ["中文 甲", "Mod 中文", "中文123", "测试-Mod-2", "Café"] {
+        let slug = folder_slug(label);
+        assert!(slug.is_ascii(), "{label} => {slug}");
+        assert!(slug.len() <= 64);
+    }
+}
+
+#[test]
+fn tag_candidates_are_per_game_deduplicated_and_keep_custom_tags() {
+    use pdxnext_rust::mod_studio::{tag_options, toggle_tag};
+    let victoria = tag_options("victoria3", &["Economy And Buildings".into(), "自定义标签".into()]);
+    assert!(victoria.iter().any(|tag| tag == "Economy And Buildings"));
+    assert_eq!(victoria.iter().filter(|tag| *tag == "Economy And Buildings").count(), 1);
+    assert!(victoria.iter().any(|tag| tag == "自定义标签"));
+    let ck3 = tag_options("ck3", &[]);
+    assert!(ck3.iter().any(|tag| tag == "Characters"));
+    assert!(!ck3.iter().any(|tag| tag == "Economy And Buildings"));
+    let mut tags = vec!["Gameplay".into(), "自定义标签".into()];
+    toggle_tag(&mut tags, "Gameplay");
+    assert!(!tags.iter().any(|tag| tag == "Gameplay"));
+    toggle_tag(&mut tags, "Custom");
+    assert!(tags.iter().any(|tag| tag == "Custom"));
+    assert!(tags.iter().any(|tag| tag == "自定义标签"));
+}
+
+#[test]
+fn main_cover_replacement_preserves_descriptor_and_reads_back() {
+    use pdxnext_rust::mod_studio::replace_draft_cover;
+    let temp = TempDir::new();
+    let mod_root = temp.path().join("mod");
+    fs::create_dir_all(&mod_root).expect("mod root");
+    let game = make_game("victoria3", "1", temp.path(), &mod_root, Some(529340));
+    let created = create_draft(
+        &game,
+        &CreateModDraftRequest::new("cover_probe", "中文封面"),
+    )
+    .expect("create draft");
+    let before = fs::read_to_string(created.path.join(".metadata").join("metadata.json")).expect("metadata");
+    let source = temp.path().join("cover.png");
+    fs::write(&source, vec![0u8; 1024]).expect("cover bytes");
+    let updated = replace_draft_cover(&game, &created, &source).expect("replace cover");
+    assert_eq!(updated.picture.as_deref(), Some("thumbnail.png"));
+    assert!(updated.path.join(".metadata").join("thumbnail.png").is_file());
+    let after = fs::read_to_string(created.path.join(".metadata").join("metadata.json")).expect("metadata");
+    let before_value: serde_json::Value = serde_json::from_str(&before).expect("before json");
+    let after_value: serde_json::Value = serde_json::from_str(&after).expect("after json");
+    assert_eq!(before_value.get("name"), after_value.get("name"));
+    assert_eq!(after_value.get("picture").and_then(|v| v.as_str()), Some("thumbnail.png"));
+    let too_large = temp.path().join("large.png");
+    fs::write(&too_large, vec![0u8; 1024 * 1024]).expect("large");
+    let error = replace_draft_cover(&game, &updated, &too_large).expect_err("large cover rejected");
+    assert_eq!(error.kind, ErrorKind::InvalidData);
+}
+
+#[test]
+fn media_descriptions_enforce_preview_rules_without_upload() {
+    use pdxnext_rust::mod_studio::{describe_media_paths, preview_slots};
+    let temp = TempDir::new();
+    let directory = temp.path();
+    let png = directory.join("shot.png");
+    fs::write(&png, vec![0u8; 1024]).expect("png");
+    let text = directory.join("notes.txt");
+    fs::write(&text, b"notes").expect("text");
+    let empty = directory.join("empty.png");
+    fs::write(&empty, []).expect("empty");
+    let large = directory.join("large.jpg");
+    fs::write(&large, vec![0u8; 1024 * 1024]).expect("large");
+    let media = describe_media_paths(&[png.clone(), text.clone(), empty.clone(), large.clone()]);
+    assert!(media[0].is_preview && media[0].problem.is_none());
+    assert!(!media[1].is_preview && media[1].problem.is_none());
+    assert!(media[2].problem.is_some());
+    assert!(media[3].problem.is_some());
+    let error = preview_slots(&media).expect_err("invalid previews block");
+    assert_eq!(error.kind, ErrorKind::InvalidData);
+    let clean = describe_media_paths(&[png]);
+    assert_eq!(preview_slots(&clean).expect("valid preview").len(), 1);
+}

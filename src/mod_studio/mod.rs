@@ -4,18 +4,252 @@
 mod descriptor;
 pub mod publish;
 pub mod projects;
+pub mod recovery;
 mod zip;
 
-pub use descriptor::{family_for_game, folder_slug, validate_folder_name, ModDescriptorFamily};
-pub use publish::{build_request as build_publish_request, publish_draft_to_steam, PublishOutcome};
+pub use descriptor::{
+    family_for_game, folder_slug, validate_folder_name, ModDescriptorFamily,
+};
+pub use publish::check_workshop_ownership as verify_workshop_ownership;
+pub use publish::{
+    build_request as build_publish_request, check_workshop_ownership, publish_draft_to_steam,
+    PublishOutcome, WorkshopOwnership,
+};
 pub use projects::{project_state, snapshot_draft, ProjectState};
+pub use recovery::{
+    cache_own_items, cached_download_items, create_snapshot, detect_missing, project_health,
+    project_recoveries, refresh_own_items, restore_snapshot, verify_snapshot, DownloadCandidate,
+    MissingReason, MissingSnapshot, ProjectHealth, ProjectRecovery,
+};
+
+const MAX_MEDIA_ATTACHMENTS: usize = 16;
+const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
+const MAX_EXTRA_PREVIEWS: usize = 8;
+
+fn is_preview_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
+            )
+        })
+}
+
+fn validate_preview_image(source: &Path) -> AppResult<u64> {
+    let bytes = fs::metadata(source).map_err(|error| AppError::path(source, error))?.len();
+    if !is_preview_image(source) {
+        return Err(AppError::new(
+            ErrorKind::InvalidData,
+            "主封面必须是 PNG、JPG、JPEG、GIF、WebP 或 BMP 图片",
+        ));
+    }
+    if bytes == 0 || bytes >= MAX_PREVIEW_BYTES {
+        return Err(AppError::new(
+            ErrorKind::InvalidData,
+            "主封面必须是 1 MB 以下的非空图片",
+        ));
+    }
+    Ok(bytes)
+}
+
+/// A media attachment as the form shows it, with the problems Steam would
+/// otherwise silently ignore.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StudioMedia {
+    pub path: PathBuf,
+    pub file_name: String,
+    pub bytes: u64,
+    /// Uploaded as an additional Steam preview image.
+    pub is_preview: bool,
+    /// `Some(reason)` when the file can never be uploaded.
+    pub problem: Option<String>,
+}
+
+/// Describe attachments from the saved draft, resolving each one inside the
+/// draft folder. Missing files are reported instead of silently dropped.
+pub fn describe_media(draft: &ModDraft) -> Vec<StudioMedia> {
+    let target = absolute_path(&draft.path);
+    draft
+        .attachments
+        .iter()
+        .map(|attachment| {
+            let resolved = resolve_attachment(&target, attachment);
+            let display = resolved.as_deref().unwrap_or(attachment.as_path());
+            let file_name = display
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("attachment")
+                .to_string();
+            match resolved {
+                None => StudioMedia {
+                    path: attachment.clone(),
+                    file_name,
+                    bytes: 0,
+                    is_preview: false,
+                    problem: Some("附件不存在或不在草稿目录内".to_string()),
+                },
+                Some(path) => {
+                    let bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                    let is_preview = is_preview_image(&path);
+                    let problem = if is_preview && (bytes == 0 || bytes >= MAX_PREVIEW_BYTES) {
+                        Some("预览图必须是 1 MB 以下的非空图片".to_string())
+                    } else {
+                        None
+                    };
+                    StudioMedia {
+                        path: attachment.clone(),
+                        file_name,
+                        bytes,
+                        is_preview,
+                        problem,
+                    }
+                }
+            }
+        })
+        .collect()
+}
+
+/// Describe externally chosen media before they are imported into the draft.
+pub fn describe_media_paths(paths: &[PathBuf]) -> Vec<StudioMedia> {
+    paths
+        .iter()
+        .map(|path| {
+            let absolute = absolute_path(path);
+            let file_name = absolute
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("attachment")
+                .to_string();
+            let bytes = fs::metadata(&absolute).map(|meta| meta.len()).unwrap_or(0);
+            let is_preview = is_preview_image(&absolute);
+            let problem = if !absolute.is_file() {
+                Some("文件不存在".to_string())
+            } else if is_preview && (bytes == 0 || bytes >= MAX_PREVIEW_BYTES) {
+                Some("预览图必须是 1 MB 以下的非空图片".to_string())
+            } else {
+                None
+            };
+            StudioMedia {
+                path: absolute,
+                file_name,
+                bytes,
+                is_preview,
+                problem,
+            }
+        })
+        .collect()
+}
+
+/// Whether an attachment can be sent as an extra Steam preview.
+///
+/// Steam accepts only images under 1 MB and at most eight extra previews.
+pub fn preview_slots(media: &[StudioMedia]) -> AppResult<Vec<PathBuf>> {
+    let mut previews = Vec::new();
+    for entry in media.iter().filter(|entry| entry.is_preview) {
+        if entry.bytes == 0 || entry.bytes >= MAX_PREVIEW_BYTES {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                format!("预览图必须是 1 MB 以下的非空图片: {}", entry.file_name),
+            ));
+        }
+        if previews.len() == MAX_EXTRA_PREVIEWS {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                format!("附加预览最多 {MAX_EXTRA_PREVIEWS} 个"),
+            ));
+        }
+        previews.push(entry.path.clone());
+    }
+    Ok(previews)
+}
+
+const COMMON_TAGS: &[&str] = &[
+    "Balance", "Events", "Expansion", "Fixes", "Gameplay", "Graphics", "Historical", "Map",
+    "Sound", "Total Conversion", "Translation", "Utilities", "Warfare",
+];
+const VICTORIA3_TAGS: &[&str] = &[
+    "Alternative History", "Balance", "Cultures And Religions", "Diplomacy",
+    "Economy And Buildings", "Events", "Expansion", "Fixes", "Flags", "Gameplay", "Graphics",
+    "Historical", "Interest Groups", "Journal Entries", "Map", "New Nations", "Pops", "Sound",
+    "Technologies", "Total Conversion", "Trade", "Translation", "Utilities", "Warfare",
+];
+const CK3_TAGS: &[&str] = &[
+    "Alternative History", "Balance", "Characters", "Culture", "Events", "Expansion", "Fixes",
+    "Gameplay", "Graphics", "Historical", "Interface", "Map", "Religion", "Sound",
+    "Total Conversion", "Translation", "Utilities", "Warfare",
+];
+const STELLARIS_TAGS: &[&str] = &[
+    "Balance", "Events", "Expansion", "Fixes", "Gameplay", "Graphics", "Historical", "Interface",
+    "Map", "Megastructures", "Ships", "Sound", "Species", "Technologies", "Total Conversion",
+    "Translation", "Utilities", "Warfare",
+];
+const EU4_TAGS: &[&str] = &[
+    "Balance", "Events", "Expansion", "Fixes", "Gameplay", "Graphics", "Historical", "Interface",
+    "Map", "Missions", "Sound", "Total Conversion", "Trade", "Translation", "Utilities", "Warfare",
+];
+const HOI4_TAGS: &[&str] = &[
+    "Balance", "Events", "Expansion", "Fixes", "Gameplay", "Graphics", "Historical", "Interface",
+    "Map", "Sound", "Technologies", "Total Conversion", "Translation", "Units", "Utilities",
+    "Warfare",
+];
+const IMPERATOR_TAGS: &[&str] = &[
+    "Balance", "Events", "Expansion", "Fixes", "Gameplay", "Graphics", "Historical", "Interface",
+    "Map", "Religion", "Sound", "Total Conversion", "Translation", "Utilities", "Warfare",
+];
+
+fn workshop_tag_catalog(game_id: &str) -> &'static [&'static str] {
+    match steam::canonical_game_id(game_id).as_str() {
+        "victoria3" => VICTORIA3_TAGS,
+        "ck3" => CK3_TAGS,
+        "stellaris" => STELLARIS_TAGS,
+        "eu4" | "eu5" => EU4_TAGS,
+        "hoi4" => HOI4_TAGS,
+        "imperator_rome" => IMPERATOR_TAGS,
+        _ => COMMON_TAGS,
+    }
+}
+
+/// Candidate tags for a game, with the draft's own tags kept even when they
+/// are not in the catalog.
+pub fn tag_options(game_id: &str, selected: &[String]) -> Vec<String> {
+    let mut options: Vec<String> = workshop_tag_catalog(game_id)
+        .iter()
+        .map(|tag| (*tag).to_string())
+        .collect();
+    for tag in clean_tags(selected) {
+        if !options
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&tag))
+        {
+            options.push(tag);
+        }
+    }
+    options
+}
+
+/// Toggle one candidate tag in a tag list.
+pub fn toggle_tag(tags: &mut Vec<String>, tag: &str) {
+    if let Some(index) = tags
+        .iter()
+        .position(|existing| existing.eq_ignore_ascii_case(tag))
+    {
+        tags.remove(index);
+    } else {
+        tags.push(tag.to_string());
+    }
+    *tags = clean_tags(tags);
+}
+
 
 use crate::contracts::{
     AppError, AppResult, ErrorKind, GameInstallation, ModDraft, ModLocalization, PublishPreview,
 };
 use crate::steam;
 use descriptor::{
-    absolute_path, atomic_write, clean_tags, edit_legacy_descriptor, edit_metadata_json,
+    absolute_path, atomic_write, clean_tags, edit_legacy_descriptor,
+    edit_legacy_descriptor_picture, edit_metadata_json, edit_metadata_json_picture,
     legacy_common_descriptor, legacy_outer_descriptor, metadata_payload, parse_legacy_descriptor,
     placeholder_png, pretty_json, validate_safe_component,
 };
@@ -252,6 +486,12 @@ fn import_external_attachment(target: &Path, source: &Path) -> AppResult<PathBuf
 }
 
 fn validate_attachments(target: &Path, attachments: &[PathBuf]) -> AppResult<Vec<PathBuf>> {
+    if attachments.len() > MAX_MEDIA_ATTACHMENTS {
+        return Err(AppError::new(
+            ErrorKind::InvalidData,
+            format!("媒体附件最多 {MAX_MEDIA_ATTACHMENTS} 个"),
+        ));
+    }
     let mut resolved = Vec::new();
     for attachment in attachments {
         let stored = stored_attachment(target, attachment).unwrap_or_else(|| {
@@ -342,6 +582,7 @@ pub fn create_draft(
     let thumbnail_bytes = match &request.thumbnail_source {
         Some(source) => {
             let path = absolute_path(source);
+            validate_preview_image(&path)?;
             fs::read(&path).map_err(|error| AppError::path(&path, error))?
         }
         None => placeholder_png(96, 96),
@@ -632,6 +873,32 @@ pub fn save_draft(game: &GameInstallation, draft: &ModDraft) -> AppResult<ModDra
     })?;
     let languages = clean_languages(&draft.languages);
     let attachments = validate_attachments(&target, &draft.attachments)?;
+    let mut preview_count = 0usize;
+    for attachment in &attachments {
+        let Some(path) = resolve_attachment(&target, attachment) else {
+            continue;
+        };
+        if !is_preview_image(&path) {
+            continue;
+        }
+        let size = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        if size == 0 || size >= MAX_PREVIEW_BYTES {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "预览图 {} 必须是 1 MB 以下的非空图片",
+                    path.display()
+                ),
+            ));
+        }
+        preview_count += 1;
+        if preview_count > MAX_EXTRA_PREVIEWS {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                format!("附加预览最多 {MAX_EXTRA_PREVIEWS} 张"),
+            ));
+        }
+    }
     let youtube_url = draft.youtube_url.trim().to_string();
     let sidecar = StudioSidecar {
         version: 1,
@@ -770,6 +1037,116 @@ fn read_sidecar(target: &Path) -> AppResult<StudioSidecar> {
     })
 }
 
+fn quote_descriptor_path(target: &Path) -> String {
+    let path = absolute_path(target).to_string_lossy().replace('\\', "/");
+    format!("\"{}\"", path.replace('"', "\\\""))
+}
+
+/// Replace the main cover without rewriting unrelated descriptor fields.
+///
+/// The source is copied to the descriptor family's canonical thumbnail name
+/// first, then the descriptor's `picture` field is updated to that file and
+/// read back. The path keeps its ASCII folder and is never moved.
+pub fn replace_draft_cover(
+    game: &GameInstallation,
+    draft: &ModDraft,
+    source: &Path,
+) -> AppResult<ModDraft> {
+    validate_safe_component(&draft.folder_name)?;
+    let family = family_for_game(game);
+    if !family.can_create() {
+        return Err(AppError::unsupported(format!(
+            "游戏 {} 当前不支持本地 Mod 描述符",
+            game.id
+        )));
+    }
+    let target = draft_path(game, &draft.folder_name);
+    if !target.is_dir() {
+        return Err(AppError::new(
+            ErrorKind::NotFound,
+            format!("Mod 目录不存在: {}", target.display()),
+        ));
+    }
+    let source = absolute_path(source);
+    validate_preview_image(&source)?;
+    let thumbnail_bytes = fs::read(&source).map_err(|error| AppError::path(&source, error))?;
+    match family {
+        ModDescriptorFamily::Legacy => {
+            let inner = inner_descriptor_path(&target);
+            let outer = outer_descriptor_path(game, &draft.folder_name);
+            let original_inner = fs::read(&inner).ok();
+            let original_outer = fs::read(&outer).ok();
+            let thumbnail = target.join("thumbnail.png");
+            let original_thumbnail = fs::read(&thumbnail).ok();
+            if original_inner.is_none() && original_outer.is_none() {
+                return Err(AppError::new(
+                    ErrorKind::NotFound,
+                    format!("未找到 Mod 描述符: {}", inner.display()),
+                ));
+            }
+            let new_inner = match original_inner.as_deref() {
+                Some(bytes) => edit_legacy_descriptor_picture(
+                    &String::from_utf8_lossy(bytes),
+                    "thumbnail.png",
+                ),
+                None => {
+                    let mut text = legacy_common_descriptor(
+                        draft.name.trim(),
+                        draft.version.trim(),
+                        draft.supported_version.trim(),
+                        &clean_tags(&draft.tags),
+                    );
+                    text.push_str("path=");
+                    text.push_str(&quote_descriptor_path(&target));
+                    text.push('\n');
+                    text
+                }
+            };
+            let new_outer = match original_outer.as_deref() {
+                Some(bytes) => Some(edit_legacy_descriptor_picture(
+                    &String::from_utf8_lossy(bytes),
+                    "thumbnail.png",
+                )),
+                None => None,
+            };
+            atomic_write(&thumbnail, &thumbnail_bytes)?;
+            if let Err(error) = atomic_write(&inner, new_inner.as_bytes()) {
+                let _ = restore_file(&thumbnail, original_thumbnail.as_deref());
+                return Err(error);
+            }
+            if let Some(new_outer) = new_outer {
+                if let Err(error) = atomic_write(&outer, new_outer.as_bytes()) {
+                    let _ = restore_file(&inner, original_inner.as_deref());
+                    let _ = restore_file(&thumbnail, original_thumbnail.as_deref());
+                    return Err(error);
+                }
+            }
+            load_draft(game, &draft.folder_name)
+        }
+        ModDescriptorFamily::Metadata => {
+            let metadata_path = metadata_descriptor_path(&target);
+            let original = fs::read(&metadata_path)
+                .map_err(|error| AppError::path(&metadata_path, error))?;
+            let metadata_dir = target.join(".metadata");
+            fs::create_dir_all(&metadata_dir)
+                .map_err(|error| AppError::path(&metadata_dir, error))?;
+            let thumbnail = metadata_dir.join("thumbnail.png");
+            let original_thumbnail = fs::read(&thumbnail).ok();
+            let updated = edit_metadata_json_picture(
+                &String::from_utf8_lossy(&original),
+                "thumbnail.png",
+            )?;
+            atomic_write(&thumbnail, &thumbnail_bytes)?;
+            if let Err(error) = atomic_write(&metadata_path, updated.as_bytes()) {
+                let _ = restore_file(&thumbnail, original_thumbnail.as_deref());
+                return Err(error);
+            }
+            load_draft(game, &draft.folder_name)
+        }
+        ModDescriptorFamily::Unsupported => unreachable!(),
+    }
+}
+
 /// Build the exact publish payload and validation warnings for review.
 pub fn preview_publish(draft: &ModDraft) -> AppResult<PublishPreview> {
     let title = draft.name.trim().to_string();
@@ -834,13 +1211,35 @@ pub fn preview_publish(draft: &ModDraft) -> AppResult<PublishPreview> {
         blocking = true;
     }
     let mut attachment_paths = Vec::new();
+    let mut preview_paths = Vec::new();
     for attachment in &draft.attachments {
-        if let Some(path) = resolve_attachment(&target, attachment) {
-            attachment_paths.push(path);
-        } else {
+        let Some(path) = resolve_attachment(&target, attachment) else {
             warnings.push(format!("附件不存在或不在草稿目录内: {}", attachment.display()));
             blocking = true;
+            continue;
+        };
+        attachment_paths.push(path.clone());
+        if !is_preview_image(&path) {
+            continue;
         }
+        let bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        if bytes == 0 || bytes >= MAX_PREVIEW_BYTES {
+            warnings.push(format!(
+                "预览图必须是 1 MB 以下的非空图片: {}",
+                path.display()
+            ));
+            blocking = true;
+            continue;
+        }
+        if preview_paths.len() >= MAX_EXTRA_PREVIEWS {
+            warnings.push(format!(
+                "附加预览超过 {MAX_EXTRA_PREVIEWS} 个，请移除多余图片: {}",
+                path.display()
+            ));
+            blocking = true;
+            continue;
+        }
+        preview_paths.push(path.to_string_lossy().to_string());
     }
     let mut localized_payload = Vec::new();
     let languages = clean_languages(&draft.languages);
@@ -896,6 +1295,13 @@ pub fn preview_publish(draft: &ModDraft) -> AppResult<PublishPreview> {
     } else {
         0
     };
+    if let Some(path) = preview_path.as_ref() {
+        let bytes = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        if bytes == 0 || bytes >= MAX_PREVIEW_BYTES {
+            warnings.push("主封面必须是 1 MB 以下的非空图片".to_string());
+            blocking = true;
+        }
+    }
     let preview_path_string = preview_path
         .as_ref()
         .map(|path| path.to_string_lossy().to_string());
@@ -904,7 +1310,6 @@ pub fn preview_publish(draft: &ModDraft) -> AppResult<PublishPreview> {
         .iter()
         .map(|path| path.to_string_lossy().to_string())
         .collect();
-    let preview_paths: Vec<String> = preview_path_string.iter().cloned().collect();
     let payload = serde_json::json!({
         "appId": app_id,
         "publishedFileId": draft.workshop_id.clone(),
