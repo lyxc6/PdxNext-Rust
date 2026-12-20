@@ -57,6 +57,7 @@ pub(super) struct UpdatesPage {
     pub(super) installation: Option<Installation>,
     pub(super) installation_loaded: bool,
     pub(super) repo: Option<crate::store::UpdateRepo>,
+    pub(super) local_failure: Option<String>,
     pub(super) initial_load_started: bool,
     pub(super) status_motion: Option<MotionSlot>,
 }

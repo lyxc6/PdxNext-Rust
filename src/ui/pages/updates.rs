@@ -10,3 +10,4 @@ mod status;
 mod widgets;
 
 pub(super) use entry::render;
+pub(crate) use entry::shell_check_finished;

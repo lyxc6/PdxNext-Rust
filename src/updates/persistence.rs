@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::contracts::{AppResult, UpdateChannel};
 use crate::store::{now_ms, UpdateCheck, UpdateRepo};
 
-use super::{check_for_update, valid_sha256, verify_sha256, CURRENT_VERSION};
+use super::{check_for_update, valid_sha256, verify_sha256, UpdateManifest, CURRENT_VERSION};
 
 /// Persisted status for a successful check.
 pub fn check_status(channel: &UpdateChannel) -> &'static str {
@@ -234,16 +234,123 @@ pub fn consume_install_result(repo: &UpdateRepo) -> AppResult<Option<(bool, Stri
     repo.consume_result()
 }
 
+/// Download and verify into a caller-owned package directory, then record the
+/// package in the shared Store. A rejected or cancelled package never reaches
+/// `mark_ready` and its `updates/package-*` directory is removed.
+pub fn prepare_staged(
+    download_url: &str,
+    expected_sha256: &str,
+    version: Option<&str>,
+    manifest_url: &str,
+    repo: Option<&UpdateRepo>,
+    data_root: &Path,
+    directory: &Path,
+    mut report: impl FnMut(super::DownloadProgress) -> bool,
+) -> AppResult<PathBuf> {
+    let result = (|| {
+        let package = super::prepare_update_in(download_url, expected_sha256, directory, &mut report)?;
+        verify_sha256(&package, expected_sha256)?;
+        if let Some(repo) = repo {
+            let bytes = fs::metadata(&package)
+                .map(|meta| meta.len() as i64)
+                .map_err(|error| crate::contracts::AppError::path(&package, error))?;
+            let record = repo.latest_check(manifest_url)?;
+            let manifest_current = match record {
+                None => true,
+                Some(saved) => saved
+                    .sha256
+                    .as_deref()
+                    .is_some_and(|hash| hash.trim().eq_ignore_ascii_case(expected_sha256.trim())),
+            };
+            if manifest_current {
+                repo.mark_ready(
+                    expected_sha256.trim(),
+                    manifest_url,
+                    version,
+                    &package.to_string_lossy(),
+                    bytes,
+                )?;
+            } else {
+                return Err(crate::contracts::AppError::new(
+                    crate::contracts::ErrorKind::Conflict,
+                    "下载期间更新清单已变化，本次安装包未登记为就绪。",
+                ));
+            }
+        }
+        Ok(package)
+    })();
+    if result.is_err() {
+        remove_package_directory(data_root, directory);
+    }
+    result
+}
+
+/// External staging path: download into a fresh package directory and register
+/// it in the shared Store. No pending marker is written: `pending-update.json`
+/// has no consumer and is only backed up by the legacy import.
+pub fn stage_update_recorded(
+    manifest: &UpdateManifest,
+    manifest_url: &str,
+    data_root: &Path,
+) -> AppResult<PathBuf> {
+    let directory = super::package_directory(data_root);
+    let repos = crate::app_data::shared_repos(data_root)?;
+    repos.updates.save_check(&UpdateCheck {
+        manifest_url: manifest_url.to_string(),
+        channel: Some(manifest.channel.clone()),
+        current_version: Some(CURRENT_VERSION.to_string()),
+        available_version: Some(manifest.version.clone()),
+        notes: Some(manifest.notes.clone()),
+        download_url: Some(manifest.url.clone()),
+        sha256: Some(manifest.sha256.clone()),
+        status: "available".to_string(),
+        checked_at: now_ms(),
+        last_error: None,
+    })?;
+    prepare_staged(
+        &manifest.url,
+        &manifest.sha256,
+        Some(&manifest.version),
+        manifest_url,
+        Some(&repos.updates),
+        data_root,
+        &directory,
+        |_| true,
+    )
+}
+
+fn remove_package_directory(data_root: &Path, directory: &Path) {
+    let updates_root = data_root.join("updates");
+    let allowed = directory.parent() == Some(updates_root.as_path())
+        && directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("package-"));
+    if allowed {
+        let _ = fs::remove_dir_all(directory);
+    }
+}
+
+/// Remove an unregistered package directory under `<data_root>/updates` after
+/// a failed, cancelled or stale download. Never follows an arbitrary path.
+pub fn discard_package(directory: &Path, data_root: &Path) {
+    remove_package_directory(data_root, directory);
+}
+
 fn remove_package_file(data_root: &Path, path: &Path) {
     let updates_root = data_root.join("updates");
-    if !path.starts_with(updates_root.as_path()) {
+    let Some(parent) = path.parent() else {
         return;
-    }
-    let _ = fs::remove_file(path);
-    if let Some(parent) = path.parent() {
-        if parent != updates_root.as_path() && parent.starts_with(updates_root.as_path()) {
-            let _ = fs::remove_dir(parent);
-        }
+    };
+    let owned_directory = parent != updates_root.as_path()
+        && parent.starts_with(&updates_root)
+        && parent
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("package-"));
+    if owned_directory {
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_dir(parent);
     }
 }
 
@@ -497,6 +604,119 @@ mod tests {
             assert_eq!(failed.status, "failed");
             assert!(failed.last_error.is_some());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn staged_package_is_only_ready_after_verification_and_is_cleaned_on_reject() {
+        let dir = temp_root("stage-verify");
+        let payload = dir.join("source").join("PdxNext-Setup.exe");
+        std::fs::create_dir_all(payload.parent().unwrap()).unwrap();
+        std::fs::write(&payload, b"verified staged payload").unwrap();
+        let hash = crate::updates::sha256_file(&payload).unwrap();
+        let store = crate::store::Store::open(&dir).unwrap();
+        let repo = store.repos().updates;
+        let manifest_url = "https://example.invalid/update.json?token=stage-test";
+        save_check(
+            &repo,
+            &UpdateChannel {
+                manifest_url: "https://example.invalid/other-manifest.json".to_string(),
+                sha256: Some("e".repeat(64)),
+                available_version: Some("0.9.0".to_string()),
+                ..channel()
+            },
+            "available",
+        )
+        .unwrap();
+        save_check(
+            &repo,
+            &UpdateChannel {
+                manifest_url: manifest_url.to_string(),
+                sha256: Some(hash.clone()),
+                available_version: Some("0.2.0".to_string()),
+                ..channel()
+            },
+            "available",
+        )
+        .unwrap();
+        let good_dir = dir.join("updates").join("package-good");
+        let package = prepare_staged(
+            &payload.to_string_lossy(),
+            &hash,
+            Some("0.2.0"),
+            manifest_url,
+            Some(&repo),
+            &dir,
+            &good_dir,
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&package).unwrap(), b"verified staged payload");
+        assert_eq!(repo.find_ready(&hash).unwrap(), Some(package.to_string_lossy().to_string()));
+
+        let bad_dir = dir.join("updates").join("package-bad");
+        let error = prepare_staged(
+            &payload.to_string_lossy(),
+            &"0".repeat(64),
+            Some("0.2.0"),
+            manifest_url,
+            Some(&repo),
+            &dir,
+            &bad_dir,
+            |_| true,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("SHA-256"));
+        assert!(!bad_dir.exists());
+        assert!(repo.find_ready(&"0".repeat(64)).unwrap().is_none());
+
+        let mut cancelled = 0;
+        let cancel_dir = dir.join("updates").join("package-cancel");
+        let error = prepare_staged(
+            &payload.to_string_lossy(),
+            &hash,
+            Some("0.2.0"),
+            manifest_url,
+            Some(&repo),
+            &dir,
+            &cancel_dir,
+            |_| {
+                cancelled += 1;
+                cancelled < 2
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("取消"));
+        assert!(!cancel_dir.exists());
+
+        let changed = dir.join("updates").join("package-different-manifest");
+        let changed_payload = dir.join("source").join("PdxNext-Other.exe");
+        save_check(
+            &repo,
+            &UpdateChannel {
+                manifest_url: "https://example.invalid/other-manifest.json".to_string(),
+                sha256: Some("e".repeat(64)),
+                available_version: Some("0.9.0".to_string()),
+                ..channel()
+            },
+            "available",
+        )
+        .unwrap();
+        std::fs::write(&changed_payload, b"another manifest payload").unwrap();
+        let changed_hash = crate::updates::sha256_file(&changed_payload).unwrap();
+        let error = prepare_staged(
+            &changed_payload.to_string_lossy(),
+            &changed_hash,
+            Some("0.3.0"),
+            "https://example.invalid/other-manifest.json",
+            Some(&repo),
+            &dir,
+            &changed,
+            |_| true,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("清单已变化"));
+        assert!(!changed.exists());
+        assert!(repo.find_ready(&changed_hash).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

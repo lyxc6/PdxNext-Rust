@@ -4,6 +4,32 @@ use super::prelude::*;
 use super::state::*;
 use super::widgets::*;
 
+pub fn format_install_result(detail: &str, lang: Lang) -> String {
+    if !detail.contains("executable rollback failed") {
+        return detail.to_string();
+    }
+    format!(
+        "{detail}\n\n{}",
+        pick(
+            lang,
+            "自动回滚未能恢复原程序。请保留备份并重新安装。",
+            "Automatic rollback could not restore the previous executable. Keep the backup and reinstall."
+        )
+    )
+}
+
+pub fn install_result_title(ok: bool, detail: &str, lang: Lang) -> &'static str {
+    if ok {
+        pick(lang, "上次更新已安装", "The last update was installed")
+    } else if detail.contains("executable rollback succeeded") {
+        pick(lang, "上次更新失败，已回滚", "The last update failed and was rolled back")
+    } else if detail.contains("executable rollback failed") {
+        pick(lang, "上次更新失败，回滚未完成", "The last update failed; rollback did not complete")
+    } else {
+        pick(lang, "上次更新未完成", "The last update did not complete")
+    }
+}
+
 pub(super) fn status_text(
     lang: Lang,
     channel: &UpdateChannel,
@@ -107,4 +133,38 @@ pub(super) fn progress_row(lang: Lang, phase: Phase, received: u64, total: Optio
             .child(styled_text(detail, TextKind::Tiny, theme::MUTED(), false))
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OK: &str = "ok\ninstalled 1.2.3\nfinished: 2026-12-20T00:00:00Z";
+    const ROLLED_BACK: &str = "failed\nrun setup: Installer exit code 5\nexecutable rollback succeeded; original executable restored and verified.\nfinished: 2026-12-20T00:00:01Z";
+    const ROLLBACK_FAILED: &str = "failed\nrun setup: Installer exit code 5\nexecutable rollback failed; backup retained at C:\\data\\package-1\\previous.exe\nbackup mismatch";
+    const PLAIN_FAILED: &str = "failed\ninstaller exit code 5";
+
+    #[::core::prelude::v1::test]
+    fn install_result_titles_keep_success_rollback_and_plain_failure_distinct() {
+        assert_eq!(install_result_title(true, OK, Lang::Zh), "上次更新已安装");
+        assert_eq!(install_result_title(false, ROLLED_BACK, Lang::Zh), "上次更新失败，已回滚");
+        assert_eq!(install_result_title(false, ROLLBACK_FAILED, Lang::Zh), "上次更新失败，回滚未完成");
+        assert_eq!(install_result_title(false, PLAIN_FAILED, Lang::Zh), "上次更新未完成");
+        assert_eq!(install_result_title(false, ROLLED_BACK, Lang::En), "The last update failed and was rolled back");
+    }
+
+    #[::core::prelude::v1::test]
+    fn install_result_detail_explains_unrecovered_rollback_without_dropping_cause() {
+        for lang in [Lang::Zh, Lang::En] {
+            assert_eq!(format_install_result(OK, lang), OK);
+            assert_eq!(format_install_result(ROLLED_BACK, lang), ROLLED_BACK);
+            assert_eq!(format_install_result(PLAIN_FAILED, lang), PLAIN_FAILED);
+        }
+        let zh = format_install_result(ROLLBACK_FAILED, Lang::Zh);
+        assert!(zh.contains("backup retained at C:\\data\\package-1\\previous.exe"));
+        assert!(zh.contains("自动回滚未能恢复原程序"));
+        let en = format_install_result(ROLLBACK_FAILED, Lang::En);
+        assert!(en.contains("backup mismatch"));
+        assert!(en.contains("Automatic rollback could not restore"));
+    }
 }

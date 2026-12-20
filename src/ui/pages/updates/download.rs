@@ -2,6 +2,7 @@
 
 use super::prelude::*;
 use super::state::*;
+use super::lifecycle::manifest_source;
 
 pub(super) fn begin_download(app: &mut AppView, cx: &mut Context<AppView>) {
     if matches!(
@@ -27,7 +28,7 @@ pub(super) fn begin_download(app: &mut AppView, cx: &mut Context<AppView>) {
     }
     let data_root = app.data_root.clone();
     let repo = cx.global::<UpdatesPage>().repo.clone();
-    let manifest_url = app.update_channel.manifest_url.clone();
+    let manifest_url = manifest_source(app);
     let version = app.update_channel.available_version.clone();
     let package_dir = updates::package_directory(&data_root);
     let package_name = updates::setup_file_name_from_url(&url, "PdxNext-Update.exe");
@@ -49,6 +50,7 @@ pub(super) fn begin_download(app: &mut AppView, cx: &mut Context<AppView>) {
         state.phase = Phase::Downloading;
         state.error = None;
         state.notice = None;
+        state.local_failure = None;
         state.transfer = Some(transfer.clone());
     }
     cx.notify();
@@ -78,63 +80,59 @@ pub(super) fn begin_download(app: &mut AppView, cx: &mut Context<AppView>) {
         let progress = worker.clone();
         let progress_repo = repo.clone();
         let progress_transfer_id = transfer_id.clone();
-        let result = updates::prepare_update_in(&url, &sha256, &package_dir, move |event| {
-            match event {
-                DownloadProgress::Downloading { bytes, total } => {
-                    progress.received.store(bytes, Ordering::Relaxed);
-                    progress.total.store(total.unwrap_or(0), Ordering::Relaxed);
+        let result = updates::prepare_staged(
+            &url,
+            &sha256,
+            version.as_deref(),
+            &manifest_url,
+            repo.as_ref(),
+            &data_root,
+            &package_dir,
+            move |event| {
+                match event {
+                    DownloadProgress::Downloading { bytes, total } => {
+                        progress.received.store(bytes, Ordering::Relaxed);
+                        progress.total.store(total.unwrap_or(0), Ordering::Relaxed);
+                    }
+                    DownloadProgress::Verifying => {
+                        progress.verifying.store(true, Ordering::Relaxed);
+                    }
                 }
-                DownloadProgress::Verifying => {
-                    progress.verifying.store(true, Ordering::Relaxed);
-                }
-            }
-            if let Some(repo) = &progress_repo {
-                let stage = if progress.verifying.load(Ordering::Relaxed) {
-                    "verify"
-                } else {
-                    "download"
-                };
-                if stage != last_stage.as_str()
-                    || last_write.elapsed() >= Duration::from_millis(700)
-                {
-                    let received = progress.received.load(Ordering::Relaxed) as i64;
-                    let total = progress.total.load(Ordering::Relaxed);
-                    let total = (total > 0).then_some(total as i64);
-                    let _ = repo.update_transfer(
-                        &progress_transfer_id,
-                        received,
-                        total,
-                        stage,
-                    );
-                    last_stage = stage.to_string();
-                    last_write = Instant::now();
-                }
-            }
-            !progress.cancelled.load(Ordering::Relaxed)
-        });
-        if let Some(repo) = &repo {
-            match &result {
-                Ok(package) => {
-                    let bytes = std::fs::metadata(package)
-                        .map(|meta| meta.len() as i64)
-                        .unwrap_or(0);
-                    let _ = repo.mark_ready(
-                        &sha256,
-                        &manifest_url,
-                        version.as_deref(),
-                        &package.to_string_lossy(),
-                        bytes,
-                    );
-                }
-                Err(error) => {
-                    let stage = if worker.cancelled.load(Ordering::Relaxed) {
-                        "cancelled"
+                if let Some(repo) = &progress_repo {
+                    let stage = if progress.verifying.load(Ordering::Relaxed) {
+                        "verify"
                     } else {
-                        "failed"
+                        "download"
                     };
-                    let _ = repo.fail_transfer(&transfer_id, stage, &error.to_string());
+                    if stage != last_stage.as_str()
+                        || last_write.elapsed() >= Duration::from_millis(700)
+                    {
+                        let received = progress.received.load(Ordering::Relaxed) as i64;
+                        let total = progress.total.load(Ordering::Relaxed);
+                        let total = (total > 0).then_some(total as i64);
+                        let _ = repo.update_transfer(
+                            &progress_transfer_id,
+                            received,
+                            total,
+                            stage,
+                        );
+                        last_stage = stage.to_string();
+                        last_write = Instant::now();
+                    }
                 }
+                !progress.cancelled.load(Ordering::Relaxed)
+            },
+        );
+        if let Err(error) = &result {
+            if let Some(repo) = &repo {
+                let stage = if worker.cancelled.load(Ordering::Relaxed) {
+                    "cancelled"
+                } else {
+                    "failed"
+                };
+                let _ = repo.fail_transfer(&transfer_id, stage, &error.to_string());
             }
+            updates::discard_package(&package_dir, &data_root);
         }
         if let Ok(mut slot) = worker.result.lock() {
             *slot = Some(result);
@@ -176,6 +174,7 @@ pub(super) fn begin_download(app: &mut AppView, cx: &mut Context<AppView>) {
                     }
                     Some(Err(error)) => {
                         state.error = Some(error.to_string());
+                        state.package_sha256 = None;
                     }
                     None => {
                         state.error = Some(
@@ -244,15 +243,16 @@ pub(super) fn install(app: &mut AppView, cx: &mut Context<AppView>) {
             .background_executor()
             .spawn(async move {
                 let Some(installation) = Installation::current() else {
-                    return Err(pick(
+                    return Err((pick(
                         lang,
                         "无法定位当前程序",
                         "Could not locate the running application",
                     )
-                    .to_string());
+                    .to_string(), false));
                 };
-                updates::launch_installer(&package, &sha256, &installation, &data_root)
-                    .map_err(|error| error.to_string())?;
+                if let Err(error) = updates::launch_installer(&package, &sha256, &installation, &data_root) {
+                    return Err((error.to_string(), true));
+                }
                 if let Some(repo) = &repo {
                     let mode = match installation.mode {
                         InstallMode::Portable => "portable",
@@ -279,9 +279,20 @@ pub(super) fn install(app: &mut AppView, cx: &mut Context<AppView>) {
                     cx.notify();
                     cx.quit();
                 }
-                Err(error) => {
-                    state.phase = Phase::Ready;
-                    state.error = Some(error);
+                Err((error, can_retry)) => {
+                    if can_retry {
+                        state.phase = Phase::Ready;
+                        state.error = None;
+                        let unchanged = pick(
+                            app.lang,
+                            "更新未开始，当前版本未改动。",
+                            "The update did not start; the current version is unchanged.",
+                        );
+                        state.local_failure = Some(format!("{unchanged}\n{error}"));
+                    } else {
+                        state.phase = Phase::Idle;
+                        state.error = Some(error);
+                    }
                     cx.notify();
                 }
             }

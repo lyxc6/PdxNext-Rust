@@ -73,6 +73,7 @@ pub(super) fn ensure_state(app: &AppView, cx: &mut Context<AppView>) {
             }
             let state = cx.global_mut::<UpdatesPage>();
             state.last_result = result;
+            state.local_failure = None;
             state.installation = installation;
             state.installation_loaded = true;
             if let Some(package) = ready {
@@ -158,14 +159,16 @@ pub(super) fn check(app: &mut AppView, cx: &mut Context<AppView>) {
         let state = cx.global_mut::<UpdatesPage>();
         state.error = None;
         state.notice = None;
+        state.local_failure = None;
     }
     cx.notify();
     cx.spawn(async move |this, cx| {
         let repo_for_store = repo.clone();
+        let repo_for_task = repo_for_store.clone();
         let result = cx
             .background_executor()
             .spawn(async move {
-                updates::check_and_record(&source, repo_for_store.as_ref())
+                updates::check_and_record(&source, repo_for_task.as_ref())
             })
             .await;
         let _ = this.update(cx, |app, cx| {
@@ -173,15 +176,36 @@ pub(super) fn check(app: &mut AppView, cx: &mut Context<AppView>) {
             let state = cx.global_mut::<UpdatesPage>();
             match result {
                 Ok(channel) => {
+                    let unchanged = channel.sha256.as_deref().is_some_and(|next| {
+                        state.package_sha256.as_deref().is_some_and(|previous| {
+                            next.trim().eq_ignore_ascii_case(previous.trim())
+                        })
+                    });
+                    let recovered = if unchanged {
+                        state.package.clone()
+                    } else {
+                        if let Some(previous) = state.package.take() {
+                            remove_download_async(previous, data_root.clone());
+                        }
+                        repo_for_store.as_ref().and_then(|repo| {
+                            updates::recover_ready_package(repo, &channel, &data_root)
+                                .ok()
+                                .flatten()
+                        })
+                    };
+                    let ready = recovered.is_some();
                     app.update_channel = channel;
-                    state.phase = Phase::Idle;
-                    if let Some(previous) = state.package.take() {
-                        remove_download_async(previous, data_root.clone());
-                    }
-                    state.package_sha256 = None;
+                    state.phase = if ready { Phase::Ready } else { Phase::Idle };
+                    state.package = recovered;
+                    state.package_sha256 = if ready {
+                        app.update_channel.sha256.clone()
+                    } else {
+                        None
+                    };
                     state.transfer = None;
                     state.error = None;
                     state.notice = None;
+                    state.local_failure = None;
                 }
                 Err(error) => {
                     state.error = Some(error.to_string());

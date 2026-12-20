@@ -13,8 +13,9 @@ pub use installation::{
 };
 pub use persistence::{
     channel_from_check, check_and_record, check_record, check_status, consume_install_result,
-    load_check, load_check_state, recover_ready_package, recover_transfer, save_check,
-    save_failure, RestoredCheck, TransferRecovery,
+    discard_package, load_check, load_check_state, prepare_staged, recover_ready_package,
+    recover_transfer, save_check, save_failure, stage_update_recorded, RestoredCheck,
+    TransferRecovery,
 };
 
 use crate::contracts::{AppError, AppResult, ErrorKind, UpdateChannel};

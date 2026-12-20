@@ -3,6 +3,7 @@
 use super::prelude::*;
 use super::state::*;
 use super::widgets::*;
+use super::status::{format_install_result, install_result_title};
 
 pub(super) fn release_group(lang: Lang, channel: &UpdateChannel) -> Div {
     let version = channel
@@ -50,8 +51,8 @@ pub(super) fn installation_group(
         .map(|_| {
             pick(
                 lang,
-                "更新时会出现系统管理员授权提示。",
-                "Windows will request administrator approval during the update.",
+                "自动更新不会提权。请手动运行安装包并选择当前用户安装；如需全局安装，由安装器明确请求管理员权限。",
+                "Automatic updates never elevate. Run the setup manually for a current-user install; an all-users install only elevates when explicitly chosen.",
             )
         });
     let mut section = group(pick(lang, "安装", "Installation"))
@@ -148,11 +149,9 @@ pub(super) fn install_result_alert(
     cx: &mut Context<AppView>,
 ) -> Alert {
     let lang = app.lang;
-    let title = if ok {
-        pick(lang, "上次更新已安装", "The last update was installed")
-    } else {
-        pick(lang, "上次更新未完成", "The last update did not complete")
-    };
+    let title = install_result_title(ok, &detail, lang);
+    let detail = format_install_result(&detail, lang);
+    let rolled_back = detail.contains("executable rollback succeeded");
     let message = if detail.is_empty() {
         pick(
             lang,
@@ -165,6 +164,8 @@ pub(super) fn install_result_alert(
     };
     let alert = if ok {
         Alert::success("updates-last-installed", message)
+    } else if rolled_back {
+        Alert::warning("updates-last-rolled-back", message)
     } else {
         Alert::error("updates-last-failed", message)
     };
