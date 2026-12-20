@@ -54,7 +54,6 @@ impl AppView {
         };
 
         self.refresh_home_news_if_needed(&game, cx);
-        self.load_home_theme(&game, cx);
 
         let theme = crate::ui::home::home_theme(&game);
         let content_width = self.home_news.viewport_width;
@@ -304,34 +303,6 @@ impl AppView {
         })
         .detach();
         cx.notify();
-    }
-
-    /// Resolve the active game's theme on the background executor.
-    ///
-    /// The render path only reads the cache, and the shell backdrop and glass
-    /// read the same cache, so one request per game is enough. Requests are
-    /// coalesced, a game switch discards the older write-back and failures
-    /// back off instead of being retried every frame.
-    pub(crate) fn load_home_theme(
-        &mut self,
-        game: &crate::contracts::GameInstallation,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(load) = crate::ui::home::request_home_theme_load(game) else {
-            return;
-        };
-        let game = game.clone();
-        cx.spawn(async move |this, cx| {
-            let theme = cx
-                .background_executor()
-                .spawn(async move { crate::ui::home::resolve_home_theme_blocking(&game) })
-                .await;
-            let refreshed = crate::ui::home::finish_home_theme_load(load, theme);
-            if refreshed {
-                let _ = this.update(cx, |_, cx| cx.notify());
-            }
-        })
-        .detach();
     }
 
     /// Start one bounded background load when the active game changes. The

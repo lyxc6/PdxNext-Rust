@@ -96,6 +96,17 @@ impl AppView {
         };
         let game = game.clone();
         cx.spawn(async move |this, cx| {
+            // Publish the disk hit before the metadata request can block.
+            let preview_game = game.clone();
+            let preview = cx
+                .background_executor()
+                .spawn(async move { crate::ui::home::cached_home_background(&preview_game) })
+                .await;
+            if let Some(preview) = preview {
+                if load.publish_preview(preview) {
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }
+            }
             let theme = cx
                 .background_executor()
                 .spawn(async move { crate::ui::home::resolve_home_theme_blocking(&game) })

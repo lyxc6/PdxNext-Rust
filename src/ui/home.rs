@@ -907,6 +907,20 @@ pub(crate) struct HomeThemeLoad {
     finished: bool,
 }
 
+impl HomeThemeLoad {
+    // A preview must not mark the theme ready or suppress the pending refresh.
+    pub(crate) fn publish_preview(&self, preview: HomeTheme) -> bool {
+        if theme_generation().load(Ordering::SeqCst) != self.generation {
+            return false;
+        }
+        let Ok(mut cache) = local_theme_cache().lock() else {
+            return false;
+        };
+        cache.insert(self.key.clone(), preview);
+        true
+    }
+}
+
 impl Drop for HomeThemeLoad {
     fn drop(&mut self) {
         if self.finished {
@@ -997,12 +1011,8 @@ pub(crate) fn finish_home_theme_load(mut load: HomeThemeLoad, theme: HomeTheme) 
 /// Immediate, in-memory background for a newly selected game while its full
 /// theme (online cache/download, palette metrics, logo and fonts) resolves.
 ///
-/// The first lookup per game caches only the target game's local
-/// installation/default art. Later render frames are pure memory reads, never
-/// a cached online image and never another game's path. A quick switch back can
-/// still have an older online refresh in flight; that response is matched by
-/// its game identity and load generation in `finish_home_theme_load`, so it can
-/// only update its own full theme and cannot overwrite the visible game.
+/// Installation art provides the initial fallback. A disk preview can replace
+/// it while the full theme is still resolving for the same game and build.
 fn local_theme_cache() -> &'static Mutex<HashMap<String, HomeTheme>> {
     static CACHE: OnceLock<Mutex<HashMap<String, HomeTheme>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -1288,6 +1298,26 @@ fn apply_online_asset(theme: &mut HomeTheme, key: &str, path: PathBuf, override_
     if override_existing || slot.is_none() {
         *slot = Some(path);
     }
+}
+
+pub(crate) fn cached_home_background(game: &GameInstallation) -> Option<HomeTheme> {
+    let root = crate::paths::data_root();
+    let index = load_online_index(&root, &game.id);
+    background_preview(game, &root.join(THEME_CACHE_DIR), &index)
+}
+
+fn background_preview(
+    game: &GameInstallation,
+    dir: &Path,
+    index: &OnlineThemeIndex,
+) -> Option<HomeTheme> {
+    let file = &index.assets.get("background")?.file;
+    let path = dir.join(file);
+    let size = image::image_dimensions(&path).ok()?;
+    let mut preview = local_default_theme(game);
+    preview.background = Some(path);
+    preview.image_size = Some(size);
+    Some(preview)
 }
 
 fn apply_cached_online_assets(
@@ -2282,6 +2312,23 @@ mod theme_online_tests {
         if let Ok(mut cache) = local_theme_cache().lock() { cache.remove(&key_ck3); cache.remove(&key_st); }
         let old_load = request_home_theme_load(&ck3).expect("old CK3 request");
         let new_load = request_home_theme_load(&stellaris).expect("new Stellaris request");
+        let mut index = OnlineThemeIndex::default();
+        let dir = &stellaris.install_root;
+        assert!(background_preview(&stellaris, dir, &index).is_none());
+        index.assets.insert("background".into(), OnlineThemeAsset {
+            file: "cached.png".into(),
+            ..Default::default()
+        });
+        let cached_path = dir.join("cached.png");
+        assert!(background_preview(&stellaris, dir, &index).is_none());
+        std::fs::write(&cached_path, png_image(8, 5)).unwrap();
+        let preview = background_preview(&stellaris, dir, &index).unwrap();
+        assert_eq!(preview.image_size, Some((8, 5)));
+        assert!(!old_load.publish_preview(preview.clone()));
+        assert!(new_load.publish_preview(preview));
+        assert_eq!(home_theme(&stellaris).background, Some(cached_path));
+        assert!(!home_theme_ready(&stellaris));
+        assert!(request_home_theme_load(&stellaris).is_none());
         // An old CK3 response arriving after the switch must not be cached or
         // become visible under the Stellaris name.
         let stale_ck3 = HomeTheme {

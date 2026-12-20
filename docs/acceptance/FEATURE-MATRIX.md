@@ -27,6 +27,7 @@
 | LIB-02 | 解析 `launcher-settings.json` 三处位置、别名、能力、版本与缺失路径 | `games::probe_game_path`, `games::known_support` | PASS | `tests/games_playsets.rs` 覆盖三处、别名、CS1 launch-only、CS2 完整能力。 |
 | LIB-03 | 游戏库封面网格 + 选中详情、支持等级、能力详情与空态 | `Route::Library`, `page_library` | PASS | `evidence/screenshots/ui-polish/baseline-library.png`、`after-library.png`、窄窗改后图；真实封面、键盘选择与能力门控。 |
 | LIB-04 | 游戏库单击预览、双击/右键/键盘切换当前游戏并持久化 | `set_active_game`, `settings.selected_game_id`, `page_library` | NOT_RUN | 规范改为切换只在游戏库：单击预览不切、双击设当前并回首页、右键启动/设当前/打开目录、键盘可达。旧实测用顶栏切换器，已不符合新规范，需按新交互重测；持久化仍走 `selected_game_id`。 |
+| HOME-01 | 主页背景先读磁盘缓存，再后台刷新 | `cached_home_background`, `HomeThemeLoad::publish_preview` | PARTIAL | `cargo test --lib ui::home:: -- --test-threads=1` 13/13 通过，覆盖缓存命中、缺失回退、刷新失败和切换游戏。冷启动及弱网显示时序未实测。 |
 | LAUNCH-01 | 构建启动计划、官方/用户参数与失败提示 | `launch::build_plan`, `launch::launch` | PARTIAL | `tests/games_playsets.rs` 验证计划与无害 helper 进程；真实游戏 exe 未启动。 |
 | LAUNCH-02 | 继续存档、启动前对齐活动播放集、替代 exe 与参数编辑 | `launch_active_with`, `launch::align_and_launch` | PARTIAL | 继续/开始由首页按钮触发，启动前 `align_and_launch`；替代 exe 和完整参数编辑 UI 未实现。 |
 | LAUNCH-03 | 真实游戏进程交接与游戏内验证 | `launch::launch` | NOT_RUN | 本轮未启动真实游戏，无游戏内验证证据。 |
