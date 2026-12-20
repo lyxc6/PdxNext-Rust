@@ -10,11 +10,12 @@ impl AppView {
         if visible.is_empty() {
             return div().into_any_element();
         }
-        let horizontal_pad = if self.narrow { 16.0 } else { 32.0 };
-        let available = (self.home_news.viewport_width - horizontal_pad * 2.0).max(240.0);
+        let narrow = home_is_narrow(self.home_news.viewport_width, self.narrow);
+        let horizontal_pad = if narrow { 16.0 } else { 32.0 };
+        let available = (self.home_news.viewport_width - horizontal_pad * 2.0).max(1.0);
         // Three cards need 967 DIP; drop to two or one instead of
         // overflowing the content area when the sidebar is expanded.
-        let max_slots = if self.narrow || available < 720.0 {
+        let max_slots = if narrow || available < 720.0 {
             1
         } else if available < 967.0 {
             2
@@ -32,12 +33,12 @@ impl AppView {
         let mut row = div()
             .id("home-news-row")
             .w_full()
-            .max_w(px(if self.narrow { 620.0 } else { 986.0 }))
+            .max_w(px(if narrow { 620.0 } else { 986.0 }))
             .flex()
             .flex_row()
             .items_start()
             .justify_center()
-            .gap(px(if self.narrow { 8.0 } else { 12.0 }))
+            .gap(px(if narrow { 8.0 } else { 12.0 }))
             .pb(px(48.0));
 
         for slot in visible {
@@ -51,7 +52,7 @@ impl AppView {
             let mut card_div = div()
                 .id(format!("home-news-card-{index}-{card_index}"))
                 .relative()
-                .w(px(news_card_width(slot, self.narrow)))
+                .w(px(news_card_width(slot, narrow).min(available.max(1.0))))
                 .h(px(NEWS_CARD_HEIGHT))
                 .flex_shrink_0()
                 .bg(gpui::rgba(0x0E1014B8))

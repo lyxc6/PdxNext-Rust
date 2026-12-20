@@ -24,6 +24,8 @@ impl AppView {
     pub(crate) fn page_shell(&self, content: AnyElement) -> AnyElement {
         div()
             .w_full()
+            .h_full()
+            .min_h_0()
             .flex()
             .flex_col()
             .gap_5()

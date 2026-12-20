@@ -79,7 +79,7 @@ impl Default for HomeLogoBounds {
 }
 
 /// Anchor used to crop the background art around its visible subject.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct HomeCrop {
     /// Horizontal anchor in 0..=1 (0 = left edge, 0.5 = centre, 1 = right).
     pub x: f32,
@@ -876,14 +876,7 @@ fn cached_theme(key: &str) -> Option<HomeTheme> {
 /// Cheap theme built only from data already in memory. It stands in for one
 /// or two frames while the real theme resolves on the background executor.
 fn fallback_theme(game: &GameInstallation) -> HomeTheme {
-    HomeTheme {
-        button_text: 0xF2F3F7FF,
-        button_text_hover: 0xFFFFFFFF,
-        accent: 0xE8B86BFF,
-        crop: crop_for(&game.id),
-        light_backdrop: prefers_light_backdrop(&game.id),
-        ..HomeTheme::default()
-    }
+    local_default_theme(game)
 }
 
 /// Render-safe theme for the active game.
@@ -1001,6 +994,61 @@ pub(crate) fn finish_home_theme_load(mut load: HomeThemeLoad, theme: HomeTheme) 
     true
 }
 
+/// Immediate, in-memory background for a newly selected game while its full
+/// theme (online cache/download, palette metrics, logo and fonts) resolves.
+///
+/// The first lookup per game caches only the target game's local
+/// installation/default art. Later render frames are pure memory reads, never
+/// a cached online image and never another game's path. A quick switch back can
+/// still have an older online refresh in flight; that response is matched by
+/// its game identity and load generation in `finish_home_theme_load`, so it can
+/// only update its own full theme and cannot overwrite the visible game.
+fn local_theme_cache() -> &'static Mutex<HashMap<String, HomeTheme>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, HomeTheme>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn local_default_theme(game: &GameInstallation) -> HomeTheme {
+    let key = theme_key(game);
+    if let Some(theme) = local_theme_cache().lock().ok().and_then(|cache| cache.get(&key).cloned()) {
+        return theme;
+    }
+    let mut background = None;
+    if let Some(theme_file) = find_theme_file(game) {
+        let dir = theme_file.parent().unwrap_or(&game.install_root).to_path_buf();
+        let raw = std::fs::read_to_string(&theme_file).unwrap_or_default();
+        if let Some(relative) = json_path_string(&raw, "background.backgroundImage") {
+            let candidate = resolve_theme_path(&dir, &relative);
+            if candidate.is_file() {
+                background = Some(candidate);
+            }
+        }
+    }
+    if background.is_none() {
+        background = fallback_background(game);
+    }
+    if background.is_none() {
+        background = steam_library_art(game, "_library_hero");
+    }
+    let theme = HomeTheme {
+        image_size: background.as_deref().and_then(image_dimensions),
+        background,
+        button_text: 0xF2F3F7FF,
+        button_text_hover: 0xFFFFFFFF,
+        accent: 0xE8B86BFF,
+        crop: crop_for(&game.id),
+        light_backdrop: prefers_light_backdrop(&game.id),
+        ..HomeTheme::default()
+    };
+    if let Ok(mut cache) = local_theme_cache().lock() {
+        cache.insert(key, theme.clone());
+    }
+    theme
+}
+
+pub(crate) fn home_default_background(game: &GameInstallation) -> Option<PathBuf> {
+    local_default_theme(game).background
+}
 fn resolve_home_theme(game: &GameInstallation) -> HomeTheme {
     let mut theme = HomeTheme {
         button_text: 0xF2F3F7FF,
@@ -1256,6 +1304,32 @@ fn apply_cached_online_assets(
     }
 }
 
+fn record_theme_refresh_result(
+    index: &mut OnlineThemeIndex,
+    now: u64,
+    identity: &str,
+    result: Result<(), ThemeRefreshFailure>,
+) {
+    match result {
+        Ok(()) => {
+            index.last_checked = now;
+            index.retry_after = 0;
+            index.version = identity.to_string();
+        }
+        // Metadata matched but some downloads failed: remember this build
+        // so newly downloaded art is used, and retry soon.
+        Err(ThemeRefreshFailure::Assets) => {
+            index.retry_after = now + THEME_ONLINE_RETRY.as_secs();
+            index.version = identity.to_string();
+        }
+        // Metadata failed: keep the existing asset index (and its files) so
+        // the previous artwork remains usable until the retry succeeds.
+        Err(ThemeRefreshFailure::Metadata) => {
+            index.retry_after = now + THEME_ONLINE_RETRY.as_secs();
+        }
+    }
+}
+
 /// Apply cached online assets, then refresh them when the index is stale.
 ///
 /// Called only from [`resolve_home_theme`] on the background executor. A
@@ -1296,22 +1370,8 @@ fn apply_online_theme(game: &GameInstallation, theme: &mut HomeTheme) {
     {
         return;
     }
-    match refresh_online_theme(game, &root, &cache_dir, &mut index) {
-        Ok(()) => {
-            index.last_checked = now;
-            index.retry_after = 0;
-            index.version = identity.clone();
-        }
-        Err(ThemeRefreshFailure::Assets) => {
-            // Metadata matched but some downloads failed: remember this build
-            // so newly downloaded art is used, and retry soon.
-            index.retry_after = now + THEME_ONLINE_RETRY.as_secs();
-            index.version = identity.clone();
-        }
-        Err(ThemeRefreshFailure::Metadata) => {
-            index.retry_after = now + THEME_ONLINE_RETRY.as_secs();
-        }
-    }
+    let result = refresh_online_theme(game, &root, &cache_dir, &mut index);
+    record_theme_refresh_result(&mut index, now, &identity, result);
     save_online_index(&root, &game.id, &index);
     apply_cached_online_assets(
         theme,
@@ -1321,6 +1381,7 @@ fn apply_online_theme(game: &GameInstallation, theme: &mut HomeTheme) {
     );
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ThemeRefreshFailure {
     Metadata,
     Assets,
@@ -1593,7 +1654,7 @@ fn allowed_theme_asset(url: &str) -> bool {
 fn fallback_background(game: &GameInstallation) -> Option<PathBuf> {
     let candidates: &[&str] = match game.id.as_str() {
         "victoria3" => &["launcher/assets/launcher-background.jpg"],
-        "ck3" => &["launcher/assets/app-background.png"],
+        "ck3" => &["launcher/assets/app-background.png", "assets/app-background.png"],
         "stellaris" => &["assets/app-background.png"],
         "hoi4" => &["assets/app-background.png"],
         "cities_skylines" => &["LauncherAssets/app-background.png"],
@@ -1898,6 +1959,58 @@ pub(crate) fn button_slice_rects(
 }
 
 #[cfg(test)]
+mod home_shell_tests {
+    use super::*;
+
+    #[test]
+    fn cached_theme_returns_to_fallback_when_the_game_build_changes() {
+        let game = GameInstallation {
+            id: "victoria3".to_string(),
+            raw_game_id: "victoria3".to_string(),
+            display_name: "Victoria 3".to_string(),
+            version: "1.0.0".to_string(),
+            raw_version: "1.0.0".to_string(),
+            install_root: PathBuf::from("C:/fake/victoria3"),
+            launcher_settings_path: PathBuf::new(),
+            user_data_dir: PathBuf::new(),
+            exe_path: PathBuf::new(),
+            exe_args: Vec::new(),
+            format_version: "1.1".to_string(),
+            support: SupportLevel::Full,
+            capabilities: crate::contracts::Capabilities::for_game("victoria3", SupportLevel::Full),
+            app_id: Some(529340),
+            theme_file: None,
+            dlc_path: PathBuf::new(),
+            mod_path: PathBuf::new(),
+            discovery_source: "test".to_string(),
+            missing: false,
+        };
+        let key = theme_key(&game);
+        let themed = HomeTheme {
+            background: Some(PathBuf::from("cache/victoria3-background.jpg")),
+            logo: Some(PathBuf::from("cache/victoria3-logo.png")),
+            ..HomeTheme::default()
+        };
+        theme_cache().lock().unwrap().insert(key.clone(), themed);
+        assert!(home_theme_ready(&game));
+        assert_eq!(
+            home_theme(&game).background,
+            Some(PathBuf::from("cache/victoria3-background.jpg"))
+        );
+
+        let mut patched = game.clone();
+        patched.version = "1.1.0".to_string();
+        patched.raw_version = "1.1.0".to_string();
+        assert_ne!(key, theme_key(&patched));
+        assert!(!home_theme_ready(&patched));
+        let fallback = home_theme(&patched);
+        assert_eq!(fallback.background, None);
+        let expected_crop = crop_for("victoria3");
+        assert_eq!(fallback.crop, expected_crop);
+
+        theme_cache().lock().unwrap().remove(&key);
+    }
+}
 mod tests {
     use super::*;
 
@@ -1936,6 +2049,44 @@ mod tests {
 #[cfg(test)]
 mod theme_online_tests {
     use super::*;
+
+    fn test_theme_game(label: &str) -> GameInstallation {
+        let root = std::env::temp_dir().join(format!(
+            "pdxnext-home-theme-{label}-{}-{}",
+            std::process::id(),
+            theme_temp_seq()
+        ));
+        GameInstallation {
+            id: "victoria3".to_string(),
+            raw_game_id: "victoria3".to_string(),
+            display_name: "Victoria 3".to_string(),
+            version: "1.0".to_string(),
+            raw_version: "1.0".to_string(),
+            install_root: root,
+            launcher_settings_path: PathBuf::new(),
+            user_data_dir: PathBuf::new(),
+            exe_path: PathBuf::new(),
+            exe_args: Vec::new(),
+            format_version: "1.1".to_string(),
+            support: SupportLevel::Full,
+            capabilities: crate::contracts::Capabilities::for_game(
+                "victoria3",
+                SupportLevel::Full,
+            ),
+            app_id: None,
+            theme_file: None,
+            dlc_path: PathBuf::new(),
+            mod_path: PathBuf::new(),
+            discovery_source: "test".to_string(),
+            missing: false,
+        }
+    }
+
+    fn remove_test_theme_key(key: &str) {
+        theme_cache().lock().unwrap().remove(key);
+        themes_in_flight().lock().unwrap().remove(key);
+        theme_retry_after().lock().unwrap().remove(key);
+    }
 
     #[test]
     fn identity_tracks_the_game_version() {
@@ -2026,5 +2177,223 @@ mod theme_online_tests {
             Some("Tue, 17 Nov 2026 17:09:44 GMT")
         );
         assert_eq!(header_value(headers, "missing"), None);
+    }
+
+    #[test]
+    fn failed_refresh_keeps_previous_cached_background() {
+        let cache_dir = std::env::temp_dir().join(format!(
+            "pdxnext-home-theme-failure-{}-{}",
+            std::process::id(),
+            theme_temp_seq()
+        ));
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        let old_file = cache_dir.join("ck3-background-old.jpg");
+        std::fs::write(&old_file, [0xFFu8, 0xD8, 0xFF, 0xD9]).unwrap();
+
+        let mut index = OnlineThemeIndex {
+            last_checked: 100,
+            version: "1.0".to_string(),
+            ..OnlineThemeIndex::default()
+        };
+        index.assets.insert(
+            "background".to_string(),
+            OnlineThemeAsset {
+                url: "https://metadata-assets.paradox-interactive.com/ck3/bg".to_string(),
+                file: "ck3-background-old.jpg".to_string(),
+                ..OnlineThemeAsset::default()
+            },
+        );
+        let now = 5_000;
+        for failure in [ThemeRefreshFailure::Metadata, ThemeRefreshFailure::Assets] {
+            let mut trial = index.clone();
+            record_theme_refresh_result(
+                &mut trial,
+                now,
+                "1.1",
+                Err(failure),
+            );
+            assert_eq!(
+                trial.assets["background"].file,
+                "ck3-background-old.jpg"
+            );
+            assert_eq!(trial.retry_after, now + THEME_ONLINE_RETRY.as_secs());
+            assert_eq!(trial.last_checked, 100);
+            if failure == ThemeRefreshFailure::Assets {
+                assert_eq!(trial.version, "1.1");
+            } else {
+                assert_eq!(trial.version, "1.0");
+            }
+            let mut theme = HomeTheme {
+                background: Some(PathBuf::from("install/bg.png")),
+                ..HomeTheme::default()
+            };
+            apply_cached_online_assets(
+                &mut theme,
+                &cache_dir,
+                &trial,
+                should_override_install_art(&trial),
+            );
+            assert_eq!(theme.background, Some(old_file.clone()));
+        }
+
+        let _ = std::fs::remove_dir_all(&cache_dir);
+    }
+
+    fn png_image(width: u32, height: u32) -> Vec<u8> {
+        use image::ImageEncoder as _;
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+        let pixels = vec![0u8; (width * height * 4) as usize];
+        encoder
+            .write_image(&pixels, width, height, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        bytes
+    }
+
+    fn game_with_background(label: &str, game_id: &str, local: bool) -> GameInstallation {
+        let mut game = test_theme_game(label);
+        game.id = game_id.to_string();
+        game.raw_game_id = game_id.to_string();
+        if local {
+            let art_dir = game.install_root.join("assets");
+            std::fs::create_dir_all(&art_dir).unwrap();
+            std::fs::write(art_dir.join("app-background.png"), png_image(4, 3)).unwrap();
+        }
+        game
+    }
+
+    #[test]
+    fn immediate_default_background_prefers_target_local_art_and_never_old_game() {
+        let ck3 = game_with_background("immediate-ck3", "ck3", true);
+        let stellaris = game_with_background("immediate-stellaris", "stellaris", true);
+        let ck3_path = home_default_background(&ck3).expect("CK3 local art");
+        let stellaris_path = home_default_background(&stellaris).expect("Stellaris local art");
+        assert!(ck3_path.starts_with(&ck3.install_root));
+        assert!(stellaris_path.starts_with(&stellaris.install_root));
+        assert_ne!(stellaris_path, ck3_path);
+        let missing = game_with_background("immediate-offline", "stellaris", false);
+        assert!(home_default_background(&missing).is_none());
+        remove_test_theme_key(&theme_key(&missing));
+
+        let key_ck3 = theme_key(&ck3);
+        let key_st = theme_key(&stellaris);
+        remove_test_theme_key(&key_ck3);
+        remove_test_theme_key(&key_st);
+        if let Ok(mut cache) = local_theme_cache().lock() { cache.remove(&key_ck3); cache.remove(&key_st); }
+        let old_load = request_home_theme_load(&ck3).expect("old CK3 request");
+        let new_load = request_home_theme_load(&stellaris).expect("new Stellaris request");
+        // An old CK3 response arriving after the switch must not be cached or
+        // become visible under the Stellaris name.
+        let stale_ck3 = HomeTheme {
+            background: Some(ck3_path.clone()),
+            ..HomeTheme::default()
+        };
+        assert!(!finish_home_theme_load(old_load, stale_ck3));
+
+        // The latest Stellaris response replaces the immediate local default.
+        let fresh_stellaris = HomeTheme {
+            background: Some(stellaris_path.clone()),
+            ..HomeTheme::default()
+        };
+        assert!(finish_home_theme_load(new_load, fresh_stellaris));
+        assert_eq!(home_theme(&stellaris).background, Some(stellaris_path));
+
+        // Rapid round-trip: CK3 -> Stellaris -> CK3. The older Stellaris
+        // request cannot replace CK3's theme when it finishes late.
+        let round_a = game_with_background("round-ck3-a", "ck3", true);
+        let round_b = game_with_background("round-stellaris-b", "stellaris", true);
+        let key_a = theme_key(&round_a);
+        let key_b = theme_key(&round_b);
+        remove_test_theme_key(&key_a);
+        remove_test_theme_key(&key_b);
+        if let Ok(mut cache) = local_theme_cache().lock() {
+            cache.remove(&key_a);
+            cache.remove(&key_b);
+        }
+        let load_a = request_home_theme_load(&round_a).expect("round-trip CK3 load");
+        let load_b = request_home_theme_load(&round_b).expect("round-trip Stellaris load");
+        assert!(request_home_theme_load(&round_a).is_none());
+        assert!(!finish_home_theme_load(load_b, HomeTheme {
+            background: home_default_background(&round_b),
+            ..HomeTheme::default()
+        }));
+        // The first CK3 load is stale after the switch back as well; a fresh
+        // request after it finishes resolves the visible game.
+        assert!(!finish_home_theme_load(load_a, HomeTheme {
+            background: home_default_background(&round_a),
+            ..HomeTheme::default()
+        }));
+        let fresh_a = request_home_theme_load(&round_a).expect("fresh CK3 load");
+        assert!(finish_home_theme_load(fresh_a, HomeTheme {
+            background: home_default_background(&round_a),
+            ..HomeTheme::default()
+        }));
+        assert_eq!(home_theme(&round_a).background, home_default_background(&round_a));
+        assert!(!home_theme_ready(&round_b));
+
+        for game in [&ck3, &stellaris, &missing, &round_a, &round_b] {
+            remove_test_theme_key(&theme_key(game));
+            if let Ok(mut cache) = local_theme_cache().lock() {
+                cache.remove(&theme_key(game));
+            }
+            let _ = std::fs::remove_dir_all(&game.install_root);
+        }
+    }
+    #[test]
+    fn async_game_switch_discards_stale_theme_art() {
+        let game_a = test_theme_game("switch-a");
+        let game_b = test_theme_game("switch-b");
+        let key_a = theme_key(&game_a);
+        let key_b = theme_key(&game_b);
+        remove_test_theme_key(&key_a);
+        remove_test_theme_key(&key_b);
+
+        let load_a = request_home_theme_load(&game_a).expect("first game load");
+        let load_b = request_home_theme_load(&game_b).expect("second game load");
+        let art_a = PathBuf::from("cache/switch-a.jpg");
+        let art_b = PathBuf::from("cache/switch-b.jpg");
+        let theme_a = HomeTheme {
+            background: Some(art_a.clone()),
+            ..HomeTheme::default()
+        };
+        let theme_b = HomeTheme {
+            background: Some(art_b.clone()),
+            ..HomeTheme::default()
+        };
+        assert!(!finish_home_theme_load(load_a, theme_a));
+        assert!(!home_theme_ready(&game_a));
+        assert!(finish_home_theme_load(load_b, theme_b));
+        assert_eq!(home_theme(&game_b).background, Some(art_b.clone()));
+        assert!(!home_theme_ready(&game_a));
+
+        let game_c = test_theme_game("switch-c");
+        let game_d = test_theme_game("switch-d");
+        let key_c = theme_key(&game_c);
+        let key_d = theme_key(&game_d);
+        remove_test_theme_key(&key_c);
+        remove_test_theme_key(&key_d);
+        let art_c = PathBuf::from("cache/switch-c.jpg");
+        theme_cache().lock().unwrap().insert(
+            key_c.clone(),
+            HomeTheme {
+                background: Some(art_c.clone()),
+                ..HomeTheme::default()
+            },
+        );
+        assert!(request_home_theme_load(&game_c).is_none());
+        let load_d = request_home_theme_load(&game_d).expect("switched game load");
+        assert!(request_home_theme_load(&game_c).is_none());
+        let stale_d = HomeTheme {
+            background: Some(PathBuf::from("cache/switch-d-stale.jpg")),
+            ..HomeTheme::default()
+        };
+        assert!(!finish_home_theme_load(load_d, stale_d));
+        assert_eq!(home_theme(&game_c).background, Some(art_c));
+        assert!(!home_theme_ready(&game_d));
+
+        remove_test_theme_key(&key_a);
+        remove_test_theme_key(&key_b);
+        remove_test_theme_key(&key_c);
+        remove_test_theme_key(&key_d);
     }
 }

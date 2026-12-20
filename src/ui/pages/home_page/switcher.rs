@@ -13,7 +13,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let font = self.typography.font_family.clone();
-        let helper = self.typography.helper();
+        let helper = (self.typography.helper() + 1.0).min(self.typography.button());
+        let ink = home_ink_for(crate::ui::home::home_theme(game).light_backdrop);
         let sets: Vec<HomeLocalPlayset> = self
             .playsets
             .iter()
@@ -31,21 +32,23 @@ impl AppView {
         let open = self.home_news.playset_menu_open;
         let trigger_bounds = self.home_news.playset_trigger_bounds.get();
         // Measure the trigger, not the pointer: the menu hangs from its real
-        // edges, flips against the viewport and keeps an 8 DIP margin. This is
-        // recomputed every frame, so zoom and resize relocate it.
-        let viewport_height = self.home_news.viewport_height.max(1.0);
-        let edge_margin = 8.0;
-        let trigger_gap = 6.0;
-        let above = (trigger_bounds.top().as_f32() - trigger_gap - edge_margin).max(0.0);
-        let below = (viewport_height - trigger_bounds.bottom().as_f32() - trigger_gap - edge_margin)
-            .max(0.0);
-        let open_up = below < 260.0 && above > below;
-        let available = if open_up { above } else { below };
-        let menu_max_height = if self.home_news.viewport_height > 1.0 {
-            available.min(380.0).max(1.0)
-        } else {
-            380.0
-        };
+        // edges, flips inside the Home content container (below the 36 DIP
+        // title row and above the window bottom), and keeps an 8 DIP margin.
+        // The trigger bounds already include the shell's scroll translation;
+        // this is recomputed every frame, so zoom, resize and scrolling
+        // relocate it. When both sides are too short the larger side wins and
+        // the menu scrolls inside the capped height.
+        let edge_margin = HOME_MENU_EDGE_MARGIN;
+        let trigger_gap = HOME_MENU_TRIGGER_GAP;
+        let placement = home_menu_placement(
+            self.home_news.viewport_height,
+            trigger_bounds.top().as_f32(),
+            trigger_bounds.bottom().as_f32(),
+            edge_margin,
+            trigger_gap,
+        );
+        let open_up = placement.open_up;
+        let menu_max_height = placement.max_height;
         let (menu_corner, menu_anchor, menu_offset_y) = if open_up {
             (
                 gpui::Anchor::TopLeft,
@@ -62,6 +65,18 @@ impl AppView {
         let measured_bounds = self.home_news.playset_trigger_bounds.clone();
         let menu_active =
             self.home_news.playset_menu_open || self.home_news.playset_menu_visible;
+        // The shell clips the Home content container. Keep the whole menu at
+        // least 8 DIP inside the content container (right of the painted
+        // sidebar), so a narrow window or wide sidebar cannot clip its right
+        // edge. Trigger bounds and popup placement share window coordinates;
+        // the container's left edge is window_width - viewport_width.
+        let menu_left_offset = home_menu_left_offset(
+            trigger_bounds.left().as_f32(),
+            self.home_news.viewport_width,
+            self.home_news.viewport_width + self.sidebar_anim_width.get(),
+            240.0,
+            edge_margin,
+        );
 
         let mut menu = div()
             .id("home-playset-menu")
@@ -76,7 +91,11 @@ impl AppView {
             .border_1()
             .border_color(gpui::rgb(theme::BORDER()))
             .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                let trigger = this.home_news.playset_trigger_bounds.get();
+                if trigger.contains(&event.position) {
+                    return;
+                }
                 if this.home_news.playset_menu_open || this.home_news.playset_menu_visible {
                     this.close_playset_menu(cx);
                 }
@@ -249,7 +268,7 @@ impl AppView {
                     gpui::anchored()
                         .anchor(menu_anchor)
                         .attach(trigger_bounds, menu_corner)
-                        .offset(gpui::point(px(0.0), px(menu_offset_y)))
+                        .offset(gpui::point(px(-menu_left_offset), px(menu_offset_y)))
                         .snap_to_window_with_margin(px(edge_margin))
                         .child(run.animate(
                             motion::MotionSpec::fade_slide(4.0),
@@ -275,20 +294,23 @@ impl AppView {
             .mt(px(12.0))
             .relative()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_center()
             .gap_2()
             .child(
                 Label::new(pick(lang, "播放集", "Playset"))
                     .font_family(font.clone())
-                    .text_color(gpui::rgb(theme::TEXT()))
-                    .text_size(px(helper)),
+                    .text_color(gpui::rgb(ink.primary))
+                    .text_size(px(helper))
+                    .font_semibold(),
             )
             .child(
                 div()
                     .id("home-playset")
                     .role(gpui_kit::accesskit::Role::Button)
                     .aria_label(pick(lang, "切换播放集", "Switch playset"))
+                    .aria_expanded(self.home_news.playset_menu_open)
                     .relative()
                     .h(px(32.0))
                     .px_3()
@@ -303,27 +325,29 @@ impl AppView {
                     .border_color(gpui::rgba(0xFFFFFF24))
                     .focus_visible(|style| style.bg(gpui::rgba(0xFFFFFF14)))
                     .hover(|style| style.bg(gpui::rgba(0xFFFFFF0F)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.home_news.playset_menu_open || this.home_news.playset_menu_visible {
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        // GPUI synthesizes a keyboard click on key-up for
+                        // Enter/Space; the key-down handler already toggled.
+                        if matches!(event, ClickEvent::Keyboard(_)) {
+                            return;
+                        }
+                        if this.home_news.playset_menu_open {
                             this.close_playset_menu(cx);
                         } else {
                             this.open_playset_menu(cx);
                         }
                     }))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        match event.keystroke.key.as_str() {
-                            "escape" if this.home_news.playset_menu_open => {
+                        match home_playset_menu_key_action(
+                            event.keystroke.key.as_str(),
+                            this.home_news.playset_menu_open,
+                        ) {
+                            HomePlaysetMenuKeyAction::Close => {
                                 this.close_playset_menu(cx);
                                 cx.stop_propagation();
                             }
-                            "enter" | "space" => {
-                                if this.home_news.playset_menu_open {
-                                    this.close_playset_menu(cx);
-                                } else {
-                                    this.open_playset_menu(cx);
-                                }
-                            }
-                            _ => {}
+                            HomePlaysetMenuKeyAction::Open => this.open_playset_menu(cx),
+                            HomePlaysetMenuKeyAction::Ignore => {}
                         }
                     }))
                     .child(
@@ -346,16 +370,17 @@ impl AppView {
                     .child(
                         Label::new(active_label.clone())
                             .font_family(font.clone())
-                            .text_color(gpui::rgb(theme::TEXT()))
-                            .text_size(px(helper)),
+                            .text_color(gpui::rgb(0xF4F5F7FF))
+                            .text_size(px(helper))
+                            .font_semibold(),
                     )
                     .child(
                         Label::new("▾")
-                            .text_color(gpui::rgb(theme::MUTED()))
+                            .text_color(gpui::rgb(0xD9DCE4FF))
                             .text_size(px(helper)),
-                    )
-                    .when_some(menu_element, |this, menu| this.child(menu)),
+                    ),
             )
+            .when_some(menu_element, |this, menu| this.child(menu))
             .into_any_element()
     }
 }

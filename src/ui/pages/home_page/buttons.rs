@@ -11,9 +11,11 @@ impl AppView {
         &self,
         id: &'static str,
         label: &'static str,
+        width: f32,
         height: f32,
         app: &gpui::App,
         theme: &crate::ui::home::HomeTheme,
+        ink: HomeInk,
         on_click: F,
     ) -> AnyElement
     where
@@ -21,7 +23,6 @@ impl AppView {
     {
         if use_native_button_art() {
             if let (Some(art), Some(image)) = (theme.button_art.clone(), theme.button_art_size) {
-                let width = HOME_ACTION_WIDTH;
                 let text_color = gpui::rgba(theme.button_text);
                 let mut button = KitButton::new(id)
                     .custom(
@@ -32,8 +33,17 @@ impl AppView {
                     )
                     .accessibility_id(id)
                     .icon(IconName::Play)
-                    .label(label)
-                    .child(div().w(px(16.0)).flex_shrink_0())
+                    .accessibility_label(label)
+                    .child(
+                        div().min_w_0().truncate().child(
+                            Label::new(label)
+                                .text_color(gpui::rgb(ink.action_fg))
+                                .font_family(self.typography.font_family.clone())
+                                .text_size(px(self.typography.button()))
+                                .font_bold()
+                                .text_center(),
+                        ),
+                    )
                     .absolute()
                     .left_0()
                     .top_0()
@@ -63,20 +73,36 @@ impl AppView {
         KitButton::new(id)
             .custom(
                 ButtonCustomVariant::new(app)
-                    .foreground(gpui::rgb(theme::BG()).into())
+                    .foreground(gpui::rgb(ink.action_fg).into())
                     .hover(gpui::rgb(0xE7E9ED).into())
                     .active(gpui::rgb(0xD7DBE1).into())
                     .shadow(true),
             )
             .accessibility_id(id)
             .icon(IconName::Play)
-            .label(label)
+            .accessibility_label(label)
             .child(div().w(px(16.0)).flex_shrink_0())
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(
+                        Label::new(label)
+                            .text_color(gpui::rgb(ink.action_fg))
+                            .font_family(self.typography.font_family.clone())
+                            .text_size(px(self.typography.button()))
+                            .font_bold()
+                            .text_center(),
+                    ),
+            )
             .h(px(height))
-            .w(px(HOME_ACTION_WIDTH))
+            .w(px(width))
+            .min_w_0()
+            .flex_shrink_1()
+            .text_size(px(self.typography.button()))
             .rounded(px(8.0))
             .bg(gpui::rgb(0xF6F7F9))
-            .text_color(gpui::rgb(theme::BG()))
+            .text_color(gpui::rgb(ink.action_fg))
             .font_family(self.typography.font_family.clone())
             .on_click(on_click)
             .into_any_element()
@@ -90,6 +116,8 @@ impl AppView {
         label: &'static str,
         enabled: bool,
         tooltip: &'static str,
+        ink: HomeInk,
+        width: f32,
         height: f32,
         app: &gpui::App,
         on_click: F,
@@ -100,16 +128,29 @@ impl AppView {
         let mut button = KitButton::new(id)
             .custom(
                 ButtonCustomVariant::new(app)
-                    .foreground(gpui::rgb(theme::TEXT()).into())
+                    .foreground(gpui::rgb(ink.primary).into())
                     .hover(gpui::rgba(0x2A2D36E6).into())
                     .active(gpui::rgba(0x22242CE6).into()),
             )
             .accessibility_id(id)
-            .label(label)
+            .accessibility_label(label)
+            .child(
+                div().min_w_0().truncate().child(
+                    Label::new(label)
+                        .text_color(gpui::rgb(ink.primary))
+                        .font_family(self.typography.font_family.clone())
+                        .text_size(px(self.typography.button()))
+                        .font_semibold()
+                        .text_center(),
+                ),
+            )
             .h(px(height))
-            .w(px(HOME_ACTION_WIDTH))
+            .w(px(width))
+            .min_w_0()
+            .flex_shrink_1()
             .rounded(px(8.0))
             .font_family(self.typography.font_family.clone())
+            .text_size(px(self.typography.button()))
             .tooltip(tooltip)
             .disabled(!enabled);
         if enabled {
@@ -129,6 +170,7 @@ impl AppView {
         &mut self,
         lang: Lang,
         game: &crate::contracts::GameInstallation,
+        size: f32,
         height: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -148,8 +190,8 @@ impl AppView {
                     .accessibility_id("home.more")
                     .icon(IconName::Ellipsis)
                     .tooltip(pick(lang, "更多操作", "More actions"))
-                    .w(px(36.0))
-                    .h(px(36.0))
+                    .w(px(size))
+                    .h(px(size))
                     .rounded(px(8.0))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.home_more_open = !this.home_more_open;

@@ -57,16 +57,17 @@ impl AppView {
         self.load_home_theme(&game, cx);
 
         let theme = crate::ui::home::home_theme(&game);
-        let narrow = self.narrow;
+        let content_width = self.home_news.viewport_width;
+        let narrow = home_is_narrow(content_width, self.narrow);
+        let page_inset = if narrow { 16.0 } else { 32.0 };
+        let action_layout =
+            home_action_layout(content_width - page_inset * 2.0, self.typography.scale_percent);
         let display_font = crate::ui::home::home_display_font(&game);
-        let logo = home_logo_geometry(
-            &game,
-            &theme,
-            self.home_news.viewport_width,
-            narrow,
-        );
+        let logo = home_logo_geometry(&game, &theme, content_width, narrow);
         let action_font = self.typography.font_family.clone();
-        let action_height = if narrow { 42.0 } else { 44.0 };
+        let ink = home_ink_for(theme.light_backdrop);
+        let action_height = ((if narrow { 42.0 } else { 44.0 }) * action_layout.more_size / 36.0)
+            .max(action_layout.more_size);
         let has_continue = game.capabilities.saves && self.saves_page.can_continue();
         let has_saves = game.capabilities.saves;
         let show_continue = has_saves || has_continue;
@@ -83,6 +84,8 @@ impl AppView {
                 pick(lang, "继续游戏", "Continue Game"),
                 has_continue,
                 continue_tip,
+                ink,
+                action_layout.button_width,
                 action_height,
                 cx,
                 continue_listener,
@@ -92,31 +95,35 @@ impl AppView {
         let launch_button = self.home_primary_button(
             "home-launch",
             pick(lang, "开始游戏", "Start Game"),
+            action_layout.button_width,
             action_height,
             cx,
             &theme,
+            ink,
             launch_listener,
         );
-        let more_button = self.home_more_button(lang, &game, action_height, cx);
+        let more_button = self.home_more_button(lang, &game, action_layout.more_size, action_height, cx);
 
-        // The launch group is the only thing on the wordmark axis. The more
-        // menu hangs off its right edge as an absolute child so it never
-        // shifts the centring.
+        // The launch group is the only thing on the wordmark axis. Keep the
+        // action row and the nearby ellipsis in normal flow so they share the
+        // measured content width and cannot collide with the playset control
+        // or the news row when the window is short.
         let launch_group = div()
+            .w_full()
             .relative()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_3()
+            .justify_center()
+            .gap(px(action_layout.gap))
             .when_some(continue_button, |this, button| this.child(button))
             .child(launch_button)
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(1.0))
-                    .top_0()
-                    .ml_3()
-                    .child(more_button),
-            );
+            .child(more_button);
+        let launch_group = if action_layout.wrap {
+            launch_group.flex_col()
+        } else {
+            launch_group.flex_row()
+        };
 
         let version_text = crate::ui::home::home_version_line(lang, &game);
         let app_version = env!("CARGO_PKG_VERSION");
@@ -127,6 +134,7 @@ impl AppView {
         };
 
         let hero = div()
+            .w_full()
             .flex()
             .flex_col()
             .items_center()
@@ -139,7 +147,7 @@ impl AppView {
                     .justify_center()
                     .child(self.home_wordmark(&game, display_font, &logo)),
             )
-            .child(div().mt(px(40.0)).child(launch_group))
+            .child(div().w_full().mt(px(40.0)).child(launch_group))
             .when(game.capabilities.playsets, |this| {
                 this.child(self.home_playset_switcher(lang, &game, cx))
             });
@@ -191,6 +199,7 @@ impl AppView {
             .relative()
             .w_full()
             .min_h(px(stage_height))
+            .pb(px(48.0))
             .flex()
             .flex_col()
             .items_center()
@@ -204,16 +213,16 @@ impl AppView {
                     // The shell already places this page inside the content
                     // container right of the sidebar; only the page inset is
                     // applied here.
-                    .pl(px(if narrow { 16.0 } else { 32.0 }))
-                    .pr(px(if narrow { 16.0 } else { 32.0 }))
+                    .pl(px(page_inset))
+                    .pr(px(page_inset))
                     .child(hero),
             )
             .when(has_news, |this| {
                 this.child(
                     div()
                         .w_full()
-                        .pl(px(if narrow { 16.0 } else { 32.0 }))
-                        .pr(px(if narrow { 16.0 } else { 32.0 }))
+                        .pl(px(page_inset))
+                        .pr(px(page_inset))
                         .flex()
                         .justify_center()
                         .child(self.home_news_row(lang, cx)),
@@ -227,8 +236,9 @@ impl AppView {
                     .child(
                         Label::new(version_corner)
                             .font_family(action_font)
-                            .text_color(gpui::rgb(theme::MUTED()))
-                            .text_size(px(12.0)),
+                            .text_color(gpui::rgb(ink.secondary))
+                            .text_size(px(self.typography.helper()))
+                            .font_semibold(),
                     ),
             )
             .into_any_element()
@@ -236,10 +246,7 @@ impl AppView {
 
     /// Open the anchored playset menu at `anchor_y`.
     pub(super) fn open_playset_menu(&mut self, cx: &mut Context<Self>) {
-        self.home_news.playset_menu_open = true;
-        self.home_news.playset_menu_visible = true;
-        self.home_news.playset_menu_generation =
-            self.home_news.playset_menu_generation.wrapping_add(1);
+        self.home_news.open_playset_menu_state();
         cx.notify();
     }
 
@@ -248,13 +255,9 @@ impl AppView {
     /// The menu stays mounted until its exit animation finishes; reopening in
     /// that window reverses from the painted value and cancels the unmount.
     pub(crate) fn close_playset_menu(&mut self, cx: &mut Context<Self>) {
-        if !self.home_news.playset_menu_open && !self.home_news.playset_menu_visible {
+        let Some(generation) = self.home_news.begin_close_playset_menu() else {
             return;
-        }
-        self.home_news.playset_menu_open = false;
-        self.home_news.playset_menu_generation =
-            self.home_news.playset_menu_generation.wrapping_add(1);
-        let generation = self.home_news.playset_menu_generation;
+        };
         let resolution = motion::resolution(
             &self.settings.ui_motion,
             self.prefs.reduced_motion || cx.reduce_motion(),
@@ -263,15 +266,15 @@ impl AppView {
             .resolve(resolution)
             .total();
         if duration.is_zero() {
-            self.home_news.playset_menu_visible = false;
-            cx.notify();
+            if self.home_news.finish_close_playset_menu(generation) {
+                cx.notify();
+            }
             return;
         }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(duration).await;
             let _ = this.update(cx, |this, cx| {
-                if this.home_news.playset_menu_generation == generation {
-                    this.home_news.playset_menu_visible = false;
+                if this.home_news.finish_close_playset_menu(generation) {
                     cx.notify();
                 }
             });
