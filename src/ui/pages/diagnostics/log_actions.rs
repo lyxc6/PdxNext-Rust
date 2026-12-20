@@ -21,7 +21,17 @@ impl AppView {
         self.diagnostics_view.monitor_target = target;
         self.diagnostics_view.process_task = None;
         self.diagnostics_view.lifecycle = self.diagnostics_view.lifecycle.wrapping_add(1);
-        self.diagnostics_view.clear_monitor();
+        // The target scope changes what every tile means. Keep the hardware
+        // lines because they do not depend on the process, and drop only the
+        // process readout and process history so one process never continues
+        // another's line. Hardware history stays with the machine scope.
+        self.diagnostics_view.drop_process_series();
+        self.diagnostics_view.sample = None;
+        self.diagnostics_view.cpu_percent = None;
+        self.diagnostics_view.disk_rates = None;
+        self.diagnostics_view.process_gpu = None;
+        self.diagnostics_view.process_gpu_gap =
+            Some(crate::diagnostics::system::MetricGap::AwaitingSample);
         self.spawn_process_sampler(cx);
         cx.notify();
     }
@@ -60,12 +70,13 @@ impl AppView {
     /// a following tail stays pinned to the newest line.
     pub(super) fn sync_typography(&mut self) {
         let typography = theme::typography();
-        let height_changed = self.diagnostics_view.row_height != typography.line_height();
+        let row_height = log_row_height(&typography);
+        let height_changed = self.diagnostics_view.row_height != row_height;
         let family_changed = self.diagnostics_view.mono_family != typography.mono_family;
         if !height_changed && !family_changed {
             return;
         }
-        self.diagnostics_view.row_height = typography.line_height();
+        self.diagnostics_view.row_height = row_height;
         self.diagnostics_view.mono_family = typography.mono_family.clone();
         let count = self.diagnostics_view.rows.len();
         let follow = self.diagnostics_view.follow;

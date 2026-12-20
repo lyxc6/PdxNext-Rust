@@ -1,5 +1,6 @@
 use super::prelude::*;
 use super::helpers::*;
+use super::model::*;
 
 impl AppView {
     pub(super) fn render_logs(
@@ -10,7 +11,9 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.diagnostics_view.selected_log;
-        let row_height = theme::typography().line_height();
+        let typography = theme::typography();
+        let type_scale = typography.scale();
+        let row_height = log_row_height(&typography);
         let mut file_rows = div()
             .w_full()
             .flex()
@@ -133,14 +136,15 @@ impl AppView {
                 .child(preview)
                 .into_any_element()
         } else {
+            let (file_column, preview_column) = log_column_widths(type_scale);
             div()
                 .w_full()
                 .flex()
                 .flex_row()
                 .items_start()
                 .gap_3()
-                .child(div().w(px(330.0)).flex_shrink_0().child(file_rows))
-                .child(div().flex_1().min_w(px(360.0)).child(preview))
+                .child(div().w(px(file_column)).flex_shrink_0().child(file_rows))
+                .child(div().flex_1().min_w(px(preview_column)).child(preview))
                 .into_any_element()
         }
     }
@@ -207,10 +211,11 @@ impl AppView {
         let tail_for_rows = self.diagnostics_view.tail.clone();
         let list_state = self.diagnostics_view.log_list.clone();
         let typography = theme::typography();
-        let line_height = typography.line_height();
+        let line_height = log_row_height(&typography);
         let body_size = typography.body();
         let mono_family: SharedString = typography.mono().into();
         let viewport_height = if self.narrow { 380.0 } else { 520.0 };
+        let line_number_width = log_line_number_width(typography.scale());
         let body: AnyElement = if let Some(state) = list_state.filter(|_| !rows.is_empty()) {
             list(state, move |index, _, _| {
                 let Some(line_index) = rows.get(index).copied() else {
@@ -247,7 +252,7 @@ impl AppView {
                     .text_color(gpui::rgb(color))
                     .child(
                         div()
-                            .w(px(42.0))
+                            .w(px(line_number_width))
                             .flex_shrink_0()
                             .text_right()
                             .text_color(gpui::rgb(theme::MUTED()))

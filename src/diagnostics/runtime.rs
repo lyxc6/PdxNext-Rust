@@ -187,6 +187,16 @@ impl ProcessMonitor {
         self.generation
     }
 
+    /// The followed process, used to scope per-process counters such as GPU
+    /// engine time to the same incarnation. The launcher target is always the
+    /// current process; a game target has no PID until it is located.
+    pub fn process_id(&self) -> Option<u32> {
+        match self.target {
+            ProcessTarget::Launcher => Some(std::process::id()),
+            ProcessTarget::Game(_) => self.identity.map(|identity| identity.pid),
+        }
+    }
+
     /// Takes one sample. Missing process data stays `None` so the page can
     /// show "unavailable" instead of a fabricated zero.
     pub fn sample(&mut self) -> ProcessSample {

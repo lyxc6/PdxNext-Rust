@@ -20,42 +20,51 @@ impl AppView {
         // The shell projects the real content area (window minus the painted
         // sidebar and the management-page margins) before dispatching.
         let layout = DiagnosticsLayout::from_width(self.content_width);
-        let narrow = layout.narrow();
         let loading = self.diagnostics_loading;
         let report_path = self.diagnostics_report_path.clone();
 
-        let head = page_heading(
-            "",
-            pick(lang, "诊断", "Diagnostics"),
-            pick(
-                lang,
-                "进程监控 · 缓存 · 网络 · 启动耗时 · 日志尾部",
-                "Process monitor · caches · network · startup · log tails",
-            ),
+        let actions = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(action_button(
+                "diagnostics-refresh",
+                if loading {
+                    pick(lang, "扫描中…", "Scanning…")
+                } else {
+                    pick(lang, "刷新", "Refresh")
+                },
+                ButtonKind::Secondary,
+                cx.listener(|this, _, _, cx| this.refresh_diagnostics(cx)),
+            ))
+            .child(action_button(
+                "diagnostics-export",
+                pick(lang, "导出脱敏报告", "Export redacted report"),
+                ButtonKind::Primary,
+                cx.listener(|this, _, _, cx| this.export_diagnostics(cx)),
+            ));
+        let tabs = self.diagnostics_tabs(lang, window, cx);
+        let header = if header_inline_at(self.content_width, theme::typography().scale()) {
             div()
+                .w_full()
+                .min_w(px(0.0))
                 .flex()
                 .flex_row()
                 .items_center()
+                .gap_3()
+                .child(div().flex_1().min_w(px(0.0)).child(tabs))
+                .child(actions.flex_shrink_0())
+        } else {
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
                 .gap_2()
-                .child(action_button(
-                    "diagnostics-refresh",
-                    if loading {
-                        pick(lang, "扫描中…", "Scanning…")
-                    } else {
-                        pick(lang, "刷新", "Refresh")
-                    },
-                    ButtonKind::Secondary,
-                    cx.listener(|this, _, _, cx| this.refresh_diagnostics(cx)),
-                ))
-                .child(action_button(
-                    "diagnostics-export",
-                    pick(lang, "导出脱敏报告", "Export redacted report"),
-                    ButtonKind::Primary,
-                    cx.listener(|this, _, _, cx| this.export_diagnostics(cx)),
-                )),
-        );
-
-        let tabs = self.diagnostics_tabs(lang, window, cx);
+                .child(tabs)
+                .child(div().w_full().flex().flex_row().justify_end().child(actions))
+        };
 
         if self.diagnostics.is_none() {
             let body = if loading {
@@ -88,8 +97,7 @@ impl AppView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(head)
-                .child(tabs);
+                .child(header);
             if let Some(summary) = self.diagnostics_view.stored_summary.as_ref() {
                 panel = panel.child(styled_text(
                     summary_line(summary, lang),
@@ -101,26 +109,35 @@ impl AppView {
             return panel.child(body).into_any_element();
         }
 
-        let mut content = div().w_full().flex().flex_col().gap_3().child(head).child(tabs);
+        let mut content = div().w_full().flex().flex_col().gap_3().child(header);
         if let Some(error) = self.diagnostics_view.operation_error.clone() {
             content = content.child(info_banner(
                 format!("{} · {error}", pick(lang, "操作失败", "Operation failed")),
                 Tone::Red,
             ));
         }
-        if self.diagnostics_tab == DiagnosticsTab::Logs {
-            // `render_logs` needs `&mut self` for the list state, so the
-            // snapshot is moved through the call instead of cloned.
+        let resolution = crate::ui::motion::resolution(
+            &self.settings.ui_motion,
+            self.prefs.reduced_motion || cx.reduce_motion(),
+        );
+        let swap = self.diagnostics_view.tab_swap.clone();
+        let desired = if self.diagnostics_tab == DiagnosticsTab::Logs { 1 } else { 0 };
+        let body = if desired == 1 {
             if let Some(diag) = self.diagnostics.take() {
-                content = content.child(self.render_logs(&diag, lang, narrow, cx));
+                let logs_stack = logs_stack_at(self.content_width, theme::typography().scale());
+                let logs = self.render_logs(&diag, lang, logs_stack, cx);
                 self.diagnostics = Some(diag);
+                logs
+            } else {
+                div().into_any_element()
             }
         } else {
-            content = content.child(self.render_performance(lang, layout, report_path, cx));
-        }
-        content.into_any_element()
+            self.render_performance(lang, layout, report_path, cx)
+        };
+        content
+            .child(swap.render("diagnostics-swap", resolution, body))
+            .into_any_element()
     }
-
     pub(super) fn diagnostics_tabs(
         &self,
         lang: Lang,
@@ -131,20 +148,22 @@ impl AppView {
         // Official gpui-component tab bar; the crash line uses the same
         // control, so both pages share focus, keyboard and hover behaviour.
         let selected = if active == DiagnosticsTab::Logs { 1 } else { 0 };
-        TabBar::new("diagnostics-tabs")
-            .underline()
-            .selected_index(selected)
-            .children([
-                Tab::new().label(pick(lang, "性能与缓存", "Performance")),
-                Tab::new().label(pick(lang, "日志", "Logs")),
-                Tab::new().label(pick(lang, "崩溃分析", "Crash analysis")),
-            ])
-            .on_click(cx.listener(move |this, index, window, cx| match *index {
+        self.diagnostics_view.tab_swap.sync(selected);
+        crate::ui::shared::tab_bar(
+            "diagnostics-tabs",
+            [
+                pick(lang, "性能与缓存", "Performance").into(),
+                pick(lang, "日志", "Logs").into(),
+                pick(lang, "崩溃分析", "Crash analysis").into(),
+            ],
+            selected,
+            cx.listener(move |this, index, window, cx| match *index {
                 0 => this.switch_diagnostics_tab(DiagnosticsTab::Performance, window, cx),
                 1 => this.switch_diagnostics_tab(DiagnosticsTab::Logs, window, cx),
                 _ => this.goto(Route::Crash, window, cx),
-            }))
-            .into_any_element()
+            }),
+        )
+        .into_any_element()
     }
 
     pub(super) fn switch_diagnostics_tab(
@@ -159,6 +178,11 @@ impl AppView {
         if self.diagnostics_tab == tab && self.route == Route::Diagnostics {
             return;
         }
+        let from: f32 = if self.diagnostics_tab == DiagnosticsTab::Logs { 1.0 } else { 0.0 };
+        let to: f32 = if tab == DiagnosticsTab::Logs { 1.0 } else { 0.0 };
+        self.diagnostics_view
+            .tab_swap
+            .select(to as usize, (to - from).signum());
         self.diagnostics_view.stop();
         self.diagnostics_tab = tab;
         self.goto(Route::Diagnostics, window, cx);
@@ -200,8 +224,10 @@ impl AppView {
         }
     }
 
-    /// Longbridge-style performance view: aligned metrics, a process trend
-    /// chart and the caches, without a wall of statistic cards.
+    /// The performance tab puts the live monitor first at every width. Process
+    /// details, runtime health, one log summary row, then caches and network
+    /// follow below. The page scroll container reaches all of them on short
+    /// windows; nothing below the monitor can push it off the first screen.
     pub(super) fn render_performance(
         &mut self,
         lang: Lang,
@@ -209,101 +235,113 @@ impl AppView {
         report_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let monitor = self.render_monitor(lang, self.content_width, cx);
         let metrics = self.render_metrics(lang, cx);
-        let monitor = self.render_monitor(lang, layout.two_columns(), cx);
         let runtime = self.render_runtime_perf(lang, cx);
         let timings = self.render_timings(lang);
-        // Borrow the snapshot only after the monitor render, which needs
-        // `&mut self` for its motion slot. No frame clones the whole
-        // `SystemDiagnostics`.
         let Some(diag) = self.diagnostics.as_ref() else {
             return div().w_full().into_any_element();
         };
         let storage = self.render_storage(diag, lang, layout.narrow(), cx);
         let environment = self.render_environment(diag, lang, report_path, cx);
-        // 4 DIP grid: 16 DIP between groups, 12 DIP between columns.
-        let mut content = div().w_full().min_w(px(0.0)).flex().flex_col().gap_4();
-        match layout {
-            DiagnosticsLayout::Wide => {
-                content = content.child(
-                    div()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap_3()
-                        // The metrics column yields before the charts do.
-                        .child(
-                            div()
-                                .w(px(292.0))
-                                .min_w(px(220.0))
-                                .flex_shrink(1.0)
-                                .child(metrics),
-                        )
-                        .child(div().flex_1().min_w(px(0.0)).child(monitor)),
-                );
-                content = content.child(runtime);
-                if let Some(timings) = timings {
-                    content = content.child(timings);
-                }
-                content = content.child(
-                    div()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap_3()
-                        .child(div().flex_1().min_w(px(0.0)).child(storage))
-                        .child(div().flex_1().min_w(px(0.0)).child(environment)),
-                );
-            }
-            DiagnosticsLayout::Medium | DiagnosticsLayout::Narrow => {
-                content = content.child(metrics).child(monitor).child(runtime);
-                if let Some(timings) = timings {
-                    content = content.child(timings);
-                }
-                content = content.child(storage).child(environment);
-            }
+        let mut content = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(monitor)
+            .child(metrics)
+            .child(runtime);
+        if let Some(timings) = timings {
+            content = content.child(timings);
+        }
+        if layout == DiagnosticsLayout::Wide {
+            content = content.child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap_3()
+                    .child(div().flex_1().min_w(px(0.0)).child(storage))
+                    .child(div().flex_1().min_w(px(0.0)).child(environment)),
+            );
+        } else {
+            content = content.child(storage).child(environment);
         }
         content.into_any_element()
     }
-
-    /// Aligned process metrics plus the log counts that open the log view.
+    /// Process metrics in four compact groups and a single log summary row.
+    /// Each figure is a real sample or an explicit unavailable state; process
+    /// figures never read a machine-wide counter and vice versa.
     pub(super) fn render_metrics(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
         let ui = &self.diagnostics_view;
         let sample = ui.sample;
-        let unavailable = pick(lang, "不可用", "n/a");
-        let (working_set, working_unit) = match sample.and_then(|value| value.working_set) {
-            Some(bytes) => format_size_parts(bytes),
-            None => (unavailable.to_string(), ""),
+        let unavailable = pick(lang, "—", "—").to_string();
+        let pair = |value: Option<u64>| match value {
+            Some(bytes) => {
+                let (number, unit) = format_size_parts(bytes);
+                (number, unit.to_ascii_lowercase())
+            }
+            None => (unavailable.clone(), String::new()),
         };
-        let (private_bytes, private_unit) = match sample.and_then(|value| value.private_bytes) {
-            Some(bytes) => format_size_parts(bytes),
-            None => (unavailable.to_string(), ""),
-        };
+        let (working_set, working_unit) = pair(sample.and_then(|value| value.working_set));
+        let (private_bytes, private_unit) = pair(sample.and_then(|value| value.private_bytes));
         let cpu_value = ui
             .cpu_percent
             .map(|percent| format!("{percent:.1}"))
-            .unwrap_or_else(|| unavailable.to_string());
+            .unwrap_or_else(|| unavailable.clone());
         let handles = sample
             .and_then(|value| value.handles)
             .map(|value| value.to_string())
-            .unwrap_or_else(|| unavailable.to_string());
+            .unwrap_or_else(|| unavailable.clone());
         let threads = sample
             .and_then(|value| value.threads)
             .map(|value| value.to_string())
-            .unwrap_or_else(|| unavailable.to_string());
+            .unwrap_or_else(|| unavailable.clone());
         let (disk_read, disk_write) = match ui.disk_rates {
             Some((read, write)) => (monitor_rate(read), monitor_rate(write)),
-            None => (unavailable.to_string(), unavailable.to_string()),
+            None => (unavailable.clone(), unavailable.clone()),
         };
-        let (startup_value, startup_unit) = match self.diagnostics_view.startup_ms {
-            Some(ms) => (ms.to_string(), "ms"),
-            None => (unavailable.to_string(), ""),
+        let (startup_value, startup_unit) = match ui.startup_ms {
+            Some(ms) => (ms.to_string(), "ms".to_string()),
+            None => (unavailable.clone(), String::new()),
         };
-        let selected = self.diagnostics_view.selected_log;
+        let groups = vec![
+            (
+                pick(lang, "内存", "Memory").to_string(),
+                vec![
+                    (pick(lang, "工作集", "Working set").to_string(), working_set, working_unit),
+                    (pick(lang, "私有字节", "Private bytes").to_string(), private_bytes, private_unit),
+                    ("CPU %".to_string(), cpu_value, String::new()),
+                ],
+            ),
+            (
+                pick(lang, "线程与句柄", "Threads & handles").to_string(),
+                vec![
+                    (pick(lang, "线程", "Threads").to_string(), threads, String::new()),
+                    (pick(lang, "句柄", "Handles").to_string(), handles, String::new()),
+                ],
+            ),
+            (
+                pick(lang, "读写速率", "Disk I/O").to_string(),
+                vec![
+                    (pick(lang, "读", "Read").to_string(), disk_read, String::new()),
+                    (pick(lang, "写", "Write").to_string(), disk_write, String::new()),
+                ],
+            ),
+            (
+                pick(lang, "启动", "Startup").to_string(),
+                vec![(
+                    pick(lang, "启动耗时", "Startup time").to_string(),
+                    startup_value,
+                    startup_unit,
+                )],
+            ),
+        ];
+        let selected = ui.selected_log;
         let log_name = self
             .diagnostics
             .as_ref()
@@ -323,78 +361,55 @@ impl AppView {
             .and_then(|diag| selected.and_then(|index| diag.logs.get(index)))
             .map(|log| log.summary.warnings as u32)
             .unwrap_or_default();
-
-        div()
+        let inner_width = (self.content_width - 2.0).max(0.0);
+        let groups = compact_group_grid(inner_width, groups);
+        let summary = div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
-            .flex_col()
-            .child(section_head(pick(lang, "进程", "Process"), None))
-            .child(metric_line(
-                pick(lang, "工作集", "Working set"),
-                working_set,
-                working_unit,
-            ))
-            .child(metric_line(
-                pick(lang, "私有字节", "Private bytes"),
-                private_bytes,
-                private_unit,
-            ))
-            .child(metric_line("CPU", cpu_value, "%"))
-            .child(metric_line(pick(lang, "句柄", "Handles"), handles, ""))
-            .child(metric_line(pick(lang, "线程", "Threads"), threads, ""))
-            .child(metric_line(pick(lang, "磁盘读", "Disk read"), disk_read, ""))
-            .child(metric_line(pick(lang, "磁盘写", "Disk write"), disk_write, ""))
-            .child(metric_line(
-                pick(lang, "启动耗时", "Startup"),
-                startup_value,
-                startup_unit,
-            ))
-            .child(section_head(pick(lang, "日志联动", "Log link"), None))
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .border_1()
+            .border_color(gpui::rgb(theme::BORDER_SOFT()))
+            .bg(gpui::rgb(theme::SURFACE()))
+            .child(styled_text(pick(lang, "日志", "Log"), TextKind::Tiny, theme::MUTED(), false))
             .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(gpui::rgb(theme::BORDER_SOFT()))
-                    .child(
-                        styled_text(
-                            pick(lang, "当前日志", "Current log"),
-                            TextKind::Small,
-                            theme::MUTED(),
-                            false,
-                        )
-                        .flex_1()
-                        .min_w_0(),
-                    )
-                    .child(
-                        page_mono(log_name, TextKind::Small, theme::TEXT(), false)
-                            .min_w_0()
-                            .text_ellipsis()
-                            .whitespace_nowrap(),
-                    ),
+                page_mono(log_name, TextKind::Small, theme::TEXT(), false)
+                    .min_w(px(0.0))
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .flex_1(),
             )
-            .child(metric_link(
+            .child(compact_metric_link(
                 "diagnostics-metric-errors",
                 pick(lang, "错误", "Errors"),
-                errors.to_string(),
-                "E",
+                format!("{errors} E"),
                 cx.listener(|this, _, window, cx| {
                     this.open_log_filter(LogFilter::Error, window, cx)
                 }),
             ))
-            .child(metric_link(
+            .child(compact_metric_link(
                 "diagnostics-metric-warnings",
                 pick(lang, "警告", "Warnings"),
-                warnings.to_string(),
-                "W",
+                format!("{warnings} W"),
                 cx.listener(|this, _, window, cx| {
                     this.open_log_filter(LogFilter::Warning, window, cx)
                 }),
-            ))
+            ));
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(section_head(pick(lang, "进程详情", "Process detail"), None))
+            .child(groups)
+            .child(summary)
             .into_any_element()
     }
 }

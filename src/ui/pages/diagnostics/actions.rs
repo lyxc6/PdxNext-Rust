@@ -112,7 +112,11 @@ impl AppView {
         }
     }
 
-    /// Spawns the per-second process sampler; returns whether one was started.
+    /// Spawns the per-second sampler; returns whether one was started.
+    ///
+    /// Machine counters and the followed process are read in the same
+    /// background tick. The process handle API is bounded and the PDH query
+    /// is primed once, so no blocking work happens on the UI thread.
     pub(super) fn spawn_process_sampler(&mut self, cx: &mut Context<Self>) -> bool {
         if self.diagnostics_view.process_task.is_some() {
             return false;
@@ -120,53 +124,74 @@ impl AppView {
         if self.diagnostics_view.monitor_paused {
             return false;
         }
-        let Some(target) = self.monitor_process_target() else {
-            self.diagnostics_view.clear_monitor();
-            return false;
-        };
-        // Process enumeration and thread snapshots are bounded but not free;
-        // every tick samples on the background executor instead of the UI
-        // thread. The mutex is only held inside one synchronous spawn.
-        let monitor = Arc::new(std::sync::Mutex::new(ProcessMonitor::new(target)));
-        let (first, cpu, disk, generation) = {
-            let mut monitor = monitor
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let sample = monitor.sample();
-            (
-                sample,
-                monitor.cpu_percent(),
-                monitor.disk_rates(),
-                monitor.generation(),
-            )
-        };
-        self.diagnostics_view.monitor_generation = generation;
-        self.diagnostics_view.sample = Some(first);
-        self.diagnostics_view.cpu_percent = cpu;
-        self.diagnostics_view.disk_rates = disk;
-        self.diagnostics_view.push_sample(first, cpu, disk);
+        let target = self.monitor_process_target();
         let lifecycle = self.diagnostics_view.lifecycle;
         let task = cx.spawn(async move |view, cx| {
             let executor = cx.background_executor().clone();
+            let first_target = target.clone();
+            // Constructing the PDH query can touch the counter registry, and
+            // enumerating a game executable touches process snapshots. Both
+            // happen on the background executor; the UI thread never samples.
+            let mut state = cx
+                .background_executor()
+                .spawn(async move {
+                    let _task = perf::background_task();
+                    let monitor = first_target.map(ProcessMonitor::new);
+                    let system = SystemMonitor::new();
+                    (monitor, system)
+                })
+                .await;
             loop {
-                executor.timer(SAMPLE_INTERVAL).await;
-                let sampler = monitor.clone();
-                let (sample, cpu, disk, process_generation) = cx
+                let (mut monitors, mut sys) = state;
+                let target = target.clone();
+                let tick = cx
                     .background_executor()
                     .spawn(async move {
                         let _task = perf::background_task();
-                        let mut monitor = sampler
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let sample = monitor.sample();
+                        let sample = monitors.as_mut().map(ProcessMonitor::sample);
+                        let cpu = monitors.as_ref().and_then(ProcessMonitor::cpu_percent);
+                        let disk = monitors.as_ref().and_then(ProcessMonitor::disk_rates);
+                        let process_generation = monitors
+                            .as_ref()
+                            .map(ProcessMonitor::generation)
+                            .unwrap_or(0);
+                        let system_sample = sys.sample();
+                        let pid = monitors.as_ref().and_then(ProcessMonitor::process_id);
+                        let process_gpu = match monitors.as_ref() {
+                            Some(_) => pid
+                                .map(|pid| sys.gpu_for_process(pid))
+                                .unwrap_or((
+                                    None,
+                                    Some(crate::diagnostics::system::MetricGap::TargetNotRunning),
+                                )),
+                            None => (None, Some(Self::target_gap(target.as_ref()))),
+                        };
                         (
                             sample,
-                            monitor.cpu_percent(),
-                            monitor.disk_rates(),
-                            monitor.generation(),
+                            cpu,
+                            disk,
+                            process_generation,
+                            system_sample,
+                            process_gpu,
+                            pid,
+                            monitors,
+                            sys,
                         )
                     })
                     .await;
+                // Bind the next tick's samplers outside the UI update.
+                let (
+                    sample,
+                    cpu,
+                    disk,
+                    process_generation,
+                    system_sample,
+                    process_gpu,
+                    pid,
+                    next_monitors,
+                    next_system,
+                ) = tick;
+                state = (next_monitors, next_system);
                 let active = view
                     .update(cx, |this, cx| {
                         let current = this.route == Route::Diagnostics
@@ -180,13 +205,21 @@ impl AppView {
                                 // The followed process appeared, exited or was
                                 // replaced; the old line belongs to another
                                 // incarnation.
-                                this.diagnostics_view.clear_monitor();
+                                this.diagnostics_view.drop_process_series();
                                 this.diagnostics_view.monitor_generation = process_generation;
                             }
-                            this.diagnostics_view.sample = Some(sample);
+                            this.diagnostics_view.sample = sample;
                             this.diagnostics_view.cpu_percent = cpu;
                             this.diagnostics_view.disk_rates = disk;
-                            this.diagnostics_view.push_sample(sample, cpu, disk);
+                            this.diagnostics_view.monitor_pid = pid;
+                            this.diagnostics_view.push_sample(
+                                system_sample,
+                                sample,
+                                cpu,
+                                disk,
+                                process_gpu.0,
+                                process_gpu.1,
+                            );
                             cx.notify();
                         }
                         current
@@ -195,10 +228,19 @@ impl AppView {
                 if !active {
                     break;
                 }
+                executor.timer(SAMPLE_INTERVAL).await;
             }
         });
         self.diagnostics_view.process_task = Some(task);
         true
+    }
+
+    /// Why a process tile has no reading when no process monitor exists.
+    fn target_gap(target: Option<&ProcessTarget>) -> MetricGap {
+        match target {
+            Some(ProcessTarget::Game(_)) | None => MetricGap::TargetNotRunning,
+            Some(ProcessTarget::Launcher) => MetricGap::CounterUnavailable,
+        }
     }
 
     /// The process the monitor follows. A game target without an installed
@@ -206,7 +248,9 @@ impl AppView {
     /// numbers.
     pub(super) fn monitor_process_target(&self) -> Option<ProcessTarget> {
         match self.diagnostics_view.monitor_target {
-            MonitorTarget::Launcher => Some(ProcessTarget::Launcher),
+            // The machine scope still follows the launcher's own row so the
+            // process section below the tiles has real numbers.
+            MonitorTarget::Machine | MonitorTarget::Launcher => Some(ProcessTarget::Launcher),
             MonitorTarget::Game => self
                 .active_game()
                 .map(|game| ProcessTarget::Game(game.exe_path)),

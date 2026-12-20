@@ -1,6 +1,7 @@
 //! Stateless diagnostics formatting and overlay helpers.
 
 use super::prelude::*;
+use super::model::*;
 
 pub(super) fn cache_display_name<'a>(name: &'a str, lang: Lang) -> &'a str {
     match name {
@@ -215,6 +216,187 @@ pub(super) fn metric_line(label: &'static str, value: String, unit: &'static str
                 .text_right(),
         )
         .child(page_mono(unit, TextKind::Tiny, theme::MUTED(), false).w(px(36.0)))
+}
+
+
+pub(super) fn compact_metric_cell(label: String, value: String, unit: String) -> Div {
+    let card = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap_1()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(gpui::rgb(theme::BORDER_SOFT()))
+        .bg(gpui::rgb(theme::SURFACE()))
+        .child(styled_text(label, TextKind::Tiny, theme::MUTED(), false).min_w(px(0.0)))
+        .child(
+            div()
+                .min_w(px(0.0))
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .gap_1()
+                .child(
+                    page_mono(value, TextKind::Small, theme::TEXT(), false)
+                        .whitespace_nowrap()
+                        .min_w(px(0.0)),
+                )
+                .child(
+                    page_mono(unit, TextKind::Tiny, theme::MUTED(), false)
+                        .whitespace_nowrap(),
+                ),
+        );
+    card
+}
+
+/// A wrapping grid of uniform-width readouts. A partial final row keeps the
+/// same column width instead of stretching one value across the whole page;
+/// the remaining space is intentionally left empty.
+pub(super) fn compact_metric_grid(
+    inner_width: f32,
+    entries: Vec<(String, String, String)>,
+) -> AnyElement {
+    let columns = diagnostics_grid_columns(inner_width, theme::typography().scale());
+    let cell_width = diagnostics_grid_cell_width(inner_width, columns);
+    let mut rows = div().w_full().min_w(px(0.0)).flex().flex_col().gap_2();
+    let mut entries = entries.into_iter();
+    loop {
+        let mut row = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .gap_3();
+        let mut in_row = 0;
+        for (label, value, unit) in entries.by_ref().take(columns) {
+            row = row.child(
+                div()
+                    .w(px(cell_width))
+                    .min_w(px(0.0))
+                    .flex_shrink_0()
+                    .h_full()
+                    .child(compact_metric_cell(label, value, unit)),
+            );
+            in_row += 1;
+        }
+        if in_row == 0 {
+            break;
+        }
+        rows = rows.child(row);
+    }
+    rows.into_any_element()
+}
+
+/// Process detail grouped into small cards: memory, threads/handles, disk I/O
+/// and startup. Each group carries its own labels so no figure relies on the
+/// order or meaning of a neighbouring metric.
+pub(super) fn compact_group_grid(
+    inner_width: f32,
+    groups: Vec<(String, Vec<(String, String, String)>)>,
+) -> AnyElement {
+    let columns = diagnostics_grid_columns(inner_width, theme::typography().scale());
+    let cell_width = diagnostics_grid_cell_width(inner_width, columns);
+    let mut rows = div().w_full().min_w(px(0.0)).flex().flex_col().gap_2();
+    let mut groups = groups.into_iter();
+    loop {
+        let mut row = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .gap_3();
+        let mut in_row = 0;
+        for (title, entries) in groups.by_ref().take(columns) {
+            let mut card = div()
+                .w(px(cell_width))
+                .min_w(px(0.0))
+                .flex_shrink_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                .bg(gpui::rgb(theme::SURFACE()))
+                .child(styled_text(title, TextKind::Small, theme::TEXT(), true));
+            for (label, value, unit) in entries {
+                card = card.child(
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap_2()
+                        .py_1()
+                        .child(
+                            styled_text(label, TextKind::Small, theme::MUTED(), false)
+                                .flex_1()
+                                .min_w(px(0.0)),
+                        )
+                        .child(
+                            page_mono(value, TextKind::Small, theme::TEXT(), false)
+                                .whitespace_nowrap(),
+                        )
+                        .child(
+                            page_mono(unit, TextKind::Tiny, theme::MUTED(), false)
+                                .whitespace_nowrap(),
+                        ),
+                );
+            }
+            row = row.child(card);
+            in_row += 1;
+        }
+        if in_row == 0 {
+            break;
+        }
+        rows = rows.child(row);
+    }
+    rows.into_any_element()
+}
+
+/// A small inline action for the one-line log summary. It has no flexible
+/// width, so counts never squeeze the selected filename out of its cell.
+pub(super) fn compact_metric_link(
+    id: &'static str,
+    label: &'static str,
+    value: String,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .role(gpui_kit::accesskit::Role::Button)
+        .aria_label(label.to_string())
+        .accessibility_id(format!("diagnostics.{id}"))
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_shrink_0()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .rounded_sm()
+        .cursor_pointer()
+        .tab_index(0)
+        .focus_visible(|style| style.border_color(gpui::rgb(theme::ACCENT_HOVER())))
+        .hover(|style| style.bg(gpui::rgb(theme::SURFACE_HI())))
+        .on_click(on_click)
+        .child(styled_text(label, TextKind::Tiny, theme::MUTED(), false).whitespace_nowrap())
+        .child(
+            page_mono(value, TextKind::Tiny, theme::ACCENT_HOVER(), false)
+                .whitespace_nowrap(),
+        )
+        .into_any_element()
 }
 
 /// A metric line that opens the log view filtered by that level.

@@ -3,6 +3,7 @@
 
 pub mod perf;
 pub mod runtime;
+pub mod system;
 pub mod summary;
 pub mod viewer;
 

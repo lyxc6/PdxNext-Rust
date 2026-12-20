@@ -32,93 +32,41 @@ impl AppView {
             .unwrap_or_else(|| unavailable.to_string());
         let page_switch = ms(timing_stat(TimingPhase::PageSwitch).average_ms());
         let sqlite = ms(timing_stat(TimingPhase::Sqlite).average_ms());
-        let interval_control = segmented_choice(
-            "diagnostics-perf-interval",
-            SampleInterval::ALL
-                .iter()
-                .map(|value| {
-                    (
-                        format!("{} {}", value.label(), pick(lang, "秒", "s")),
-                        *value == snapshot.interval,
-                    )
-                })
-                .collect(),
-            |_this, index, cx| {
-                perf::set_interval(SampleInterval::from_index(index));
-                cx.notify();
-            },
-            cx,
-        );
-
         div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .child(section_head(
-                pick(lang, "运行时性能", "Runtime performance"),
-                Some(interval_control),
-            ))
-            .child(metric_line(
-                pick(lang, "绘制 FPS", "Draw FPS"),
-                fps,
-                fps_unit,
-            ))
-            .child(metric_line(
-                pick(lang, "帧时间 P95", "Frame P95"),
-                ms(snapshot.p95_ms),
-                "ms",
-            ))
-            .child(metric_line(
-                pick(lang, "帧时间 P99", "Frame P99"),
-                ms(snapshot.p99_ms),
-                "ms",
-            ))
-            .child(metric_line(
-                pick(lang, "最长帧", "Longest frame"),
-                ms(snapshot.max_ms),
-                "ms",
-            ))
-            .child(metric_line(
-                pick(lang, "卡顿帧", "Jank frames"),
-                snapshot.jank.to_string(),
-                pick(lang, "帧", "fr"),
-            ))
-            .child(metric_line(
-                pick(lang, "图片缓存命中率", "Image cache hit rate"),
-                hit_rate,
-                "%",
-            ))
-            .child(metric_line(
-                pick(lang, "图片解码均值", "Image decode average"),
-                decode,
-                "ms",
-            ))
-            .child(metric_line(
-                pick(lang, "后台任务", "Background tasks"),
-                snapshot.background_tasks.to_string(),
-                "",
-            ))
-            .child(metric_line(
-                pick(lang, "切页均值", "Page switch average"),
-                page_switch,
-                "ms",
-            ))
-            .child(metric_line(
-                pick(lang, "SQLite 均值", "SQLite average"),
-                sqlite,
-                "ms",
+            .gap_2()
+            .child(section_head(pick(lang, "运行时性能", "Runtime performance"), None))
+            .child(compact_metric_grid(
+                (self.content_width - 2.0).max(0.0),
+                vec![
+                    (pick(lang, "绘制 FPS", "Draw FPS").to_string(), fps, fps_unit.to_string()),
+                    (pick(lang, "帧时间 P95", "Frame P95").to_string(), ms(snapshot.p95_ms), "ms".to_string()),
+                    (pick(lang, "帧时间 P99", "Frame P99").to_string(), ms(snapshot.p99_ms), "ms".to_string()),
+                    (pick(lang, "最长帧", "Longest frame").to_string(), ms(snapshot.max_ms), "ms".to_string()),
+                    (pick(lang, "卡顿帧", "Jank frames").to_string(), snapshot.jank.to_string(), pick(lang, "帧", "fr").to_string()),
+                    (pick(lang, "图片缓存命中率", "Image cache hit rate").to_string(), hit_rate, "%".to_string()),
+                    (pick(lang, "图片解码均值", "Image decode average").to_string(), decode, "ms".to_string()),
+                    (pick(lang, "后台任务", "Background tasks").to_string(), snapshot.background_tasks.to_string(), String::new()),
+                    (pick(lang, "切页均值", "Page switch average").to_string(), page_switch, "ms".to_string()),
+                    (pick(lang, "SQLite 均值", "SQLite average").to_string(), sqlite, "ms".to_string()),
+                ],
             ))
             .child(
                 styled_text(
-                    pick(
-                        lang,
-                        "仅统计实际绘制的帧；界面空闲时显示空闲，不额外请求重绘。",
-                        "Only drawn frames are counted. An idle window reads idle and is never redrawn just to measure FPS.",
+                    format!(
+                        "{} {} {}",
+                        pick(lang, "仅统计实际绘制的帧；界面空闲时显示空闲，不额外请求重绘。帧统计窗口：", "Only drawn frames are counted; an idle window reads idle and is never redrawn to measure FPS. Frame statistics window:"),
+                        perf::interval().label(),
+                        pick(lang, "秒。", "s."),
                     ),
                     TextKind::Tiny,
                     theme::MUTED(),
                     false,
                 )
+                .min_w(px(0.0))
                 .py_2(),
             )
             .into_any_element()
@@ -136,7 +84,7 @@ impl AppView {
             pick(lang, "图片加载", "Image load"),
             pick(lang, "SQLite", "SQLite"),
         ];
-        let mut rows = div().w_full().flex().flex_col();
+        let mut entries = Vec::new();
         let mut any = false;
         for (phase, label) in TimingPhase::ALL.into_iter().zip(labels) {
             let stat = timing_stat(phase);
@@ -145,7 +93,7 @@ impl AppView {
             }
             any = true;
             let average = stat.average_ms().unwrap_or_default();
-            rows = rows.child(metric_line(label, format!("{average:.1}"), "ms"));
+            entries.push((label.to_string(), format!("{average:.1}"), "ms".to_string()));
         }
         any.then(|| {
             div()
@@ -153,7 +101,7 @@ impl AppView {
                 .flex()
                 .flex_col()
                 .child(section_head(pick(lang, "实测耗时", "Measured timings"), None))
-                .child(rows)
+                .child(compact_metric_grid((self.content_width - 2.0).max(0.0), entries))
                 .into_any_element()
         })
     }
