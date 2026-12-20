@@ -39,13 +39,18 @@ pub(crate) fn mod_source_glyph(source: ModSource) -> &'static str {
     }
 }
 
+pub(crate) fn known_version(value: &str) -> bool {
+    let value = value.trim();
+    !matches!(value, "" | "…" | "—" | "-") && !value.eq_ignore_ascii_case("unknown")
+}
+
 /// Whether a Mod's declared target version is incompatible with the installed
 /// game. Wildcards (`1.16.*`, `1.16.x`) and shorter prefixes (`1.16`) match;
 /// an unknown version on either side is never reported as a mismatch.
 pub(crate) fn mod_supported_mismatch(supported: &str, game_version: &str) -> bool {
     let supported = supported.trim().trim_start_matches('v');
     let game_version = game_version.trim().trim_start_matches('v');
-    if supported.is_empty() || supported == "…" || game_version.is_empty() {
+    if !known_version(supported) || !known_version(game_version) {
         return false;
     }
     let mut expected = supported.split('.');
@@ -108,7 +113,10 @@ pub(crate) fn mod_thumbnail_source(
     game_id: &str,
     cached_workshop_thumbnails: &[(String, PathBuf)],
 ) -> Option<PathBuf> {
-    mod_thumbnail_cache(entry, game_id, cached_workshop_thumbnails)
+    super::cover_b::cover_meta_for(&super::cover_b::cover_key(entry))
+        .cover_path
+        .filter(|path| path.is_file())
+        .or_else(|| mod_thumbnail_cache(entry, game_id, cached_workshop_thumbnails))
 }
 
 /// Render-time cache for Mod thumbnails.
@@ -465,6 +473,15 @@ pub(crate) fn mod_typography_label(
 #[cfg(test)]
 mod mod_library_layout_tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn placeholder_versions_do_not_trigger_compatibility_warnings() {
+        for value in ["", "…", "—", "Unknown", "-"] {
+            assert!(!mod_supported_mismatch(value, "1.16.2"));
+            assert!(!mod_supported_mismatch("1.16.*", value));
+        }
+        assert!(mod_supported_mismatch("1.15.*", "1.16.2"));
+    }
 
     #[::core::prelude::v1::test]
     fn translation_reservation_keeps_rows_whole_and_dense_off() {

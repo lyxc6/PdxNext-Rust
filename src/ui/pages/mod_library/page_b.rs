@@ -8,7 +8,6 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -74,7 +73,6 @@ impl AppView {
         let lang = self.lang;
         let typography = theme::typography();
         let ui_font = typography.font_family.clone();
-        let helper_size = typography.helper();
         let table_size = typography.table();
         let Some(game) = self.active_game() else {
             return self.page_shell(
@@ -211,8 +209,8 @@ impl AppView {
         }
         let filter = state.filter;
 
-        let translations = super::translated_mod_names();
         let translation_enabled = super::translation_wanted(&self.settings);
+        let translations = translation_enabled.then(super::translated_mod_names).unwrap_or_default();
         if translation_enabled {
             let names: Vec<String> = self.mods.iter().map(|entry| entry.name.clone()).collect();
             super::ensure_mod_names_translated(
@@ -273,275 +271,7 @@ impl AppView {
         let detail_closed = state.detail_closed;
 
 
-        let toolbar_layout = mod_toolbar_layout(self.content_width);
-        let compact_toolbar = toolbar_layout == ModToolbarLayout::Compact;
-        let control_height = typography.control_height();
-        let target_name = target
-            .as_ref()
-            .map(|set| ellipsize(set.name.trim(), 16))
-            .unwrap_or_else(|| pick(lang, "未选择目标", "No target").to_string());
-        let target_label = target.as_ref().map(|_| if compact_toolbar {
-            format!("{}「{}」", pick(lang, "目标", "Target"), target_name)
-        } else {
-            format!("{}「{}」", pick(lang, "加入目标", "Add to "), target_name)
-        });
-        let mut toolbar = div()
-            .w_full()
-            .h(px(control_height))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                        let key = event.keystroke.key.as_str();
-                        if key == "down" || key == "up" || key == "tab" {
-                            this.modlib_b_focus_from_search(
-                                match key {
-                                    "down" => 1,
-                                    "up" => -1,
-                                    _ => 0,
-                                },
-                                window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(
-                        Input::new(&self.search)
-                            .w_full()
-                            .min_w(px(120.0))
-                            .h(px(control_height)),
-                    ),
-            );
-        let target_view = cx.entity().clone();
-        let sets_for_target = sets.clone();
-        if let Some(label) = target_label.clone() {
-            toolbar = toolbar.child(
-                KitButton::new("modlib-target-set")
-                    .small()
-                    .label(label)
-                    .max_w(px(if compact_toolbar { 132.0 } else { 220.0 }))
-                    .min_w_0()
-                    .tooltip(pick(lang, "切换加入目标，不改变激活播放集", "Change add target without activating it"))
-                    .dropdown_caret(true)
-                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-                        let mut menu = menu;
-                        for set in &sets_for_target {
-                            let view = target_view.clone();
-                            let set_id = set.id.clone();
-                            let active = set.active.then(|| pick(lang, " · 激活中", " · active")).unwrap_or("");
-                            menu = menu.item(
-                                PopupMenuItem::new(format!("{}{}", set.name, active)).on_click(move |_, _, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.modlib_set_target(Some(set_id.clone()), cx);
-                                    });
-                                }),
-                            );
-                        }
-                        menu
-                    }),
-            );
-        } else {
-            toolbar = toolbar.child(dense_button(
-                "modlib-create-playset",
-                pick(lang, "新建播放集", "New playset"),
-                pick(lang, "还没有目标，去播放集页面新建", "No target yet; create one on playsets"),
-                ButtonKind::Secondary,
-                cx.listener(|this, _, window, cx| this.goto(Route::Playsets, window, cx)),
-            ));
-        }
-        let source_groups = [
-            (ModLibraryFilter::All, format!("{} {}", pick(lang, "全部", "All"), total)),
-            (ModLibraryFilter::Workshop, format!("{} {}", pick(lang, "工坊", "Workshop"), workshops.len())),
-            (ModLibraryFilter::Local, format!("{} {}", pick(lang, "本地", "Local"), total.saturating_sub(workshops.len()))),
-        ];
-        let source_filters = source_groups.each_ref().map(|(value, _)| *value);
-        let source_group = segmented_choice(
-            "modlib-type",
-            source_groups
-                .into_iter()
-                .map(|(value, label)| (label, filter == value))
-                .collect(),
-            false,
-            cx,
-            move |this, index, cx| {
-                let filter = source_filters[index];
-                with_page_state(|state| state.filter = filter);
-                this.selected_mod_id = None;
-                this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
-                cx.notify();
-            },
-        );
-        let filter_options = self.modlib_filter_options();
-        let compact_filter_options = filter_options.clone();
-        let filter_view = cx.entity().clone();
-        let filter_button = KitButton::new("modlib-more-filters")
-            .small()
-            .ghost()
-            .label(format!("{} · {}", pick(lang, "筛选", "Filter"), self.modlib_filter_label(filter)))
-            .tooltip(pick(lang, "筛选来源、归属和兼容性", "Filter by source, membership and compatibility"))
-            .dropdown_caret(true)
-            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-                let mut menu = menu;
-                for (option, label) in &filter_options {
-                    let view = filter_view.clone();
-                    let option = *option;
-                    menu = menu.item(
-                        PopupMenuItem::new(label.clone())
-                            .checked(option == filter)
-                            .on_click(move |_, _, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    with_page_state(|state| state.filter = option);
-                                    this.selected_mod_id = None;
-                                    this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
-                                    cx.notify();
-                                });
-                            }),
-                    );
-                }
-                menu
-            });
-        let sort_value = self.mod_sort;
-        let sort_label = self.mod_sort.label(lang);
-        let sort_view = cx.entity().clone();
-        let more_view = cx.entity().clone();
-        if compact_toolbar {
-            let combined_options = compact_filter_options;
-            let combined_filters = combined_options.iter().map(|(option, _)| *option).collect::<Vec<_>>();
-            let compact_sort_options = [ModSort::NameAsc, ModSort::EnabledFirst, ModSort::SizeDesc];
-            toolbar = toolbar.child(
-                KitButton::new("modlib-compact-view")
-                    .small()
-                    .ghost()
-                    .label(pick(lang, "筛选与排序", "Filter & sort"))
-                    .tooltip(pick(lang, "在同一菜单选择筛选和排序", "Choose filter and sort in one menu"))
-                    .dropdown_caret(true)
-                    .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
-                        let mut menu = menu;
-                        for (index, (option, label)) in combined_options.iter().enumerate() {
-                            let view = sort_view.clone();
-                            let option = combined_filters.get(index).copied().unwrap_or(ModLibraryFilter::All);
-                            menu = menu.item(
-                                PopupMenuItem::new(label.clone())
-                                    .checked(option == filter)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = view.update(cx, |this, cx| {
-                                            with_page_state(|state| state.filter = option);
-                                            this.selected_mod_id = None;
-                                            this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
-                                            cx.notify();
-                                        });
-                                    }),
-                            );
-                        }
-                        menu = menu.separator();
-                        for option in compact_sort_options {
-                            let view = sort_view.clone();
-                            let label = format!("{} · {}", pick(lang, "排序", "Sort"), option.label(lang));
-                            menu = menu.item(
-                                PopupMenuItem::new(label)
-                                    .checked(option == sort_value)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = view.update(cx, |this, cx| {
-                                            if this.mod_sort != option {
-                                                this.mod_sort = option;
-                                                this.selected_mod_id = None;
-                                                this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
-                                                cx.notify();
-                                            }
-                                        });
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
-            );
-        } else {
-            toolbar = toolbar.child(source_group)
-                .child(filter_button)
-                .child(
-                    div().flex_1().flex().flex_row().items_center().justify_end().gap_2().child(
-                        KitButton::new("modlib-sort")
-                            .small()
-                            .ghost()
-                            .label(format!("{} · {}", pick(lang, "排序", "Sort"), sort_label))
-                            .tooltip(pick(lang, "更改列表排序", "Choose list sort"))
-                            .dropdown_caret(true)
-                            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
-                                let mut menu = menu;
-                                for option in [ModSort::NameAsc, ModSort::EnabledFirst, ModSort::SizeDesc] {
-                                    let view = sort_view.clone();
-                                    menu = menu.item(
-                                        PopupMenuItem::new(option.label(lang))
-                                            .checked(option == sort_value)
-                                            .on_click(move |_, _, cx| {
-                                                let _ = view.update(cx, |this, cx| {
-                                                    if this.mod_sort != option {
-                                                        this.mod_sort = option;
-                                                        this.selected_mod_id = None;
-                                                        this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
-                                                        cx.notify();
-                                                    }
-                                                });
-                                            }),
-                                    );
-                                }
-                                menu
-                            }),
-                        ),
-                )
-                .child(
-                    KitButton::new("modlib-reload")
-                        .small()
-                        .ghost()
-                        .label(pick(lang, "刷新", "Refresh"))
-                        .tooltip(pick(lang, "重新扫描 Mod", "Rescan mods"))
-                        .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-                );
-        }
-        // One overflow menu owns the secondary actions in both layouts. The
-        // compact row keeps search and the add target visible, never wraps.
-        let menu_sets = sets.clone();
-        toolbar = toolbar.child(
-            KitButton::new("modlib-more")
-                .small()
-                .ghost()
-                .label(pick(lang, "更多", "More"))
-                .tooltip(pick(lang, "管理与刷新", "Manage and refresh"))
-                .dropdown_caret(true)
-                .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
-                    let mut menu = menu;
-                    menu = menu.item(
-                        PopupMenuItem::new(pick(lang, "管理播放集", "Manage playsets"))
-                            .on_click({
-                                let view = more_view.clone();
-                                move |_, window, cx| {
-                                    let _ = view.update(cx, |this, cx| this.goto(Route::Playsets, window, cx));
-                                }
-                            }),
-                    );
-                    if compact_toolbar {
-                        menu = menu.item(
-                            PopupMenuItem::new(pick(lang, "刷新", "Refresh")).on_click({
-                                let view = more_view.clone();
-                                move |_, _, cx| {
-                                    let _ = view.update(cx, |this, cx| this.reload(cx));
-                                }
-                            }),
-                        );
-                    }
-                    menu
-                }),
-        );
+        let toolbar = self.modlib_toolbar(cx, sets, target.as_ref(), filter, workshops.len());
         let metrics = mod_list_metrics_for(self.settings.compact_lists, translation_enabled);
 
         // Layout: the body width decides where the detail goes. About a third
@@ -576,6 +306,7 @@ impl AppView {
             &thumbnails,
             &target,
             &flags,
+            body_width - if detail_visible && !drawer_open { detail_width + MOD_DETAIL_GAP } else { 0.0 },
         );
 
         let list_card = card()
@@ -605,6 +336,10 @@ impl AppView {
                     cx.notify();
                 } else if key == "up" {
                     this.modlib_b_move_selection(-1, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if key == "enter" {
+                    with_page_state(|state| state.detail_closed = false);
                     cx.stop_propagation();
                     cx.notify();
                 } else if key == "escape" {
@@ -685,8 +420,7 @@ impl AppView {
                             true,
                         ))
                         .child(
-                            KitButton::new("modlib-drawer-close")
-                                .small()
+                            toolbar_button("modlib-drawer-close")
                                 .ghost()
                                 .label(pick(lang, "收起", "Close"))
                                 .on_click(move |_, _, cx| {
@@ -794,4 +528,299 @@ impl AppView {
         }
         stack.child(body).into_any_element()
     }
+
+    fn modlib_toolbar(
+        &self,
+        cx: &mut Context<Self>,
+        sets: Vec<PlaySet>,
+        target: Option<&PlaySet>,
+        filter: ModLibraryFilter,
+        workshop_count: usize,
+    ) -> AnyElement {
+        let lang = self.lang;
+        let typography = theme::typography();
+        let target_id = target.map(|set| set.id.clone());
+        let toolbar_layout = mod_toolbar_layout(self.content_width / typography.scale().max(1.0));
+        let compact_toolbar = toolbar_layout == ModToolbarLayout::Compact;
+        let control_height = typography.control_height();
+        let target_label = (!sets.is_empty()).then(|| match &target {
+            Some(set) => format!("{} · {}", pick(lang, "目标", "Target"),
+                ellipsize(set.name.trim(), if compact_toolbar { 6 } else { 10 })),
+            None => pick(lang, "选择播放集", "Choose playset").to_string(),
+        });
+        let mut toolbar = div()
+            .w_full()
+            .h(px(control_height))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        let key = event.keystroke.key.as_str();
+                        if key == "down" || key == "up" || key == "tab" {
+                            this.modlib_b_focus_from_search(
+                                match key {
+                                    "down" => 1,
+                                    "up" => -1,
+                                    _ => 0,
+                                },
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(
+                        Input::new(&self.search)
+                            .w_full()
+                            .min_w(px(120.0))
+                            .h(px(control_height)),
+                    ),
+            );
+        let target_view = cx.entity().clone();
+        let sets_for_target = sets;
+        if let Some(label) = target_label {
+            toolbar = toolbar.child(
+                toolbar_button("modlib-target-set")
+                    .label(label)
+                    .flex_shrink_0()
+                    .min_w_0()
+                    .tooltip(pick(lang, "切换加入目标，不改变激活播放集", "Change add target without activating it"))
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                        let mut menu = menu;
+                        for set in &sets_for_target {
+                            let view = target_view.clone();
+                            let set_id = set.id.clone();
+                            let active = set.active.then(|| pick(lang, " · 激活中", " · active")).unwrap_or("");
+                            menu = menu.item(
+                                PopupMenuItem::new(format!("{}{}", set.name, active))
+                                    .checked(target_id.as_ref() == Some(&set.id))
+                                    .on_click(move |_, _, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.modlib_set_target(Some(set_id.clone()), cx);
+                                    });
+                                }),
+                            );
+                        }
+                        menu
+                    }),
+            );
+        } else {
+            toolbar = toolbar.child(dense_button(
+                "modlib-create-playset",
+                pick(lang, "去创建播放集", "Create playset"),
+                pick(lang, "还没有目标，去播放集页面新建", "No target yet; create one on playsets"),
+                ButtonKind::Secondary,
+                cx.listener(|this, _, window, cx| this.goto(Route::Playsets, window, cx)),
+            ));
+        }
+        toolbar = self.modlib_view_controls(toolbar, compact_toolbar, filter, workshop_count, cx);
+        let more_view = cx.entity().clone();
+        // One overflow menu owns the secondary actions in both layouts. The
+        // compact row keeps search and the add target visible, never wraps.
+        toolbar = toolbar.child(
+            toolbar_button("modlib-more")
+                .ghost()
+                .label(pick(lang, "更多", "More"))
+                .tooltip(pick(lang, "管理与刷新", "Manage and refresh"))
+                .dropdown_caret(true)
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    let mut menu = menu;
+                    menu = menu.item(
+                        PopupMenuItem::new(pick(lang, "管理播放集", "Manage playsets"))
+                            .on_click({
+                                let view = more_view.clone();
+                                move |_, window, cx| {
+                                    let _ = view.update(cx, |this, cx| this.goto(Route::Playsets, window, cx));
+                                }
+                            }),
+                    );
+                    if compact_toolbar {
+                        menu = menu.item(
+                            PopupMenuItem::new(pick(lang, "刷新", "Refresh")).on_click({
+                                let view = more_view.clone();
+                                move |_, _, cx| {
+                                    let _ = view.update(cx, |this, cx| this.reload(cx));
+                                }
+                            }),
+                        );
+                    }
+                    menu
+                }),
+        );
+        toolbar.into_any_element()
+    }
+
+    fn modlib_view_controls(
+        &self,
+        mut toolbar: Div,
+        compact_toolbar: bool,
+        filter: ModLibraryFilter,
+        workshop_count: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let lang = self.lang;
+        let total = self.mods.len();
+        let source_groups = [
+            (ModLibraryFilter::All, format!("{} {}", pick(lang, "全部", "All"), total)),
+            (ModLibraryFilter::Workshop, format!("{} {}", pick(lang, "工坊", "Workshop"), workshop_count)),
+            (ModLibraryFilter::Local, format!("{} {}", pick(lang, "本地", "Local"), total.saturating_sub(workshop_count))),
+        ];
+        let source_filters = source_groups.each_ref().map(|(value, _)| *value);
+        let source_group = segmented_choice(
+            "modlib-type",
+            source_groups
+                .into_iter()
+                .map(|(value, label)| (label, filter == value))
+                .collect(),
+            false,
+            cx,
+            move |this, index, cx| {
+                let filter = source_filters[index];
+                with_page_state(|state| state.filter = filter);
+                this.selected_mod_id = None;
+                this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                cx.notify();
+            },
+        );
+        let filter_options = self.modlib_filter_options();
+        let compact_filter_options = filter_options.clone();
+        let filter_view = cx.entity().clone();
+        let filter_button = toolbar_button("modlib-more-filters")
+            .ghost()
+            .label(format!("{} · {}", pick(lang, "筛选", "Filter"), self.modlib_filter_label(filter)))
+            .tooltip(pick(lang, "筛选来源、归属和兼容性", "Filter by source, membership and compatibility"))
+            .dropdown_caret(true)
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                let mut menu = menu;
+                for (option, label) in &filter_options {
+                    let view = filter_view.clone();
+                    let option = *option;
+                    menu = menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .checked(option == filter)
+                            .on_click(move |_, _, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    with_page_state(|state| state.filter = option);
+                                    this.selected_mod_id = None;
+                                    this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu
+            });
+        let sort_value = self.mod_sort;
+        let sort_label = self.mod_sort.label(lang);
+        let sort_view = cx.entity().clone();
+        if compact_toolbar {
+            let combined_options = compact_filter_options;
+            let compact_sort_options = [ModSort::NameAsc, ModSort::EnabledFirst, ModSort::SizeDesc];
+            toolbar = toolbar.child(
+                toolbar_button("modlib-compact-view")
+                    .ghost()
+                    .label(pick(lang, "筛选与排序", "Filter & sort"))
+                    .tooltip(pick(lang, "在同一菜单选择筛选和排序", "Choose filter and sort in one menu"))
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        let mut menu = menu;
+                        for (option, label) in &combined_options {
+                            let view = sort_view.clone();
+                            let option = *option;
+                            menu = menu.item(
+                                PopupMenuItem::new(label.clone())
+                                    .checked(option == filter)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = view.update(cx, |this, cx| {
+                                            with_page_state(|state| state.filter = option);
+                                            this.selected_mod_id = None;
+                                            this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                                            cx.notify();
+                                        });
+                                    }),
+                            );
+                        }
+                        menu = menu.separator();
+                        for option in compact_sort_options {
+                            let view = sort_view.clone();
+                            let label = format!("{} · {}", pick(lang, "排序", "Sort"), option.label(lang));
+                            menu = menu.item(
+                                PopupMenuItem::new(label)
+                                    .checked(option == sort_value)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = view.update(cx, |this, cx| {
+                                            if this.mod_sort != option {
+                                                this.mod_sort = option;
+                                                this.selected_mod_id = None;
+                                                this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                                                cx.notify();
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    }),
+            );
+        } else {
+            toolbar = toolbar.child(div().flex_shrink_0().pl_2().border_l_1().border_color(gpui::rgb(theme::BORDER())).child(source_group))
+                .child(filter_button)
+                .child(
+                    div().flex_shrink_0().flex().flex_row().items_center().gap_2().child(
+                        toolbar_button("modlib-sort")
+                            .ghost()
+                            .label(format!("{} · {}", pick(lang, "排序", "Sort"), sort_label))
+                            .tooltip(pick(lang, "更改列表排序", "Choose list sort"))
+                            .dropdown_caret(true)
+                            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                                let mut menu = menu;
+                                for option in [ModSort::NameAsc, ModSort::EnabledFirst, ModSort::SizeDesc] {
+                                    let view = sort_view.clone();
+                                    menu = menu.item(
+                                        PopupMenuItem::new(option.label(lang))
+                                            .checked(option == sort_value)
+                                            .on_click(move |_, _, cx| {
+                                                let _ = view.update(cx, |this, cx| {
+                                                    if this.mod_sort != option {
+                                                        this.mod_sort = option;
+                                                        this.selected_mod_id = None;
+                                                        this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                                                        cx.notify();
+                                                    }
+                                                });
+                                            }),
+                                    );
+                                }
+                                menu
+                            }),
+                        ),
+                )
+                .child(
+                    toolbar_button("modlib-reload")
+                        .ghost()
+                        .label(pick(lang, "刷新", "Refresh"))
+                        .tooltip(pick(lang, "重新扫描 Mod", "Rescan mods"))
+                        .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                );
+        }
+        toolbar
+    }
+}
+
+fn toolbar_button(id: &'static str) -> KitButton {
+    let typography = theme::typography();
+    KitButton::new(id)
+        .h(px(typography.control_height()))
+        .text_size(px(typography.table()))
+        .font_family(typography.font_family.clone())
 }

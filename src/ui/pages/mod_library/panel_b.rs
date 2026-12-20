@@ -26,6 +26,19 @@ use super::helpers::*;
 use super::layout_b::*;
 use super::plan_b::*;
 
+fn is_plugin(entry: &ModEntry) -> bool {
+    entry.tags.iter().any(|tag| tag == "plugin")
+}
+
+fn package_label(entry: &ModEntry, lang: Lang) -> &'static str {
+    match (is_plugin(entry), entry.tags.iter().any(|tag| tag == "asset")) {
+        (true, true) => pick(lang, "插件与资产", "Mixed"),
+        (true, false) => pick(lang, "代码插件", "Plugin"),
+        (false, true) => pick(lang, "资产", "Asset"),
+        _ => pick(lang, "未识别", "Unrecognized"),
+    }
+}
+
 impl AppView {
     pub(crate) fn modlib_b_list_panel(
         &self,
@@ -42,6 +55,7 @@ impl AppView {
         thumbnails: &[(String, PathBuf)],
         target: &Option<PlaySet>,
         flags: &DerivedFlags,
+        list_width: f32,
     ) -> AnyElement {
         let lang = self.lang;
         let typography = theme::typography();
@@ -139,12 +153,40 @@ impl AppView {
                 .into_any_element();
         }
 
-        let compact = self.narrow;
+        let cities = crate::mods::cities1::is_cities1(game);
+        let has_version = self.mods.iter().any(|entry| known_version(&entry.supported_version));
+        let has_mod_version = self.mods.iter().any(|entry| known_version(&entry.version));
+        let scale = typography.scale().max(1.0);
+        let compact = list_width < 500.0 * scale;
         let row_height = metrics.row_height;
-        let dense = metrics.dense;
-        // One geometry for every cell: the table has no header of its own,
-        // so the row is the single place these widths are painted.
-        let columns = mod_row_columns(&metrics, compact);
+        let mut columns = mod_row_columns(&metrics, false);
+        columns.size *= scale;
+        columns.action *= scale;
+        columns.supported = if compact || !(cities || has_version || has_mod_version) {
+            0.0
+        } else {
+            96.0 * scale
+        };
+        let show_action = target.is_some() && (!cities || self.mods.iter().any(is_plugin));
+        let heading = if cities {
+            pick(lang, "类型", "Type")
+        } else if has_version {
+            pick(lang, "支持游戏版本", "Game version")
+        } else {
+            pick(lang, "Mod 版本", "Mod version")
+        };
+        let label = |id: &'static str, text: &'static str| {
+            mod_typography_label(text, helper_size, &ui_font, theme::MUTED(), true).id(id)
+        };
+        let header = div()
+            .w_full().flex_shrink_0().flex().items_center()
+            .h(px(metrics.header_height)).gap(px(columns.gap)).px(px(columns.pad))
+            .border_b_1().border_color(gpui::rgb(theme::BORDER()))
+            .child(div().w(px(columns.thumb)).flex_shrink_0())
+            .child(div().flex_1().min_w_0().child(label("modlib-header-name", pick(lang, "名称", "Name"))))
+            .when(columns.supported > 0.0, |row| row.child(div().w(px(columns.supported)).flex_shrink_0().child(label("modlib-header-version", heading))))
+            .child(div().w(px(columns.size)).flex_shrink_0().flex().justify_end().child(label("modlib-header-size", pick(lang, "大小", "Size"))))
+            .when(show_action, |row| row.child(div().w(px(columns.action)).flex_shrink_0().flex().justify_end().child(label("modlib-header-target", pick(lang, "播放集", "Playset")))));
         let thumb = columns.thumb;
         let supported_w = columns.supported;
         let size_w = columns.size;
@@ -160,7 +202,6 @@ impl AppView {
         let scale = typography.scale().max(0.75);
         let name_budget = (((if compact { 26.0 } else { 38.0 }) / scale).floor() as usize).max(10);
         let supported_budget = ((12.0 / scale).floor() as usize).max(6);
-        let size_budget = 8usize;
         let table = table_size;
         let helper = helper_size;
 
@@ -181,7 +222,7 @@ impl AppView {
                             .and_then(|set| member_enabled(set, &entry))
                             == Some(false);
                         let bg = if selected {
-                            theme::SURFACE_ACTIVE()
+                            theme::ACCENT_SOFT()
                         } else {
                             theme::SURFACE()
                         };
@@ -190,12 +231,13 @@ impl AppView {
                         let workshop_id = entry.workshop_id.clone();
                         let game_id_row = game_id.clone();
                         let source_label = mod_source_label(entry.source, lang);
-                        let supported = if entry.supported_version.trim().is_empty()
-                            || entry.supported_version.trim() == "…"
-                        {
-                            pick(lang, "版本未知", "version unknown")
+                        let version = if has_version { &entry.supported_version } else { &entry.version };
+                        let supported = if cities {
+                            package_label(&entry, lang)
+                        } else if known_version(version) {
+                            version.trim()
                         } else {
-                            entry.supported_version.as_str()
+                            "—"
                         };
                         let mismatch =
                             mod_supported_mismatch(&entry.supported_version, &game_version);
@@ -205,7 +247,6 @@ impl AppView {
                         let name_full = entry.name.clone();
                         let supported_col = ellipsize(supported, supported_budget);
                         let size_text = format_size(entry.size_bytes);
-                        let size_col = ellipsize(&size_text, size_budget);
                         let thumbnail = mod_thumbnail(
                             mod_thumbnail_source(&entry, &game_id_row, &thumbnails_for_rows),
                             thumb,
@@ -214,20 +255,17 @@ impl AppView {
                             mod_source_glyph(entry.source),
                             false,
                         );
-                        let add_button: AnyElement = if joined {
+                        let add_button: AnyElement = if !show_action {
+                            div().into_any_element()
+                        } else if joined {
                             KitButton::new(("modlib-row-joined", index))
                                 .small()
                                 .ghost()
                                 .disabled(true)
                                 .label(pick(lang, "✓ 已加入", "✓ Joined"))
                                 .into_any_element()
-                        } else if target_for_rows.is_none() {
-                            KitButton::new(("modlib-row-notarget", index))
-                                .small()
-                                .ghost()
-                                .disabled(true)
-                                .label(pick(lang, "需要目标", "Needs target"))
-                                .into_any_element()
+                        } else if cities && !is_plugin(&entry) {
+                            mod_typography_label(pick(lang, "仅查看", "View only"), helper, &font, theme::MUTED(), false).into_any_element()
                         } else if read_only || saving {
                             KitButton::new(("modlib-row-readonly", index))
                                 .small()
@@ -273,7 +311,8 @@ impl AppView {
                             .border_b_1()
                             .border_color(gpui::rgb(theme::BORDER_SOFT()))
                             .cursor_pointer()
-                            .hover(|style| style.bg(gpui::rgb(theme::SURFACE_HI())))
+                            .when(!selected, |row| row.hover(|style| style.bg(gpui::rgb(theme::SURFACE_HI()))))
+                            .when(selected, |row| row.border_color(gpui::rgb(theme::ACCENT())))
                             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                                 this.selected_mod_id = Some(id_select.clone());
                                 window.focus(&this.list_focus, cx);
@@ -297,7 +336,7 @@ impl AppView {
                                 }
                                 cx.notify();
                             }))
-                            .child(div().w(px(thumb)).flex_shrink_0().child(thumbnail))
+                            .child(div().id(("modlib-source", index)).w(px(thumb)).flex_shrink_0().tooltip(move |window, cx| Tooltip::new(source_label).build(window, cx)).child(thumbnail))
                             .child(
                                 div()
                                     .flex_1()
@@ -326,22 +365,6 @@ impl AppView {
                                                 theme::TEXT(),
                                                 false,
                                             ))
-                                            .child(
-                                                div()
-                                                    .id(("modlib-source", index))
-                                                    .flex_shrink_0()
-                                                    .tooltip(move |window, cx| {
-                                                        Tooltip::new(source_label)
-                                                            .build(window, cx)
-                                                    })
-                                                    .child(mod_typography_label(
-                                                        mod_source_glyph(entry.source),
-                                                        helper,
-                                                        "Segoe MDL2 Assets",
-                                                        theme::MUTED(),
-                                                        false,
-                                                    )),
-                                            )
                                             .when(mismatch, |this| {
                                                 this.child(mod_typography_label(
                                                     "!",
@@ -396,24 +419,14 @@ impl AppView {
                                             false,
                                         ))
                                     })
-                                    .when(compact, |this| {
-                                        this.child(mod_typography_label(
-                                            format!("{} · {}", source_label, size_text),
-                                            helper,
-                                            &font,
-                                            theme::MUTED(),
-                                            false,
-                                        ))
-                                    }),
                             )
-                            .when(!compact, |this| {
+                            .when(supported_w > 0.0, |this| {
                                 this.child(
                                     div()
                                         .w(px(supported_w))
                                         .flex_shrink_0()
                                         .overflow_hidden()
-                                        .when(!dense || mismatch, |this| {
-                                            this.child(mod_typography_label(
+                                        .child(mod_typography_label(
                                                 supported_col,
                                                 helper,
                                                 &font,
@@ -423,13 +436,13 @@ impl AppView {
                                                     theme::MUTED()
                                                 },
                                                 false,
-                                            ))
-                                        }),
+                                        )),
                                 )
-                                .child(
-                                    div().w(px(size_w)).flex_shrink_0().overflow_hidden().child(
+                            })
+                            .child(
+                                    div().w(px(size_w)).flex_shrink_0().flex().justify_end().whitespace_nowrap().child(
                                         mod_typography_label(
-                                            size_col,
+                                            size_text,
                                             helper,
                                             &font,
                                             theme::MUTED(),
@@ -437,15 +450,9 @@ impl AppView {
                                         ),
                                     ),
                                 )
-                            })
-                            .child(
-                                div()
-                                    .w(px(action_w))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .justify_end()
-                                    .child(add_button),
-                            )
+                            .when(show_action, |row| row.child(
+                                div().w(px(action_w)).flex_shrink_0().flex().justify_end().child(add_button)
+                            ))
                     })
                     .collect::<Vec<_>>()
             }),
@@ -464,6 +471,7 @@ impl AppView {
             .min_h_0()
             .flex()
             .flex_col()
+            .child(header)
             .child(list)
             .into_any_element()
     }

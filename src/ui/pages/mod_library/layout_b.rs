@@ -106,7 +106,7 @@ pub(crate) const MOD_ROW_GAP: f32 = 8.0;
 /// The join button column; wide enough for "＋ 加入" / "✓ 已加入".
 pub(crate) const MOD_ROW_ACTION_WIDTH: f32 = 86.0;
 /// The size column, wide enough for "558.4 KB".
-pub(crate) const MOD_ROW_SIZE_WIDTH: f32 = 64.0;
+pub(crate) const MOD_ROW_SIZE_WIDTH: f32 = 94.0;
 
 pub(crate) fn mod_row_columns(metrics: &ModListMetrics, compact: bool) -> ModRowColumns {
     ModRowColumns {

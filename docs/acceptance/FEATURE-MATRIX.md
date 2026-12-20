@@ -33,15 +33,15 @@
 | LAUNCH-03 | 真实游戏进程交接与游戏内验证 | `launch::launch` | NOT_RUN | 本轮未启动真实游戏，无游戏内验证证据。 |
 | PS-01 | 播放集创建、重命名、删除与复制 | `PlaySetService::{create,rename,delete,duplicate}` | PASS | `tests/games_playsets.rs`、`tests/ui_three_pages.rs`；删除活动集有确认与唯一活动集保护。 |
 | PS-02 | 激活播放集并写 v0、v1、v1.1、CS2、EU5 加载文件 | `activate`, `games::loadfile::apply_playset` | PASS | 真实副本 6/6 读写重开；`evidence/qa/real-copy-write.json`；`tests/ui_three_pages.rs`；sentinel 保留。 |
-| PS-03 | 添加/移除 Mod、启停、批量启停、搜索与多选 | `PlaySetService`, `page_playsets`（启停/排序）, `page_mod_library`（仅加入目标集） | PASS | 三页 P0 修复后批量条、勾选、搜索、键盘焦点均已接；`tests/ui_three_pages.rs` 7/7；截图 `after-playsets.png`、`after-modlibrary*.png`。方案 B 将启停收口到播放集，Mod 库加入目标集待重验（MOD-03）。 |
+| PS-03 | 添加/移除 Mod、启停、批量启停、搜索与多选 | `PlaySetService`, `page_playsets`（启停/排序）, `page_mod_library`（仅加入目标集） | PASS | 三页 P0 修复后批量条、勾选、搜索、键盘焦点均已接；`tests/ui_three_pages.rs` 7/7；截图 `after-playsets.png`、`after-modlibrary*.png`。方案 B 将启停收口到播放集，Mod 库加入目标集见 MOD-03。 |
 | PS-04 | 手动上下移、指定序号与自动排序 | `reorder`, `move_mod`, `move_mod_to`, `auto_sort` | PARTIAL | 服务层与 UI 自动排序、上下移可用；指定序号和自动排序预览/撤销未完整实现。 |
 | PS-05 | 导入与导出播放集 | `export`, `import` | PASS | `tests/games_playsets.rs`、`tests/ui_three_pages.rs`；本地 Mod 排除统计已修。 |
 | PS-06 | 缺路径与非 ASCII 标注、路径修复不搬内容 | `mods::repair`, `apply_single_repair_to_descriptor` | PARTIAL | 核心修复与测试通过；正式 UI 按钮和对话框未完整接入。 |
 | PS-07 | 保存冲突、坏 JSON、替换失败保留原文件与备份 | `atomic_write`, `games::loadfile` | PASS | `tests/games_playsets.rs`；`fs_util::replace_file_windows` 修复 1175 偶发失败并连续复测。 |
 | MOD-01 | 本地 Mod 合并扫描、来源、版本、封面与警告 | `mods::scan_mods` | PASS | 真实数据 7 游戏扫描；`evidence/qa/real-data-probe.md`；`after-modlibrary.png` 显示真实缩略图与详情。 |
-| MOD-02 | 打开本地目录、Steam 页面、工坊详情与安装状态 | `page_mod_library`, `workshop` | PARTIAL | 打开目录、工坊页面与加入目标播放集已接；启停/移除/排序只在播放集页，Mod 库无旁路；真实 Steam 下载状态与翻译未实现。 |
-| MOD-FILTER-UI | Mod 库来源分段筛选与游戏库样式统一 | `shared_page::segmented_choice` | PARTIAL | 隔离窗口 150% 下全部 85 → 本地 0 的选中样式、筛选文案和空列表通过，见 evidence/screenshots/mod-source-{mods,local}.png。Mod 库单测 31/31。工坊点击、键盘切换和其他缩放未确认。 |
-| MOD-03 | 方案 B：Mod 库只做库存管理与加入目标本地播放集 | `page_mod_library`, `PlaySetService::add_mods` | NOT_RUN | 待 UI/领域线交接后统一验证：无启停/移除/排序入口（含右键与快捷键）、停用成员仍视为已加入且仅显示状态可跳转播放集、批量去重、目标集不自动激活、游戏配置不变、工坊详情返回位置保持、库存显示排序不影响加载顺序；专项回归待补。 |
+| MOD-02 | 打开本地目录、Steam 页面、工坊详情与安装状态 | `page_mod_library`, `workshop` | PARTIAL | 目录、工坊详情与浏览器入口已接。HOI4 隔离缓存图片在列表和详情一致，缺图回退来源图标。一代在线预览未取得，真实 Steam 下载状态未验证。 |
+| MOD-FILTER-UI | Mod 库来源分段筛选与游戏库样式统一 | `shared_page::segmented_choice` | PARTIAL | 一代 85 项，工坊筛选、表头与大小单位、选中与悬停、说明换行、窄窗收起保持选中通过。Windows 150%，应用缩放 100% / 125%。HOI4 列表 ↑↓ 通过。分段键盘切换、其他系统 DPI 未测，超长名自适应行高未实现。见 evidence/qa/modlib-inventory.md。 |
+| MOD-03 | 方案 B：Mod 库只做库存管理与加入目标本地播放集 | `page_mod_library`, `PlaySetService::add_mods` | PARTIAL | HOI4 隔离实测可从未激活本地集选择目标，单项加入不激活，加载文件哈希不变。停用成员与去重经单测覆盖，批量加入 UI 未实现。工坊往返位置未测。一代纯资产仅查看，代码插件可加入，未写 Skyve。见 evidence/qa/modlib-inventory.md。 |
 | WS-01 | 工坊浏览、搜索、筛选、排序、详情与依赖 | `workshop::online::{browse,detail,comments,changelog}`, `src/ui/pages/workshop/**` | PASS | 本地扫描、缓存、六档排序、依赖树与详情；`tests/workshop_studio_ui.rs` 7/7。联机浏览、搜索、详情、依赖、评论与更新日志由 `tests/workshop_live.rs` 独立 smoke 实测通过（CS1 与 V3 在线 + 断网缓存回落）。 |
 | WS-02 | 缓存封面与元数据、离线回落 | `workshop::load_cached_workshop_items`, `refresh_workshop_page` | PASS | 真实缓存扫描与合并；`tests/steam_workshop.rs` 13/13；curl 手动代理已接并脱敏。 |
 | WS-03 | Steamworks 订阅、取消订阅与下载状态回流 | `workshop::subscription::{status,subscribe,unsubscribe}`, `--steam-host workshop_*` | PARTIAL | 短命宿主已接通 Steamworks：CS1（app 255710）实机读回 `stateBits=5`（已订阅+已安装）。真实订阅/取消订阅写入与下载状态回流**未执行**（会改用户账号状态）；V3 取接口路径已修但未复测。旧的 `workshop-actions.json` 本地队列已从代码中移除，页面直接调用 Steamworks 宿主并按读回状态显示订阅、安装、等待与下载。 |
