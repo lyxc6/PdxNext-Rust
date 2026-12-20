@@ -4,6 +4,19 @@ use super::super::shared::*;
 
 impl AppView {
 
+    pub(super) fn load_product_doc(
+        game: &GameInstallation,
+        data_root: &std::path::Path,
+    ) -> AppResult<(Vec<ModEntry>, crate::contracts::LoadFilePreview)> {
+
+        let mut mods = crate::mods::scan_mods(game, &[])?;
+        let service = crate::playsets::PlaySetService::new(data_root);
+        let _ = service.annotate_mods(&game.id, &mut mods);
+        let doc = crate::games::loadfile::state_preview(game)?
+            .ok_or_else(|| AppError::new(ErrorKind::Unsupported, "当前游戏没有可读取的 Mod 配置"))?;
+        Ok((mods, doc))
+    }
+
     pub(crate) fn is_demo(&self) -> bool {
         matches!(
             self.options.as_ref().map(|options| options.mode),
@@ -27,6 +40,13 @@ impl AppView {
                 .as_ref()
                 .map(|snapshot| snapshot.read_only)
                 .unwrap_or(false)
+        } else if self.active_game().is_some_and(|game| crate::mods::cities1::is_cities1(&game)) {
+            self.mods.iter().any(|entry| {
+                entry
+                    .tags
+                    .iter()
+                    .any(|tag| tag == "state-error" || tag == "state-conflict")
+            })
         } else {
             self.product_read_only
         }
@@ -240,8 +260,8 @@ impl AppView {
                     let mut mods = crate::mods::scan_mods(&game_for_job, &[])?;
                     let service = crate::playsets::PlaySetService::new(data_root);
                     let _ = service.annotate_mods(&game_for_job.id, &mut mods);
-                    let path = crate::games::loadfile::load_file_path(&game_for_job);
-                    let doc = crate::games::loadfile::read_load_file(&path)?;
+                    let doc = crate::games::loadfile::state_preview(&game_for_job)?
+                        .ok_or_else(|| AppError::new(ErrorKind::Unsupported, "当前游戏没有可读取的 Mod 配置"))?;
                     Ok::<_, AppError>((mods, doc))
                 })
                 .await;
@@ -260,7 +280,7 @@ impl AppView {
 
     pub(super) fn apply_product_load(
         &mut self,
-        result: AppResult<(Vec<ModEntry>, crate::games::loadfile::LoadFileContent)>,
+        result: AppResult<(Vec<ModEntry>, crate::contracts::LoadFilePreview)>,
     ) {
         match result {
             Ok((mods, doc)) => {
@@ -277,7 +297,10 @@ impl AppView {
                 }
                 self.checked_mods
                     .retain(|id| self.mods.iter().any(|entry| &entry.id == id));
-                self.product_read_only = !doc.exists;
+                self.product_read_only = doc
+                    .revision
+                    .as_deref()
+                    .is_none_or(|revision| revision == "missing");
                 self.product_revision = doc.revision;
                 self.product_warnings.clear();
                 self.snapshot = None;

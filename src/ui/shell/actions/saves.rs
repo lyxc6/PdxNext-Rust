@@ -14,7 +14,7 @@ impl AppView {
         if entry.enabled == enabled {
             return;
         }
-        if self.config_read_only() {
+        if self.config_read_only() && !self.active_game().is_some_and(|game| crate::mods::cities1::is_cities1(&game)) {
             self.action_error = Some(pick(
                 self.lang,
                 "当前配置缺失，工作区以只读方式加载；未写入任何文件。",
@@ -84,20 +84,35 @@ impl AppView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let path = crate::games::loadfile::load_file_path(&game);
-                    if let Some(expected) = expected_revision {
-                        let current =
-                            crate::games::loadfile::file_revision(&path).map_err(|error| {
-                                AppError::new(ErrorKind::Conflict, error.to_string())
-                            })?;
-                        if current != expected {
-                            return Err(AppError::new(
-                                ErrorKind::Conflict,
-                                "配置已被其他程序修改，请重新加载".to_string(),
-                            ));
+                    let path = crate::games::loadfile::state_path_for(&game);
+                    let service = crate::playsets::PlaySetService::new(data_root.clone());
+                    if crate::mods::cities1::is_cities1(&game) {
+                        if let Some(expected) = expected_revision {
+                            let current = crate::games::loadfile::file_revision(&path)
+                                .map_err(|error| AppError::new(ErrorKind::Conflict, error.to_string()))?;
+                            if current != expected {
+                                return Err(AppError::new(
+                                    ErrorKind::Conflict,
+                                    "配置已被其他程序修改，请重新加载".to_string(),
+                                ));
+                            }
                         }
+                        let preview = crate::mods::cities1::direct_save_enabled_with_probe(
+                            &game,
+                            &id_for_job,
+                            enabled,
+                            &mods_updated,
+                            &data_root,
+                            &|| crate::mods::cities1::process_is_running(&game),
+                        )?;
+                        let mut mods = crate::mods::scan_mods(&game, &[])?;
+                        let _ = service.annotate_mods(&game.id, &mut mods);
+                        let doc = crate::games::loadfile::state_preview(&game)?
+                            .ok_or_else(|| AppError::new(ErrorKind::Unsupported, "当前游戏没有可读取的 Mod 配置"))?;
+                        let warnings = mods.iter().filter_map(|row| row.warning.clone()).collect::<Vec<_>>();
+                        let report = crate::games::loadfile::LoadFileWriteReport { preview, warnings, skipped_mods: Vec::new() };
+                        return Ok((mods, doc, report));
                     }
-                    let service = crate::playsets::PlaySetService::new(data_root);
                     let previous_active = service.get_active_for_game(&game.id)?;
                     let playset = if let Some(active) = previous_active.as_ref() {
                         let changes = vec![(id_for_job.clone(), enabled)];
@@ -122,7 +137,8 @@ impl AppView {
                     };
                     let mut mods = crate::mods::scan_mods(&game, &[])?;
                     let _ = service.annotate_mods(&game.id, &mut mods);
-                    let doc = crate::games::loadfile::read_load_file(&path)?;
+                    let doc = crate::games::loadfile::state_preview(&game)?
+                        .ok_or_else(|| AppError::new(ErrorKind::Unsupported, "当前游戏没有可读取的 Mod 配置"))?;
                     Ok::<_, AppError>((mods, doc, report))
                 })
                 .await;
@@ -145,14 +161,14 @@ impl AppView {
         enabled: bool,
         result: AppResult<(
             Vec<ModEntry>,
-            crate::games::loadfile::LoadFileContent,
+            crate::contracts::LoadFilePreview,
             crate::games::loadfile::LoadFileWriteReport,
         )>,
     ) {
         match result {
             Ok((mods, doc, report)) => {
                 self.mods = mods;
-                self.product_read_only = !doc.exists;
+                self.product_read_only = doc.revision.as_deref().is_none_or(|revision| revision == "missing");
                 self.product_revision = doc.revision;
                 self.product_warnings = report.warnings;
                 self.snapshot = None;

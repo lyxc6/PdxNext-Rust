@@ -41,17 +41,13 @@ impl AppView {
             crate::ui::palette::set_appearance(appearance);
             if appearance == crate::ui::palette::Appearance::Custom {
                 if let Ok(Some(custom)) = app_data.repos().themes.selected() {
-                    let mut palette = match custom.mode {
-                        crate::store::repo::ThemeMode::Light => crate::ui::palette::Palette::light(),
-                        crate::store::repo::ThemeMode::Dark => crate::ui::palette::Palette::dark(),
-                    };
-                    let tokens: Vec<(String, String)> = custom
-                        .colors
-                        .iter()
-                        .map(|(token, value)| (token.clone(), value.clone()))
-                        .collect();
-                    palette.apply_tokens(&tokens);
-                    crate::ui::palette::set_custom(Some(palette));
+                    // Recompute every derived token from the stored colours so
+                    // a restart matches the live preview exactly. A missing or
+                    // malformed selection leaves the built-in palette in place;
+                    // the derived tokens never fall back to a partial palette.
+                    crate::ui::palette::set_custom(Some(
+                        crate::ui::pages::settings::palette_from_theme(&custom.colors),
+                    ));
                 }
             }
         }
@@ -76,7 +72,7 @@ impl AppView {
             move |this: &mut Self, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     this.mod_query = search_for_sub.read(cx).value().to_string();
-                    let rows = this.filtered_mods();
+                    let rows = this.mod_library_rows();
                     let still_visible = this
                         .selected_mod_id
                         .as_ref()
@@ -211,6 +207,30 @@ impl AppView {
         };
         let studio_ui = crate::ui::pages::workshop_studio::StudioUi::new(window, cx);
         let saves_page = crate::ui::pages::saves::SavesPage::new(window, cx, lang);
+        let playset_search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("搜索播放集内的 Mod…")
+                .clean_on_escape()
+        });
+        let playset_search_input_for_sub = playset_search_input.clone();
+        cx.subscribe_in(
+            &playset_search_input,
+            window,
+            move |this: &mut Self, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.playset_search_query = playset_search_input_for_sub
+                        .read(cx)
+                        .value()
+                        .to_string();
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        let playset_page = crate::ui::pages::playsets::PlaysetPageState::new(
+            &settings.playset_layout,
+            Some(settings.playset_split_percent as f32 / 100.0),
+        );
         let mut view = Self {
             route: Route::Home,
             lang,
@@ -287,11 +307,15 @@ impl AppView {
             playsets: Vec::new(),
             playsets_error: None,
             selected_playset_id: None,
+            playset_page,
+            playset_interaction: crate::ui::pages::playsets::PlaysetInteraction::new(),
             playset_action: PlaysetAction::Create,
             playset_input,
             playset_draft: String::new(),
             playset_candidate_query: String::new(),
             playset_candidate_input,
+            playset_search_query: String::new(),
+            playset_search_input,
             dlc_page: crate::ui::pages::dlc::DlcPage::new(window, cx, lang),
             workshop_ui,
             library_input,

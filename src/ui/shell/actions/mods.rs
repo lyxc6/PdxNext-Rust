@@ -71,7 +71,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let rows = self.filtered_mods();
+        let rows = self.mod_library_rows();
         if rows.is_empty() {
             return;
         }
@@ -95,7 +95,7 @@ impl AppView {
 
 
     pub(crate) fn move_mod_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let rows = self.filtered_mods();
+        let rows = self.mod_library_rows();
         if rows.is_empty() {
             return;
         }

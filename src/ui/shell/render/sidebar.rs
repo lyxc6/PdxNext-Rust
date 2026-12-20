@@ -5,16 +5,18 @@ use super::super::shared::*;
 mod sidebar_tests;
 
 const NAV_ROW_HEIGHT: f32 = 36.0;
+const NAV_ROW_GAP: f32 = 4.0;
 const NAV_GROUP_GAP: f32 = 16.0;
 const NAV_DIVIDER_HEIGHT: f32 = 1.0;
 const NAV_DIVIDER_BOTTOM_GAP: f32 = 7.0;
-const NAV_INDICATOR_HEIGHT: f32 = NAV_ROW_HEIGHT;
+const NAV_INDICATOR_HEIGHT: f32 = 16.0;
 
 #[derive(Clone, Copy)]
 struct NavRowPlacement {
     route: Route,
     group: u8,
     top: f32,
+    height: f32,
 }
 
 const MAIN_NAV_ROUTES: [Route; 9] = [
@@ -36,10 +38,16 @@ fn nav_row_placements(routes: &[Route]) -> Vec<NavRowPlacement> {
     let mut previous_group = None;
     for &route in routes {
         let group = route_group(route);
-        if previous_group.is_some_and(|previous| previous != group) {
-            top += NAV_GROUP_GAP + NAV_DIVIDER_HEIGHT + NAV_DIVIDER_BOTTOM_GAP;
+        if let Some(previous) = previous_group {
+            if previous == group {
+                top += NAV_ROW_GAP;
+            } else {
+                // The group break already contains its own spacing around the
+                // divider. The 4 DIP sibling gap must not be added on top.
+                top += NAV_GROUP_GAP + NAV_DIVIDER_HEIGHT + NAV_DIVIDER_BOTTOM_GAP;
+            }
         }
-        placements.push(NavRowPlacement { route, group, top });
+        placements.push(NavRowPlacement { route, group, top, height: NAV_ROW_HEIGHT });
         top += NAV_ROW_HEIGHT;
         previous_group = Some(group);
     }
@@ -56,6 +64,45 @@ fn indicator_top_for_row(row_top: f32) -> f32 {
 
 fn indicator_animation_top(from: f32, target: f32, delta: f32) -> f32 {
     from + (target - from) * delta
+}
+
+/// Whether the width change is large enough to animate. Reduced motion and a
+/// sub-pixel difference snap straight to the target.
+fn sidebar_width_animates(reduced_motion: bool, target_width: f32, anim_from: f32) -> bool {
+    !reduced_motion && (target_width - anim_from).abs() >= 0.5
+}
+
+/// Width painted at delta of the 160 ms sidebar animation. Starting from the
+/// currently painted width keeps a mid-flight toggle reversible.
+fn sidebar_animation_width(anim_from: f32, target_width: f32, delta: f32) -> f32 {
+    anim_from + (target_width - anim_from) * delta
+}
+
+/// One-shot hover lift: a damped half-cycle peaking near 2 DIP, falling
+/// back through zero with a tiny rebound and exactly zero at the end.
+fn hover_bounce_offset(delta: f32) -> f32 {
+    let taper = 1.0 - delta.clamp(0.0, 1.0);
+    -(std::f32::consts::TAU * delta).sin() * taper * 2.6
+}
+
+/// Hover bookkeeping for one navigation row. The returned flag starts a new
+/// bounce only when the pointer enters a different row, never on re-render.
+fn sidebar_hover_transition(
+    current: Option<Route>,
+    route: Route,
+    hovered: bool,
+) -> (Option<Route>, bool) {
+    if hovered {
+        if current == Some(route) {
+            (current, false)
+        } else {
+            (Some(route), true)
+        }
+    } else if current == Some(route) {
+        (None, false)
+    } else {
+        (current, false)
+    }
 }
 
 fn sidebar_indicator(
@@ -135,6 +182,14 @@ impl AppView {
             .cursor_pointer()
             .hover(|style| style.bg(gpui::rgba((theme::ACCENT() << 8) | 0x14)))
             .active(|style| style.bg(gpui::rgb(theme::SURFACE_ACTIVE())))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let (next, bounce) = sidebar_hover_transition(this.sidebar_hover, route, *hovered);
+                this.sidebar_hover = next;
+                if bounce {
+                    this.sidebar_hover_epoch = this.sidebar_hover_epoch.wrapping_add(1);
+                }
+                cx.notify();
+            }))
             .focus_visible(|style| style.border_color(gpui::rgb(theme::ACCENT_HOVER())))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
@@ -177,21 +232,20 @@ impl AppView {
                     .text_color(gpui::rgb(color))
                     .text_size(px(18.0)),
             );
+        let (hover_resolution, hover_duration) = crate::settings::surface_motion(
+            &self.settings,
+            crate::settings::MotionSurface::Hover,
+            self.prefs.reduced_motion || cx.reduce_motion(),
+            380,
+        );
         let icon = if self.sidebar_hover == Some(route)
-            && crate::ui::motion::resolution(
-                &self.settings.ui_motion,
-                self.prefs.reduced_motion || cx.reduce_motion(),
-            ) == crate::ui::motion::MotionResolution::Animate
+            && hover_resolution == crate::ui::motion::MotionResolution::Animate
         {
             let epoch = self.sidebar_hover_epoch;
             icon.with_animation(
                 ("nav-icon-bounce", epoch as usize),
-                gpui::Animation::new(Duration::from_millis(220))
-                    .with_easing(gpui::ease_out_quint()),
-                move |this, delta| {
-                    let lift = (std::f32::consts::PI * delta).sin() * 3.0;
-                    this.mt(px(-lift))
-                },
+                gpui::Animation::new(hover_duration).with_easing(gpui::ease_out_quint()),
+                move |this, delta| this.mt(px(hover_bounce_offset(delta))),
             )
             .into_any_element()
         } else {
@@ -272,34 +326,39 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Div {
         let mut nav = div().w_full().flex().flex_col();
-        let mut previous_bottom = 0.0_f32;
-        let mut previous_group = None;
+        let mut painted_top = 0.0_f32;
+        let mut painted_group = None;
         for placement in placements {
-            let group = placement.group;
-            if previous_group.is_some_and(|previous| previous != group) {
-                let leading_gap = (placement.top
-                    - previous_bottom
+            let group_changed =
+                painted_group.is_some_and(|group| group != placement.group);
+            if group_changed {
+                let leading = (placement.top
+                    - painted_top
                     - NAV_DIVIDER_HEIGHT
                     - NAV_DIVIDER_BOTTOM_GAP)
                     .max(0.0);
-                nav = nav.child(div().h(px(leading_gap)).w_full()).child(
-                    div()
-                        .h(px(NAV_DIVIDER_HEIGHT))
-                        .mx(px(8.0))
-                        .mb(px(NAV_DIVIDER_BOTTOM_GAP))
-                        .bg(gpui::rgb(theme::BORDER_SOFT())),
-                );
+                nav = nav
+                    .child(div().h(px(leading)).w_full())
+                    .child(
+                        div()
+                            .h(px(NAV_DIVIDER_HEIGHT))
+                            .mx(px(8.0))
+                            .mb(px(NAV_DIVIDER_BOTTOM_GAP))
+                            .bg(gpui::rgb(theme::BORDER_SOFT())),
+                    );
+            } else if placement.top > painted_top {
+                nav = nav.child(div().h(px(placement.top - painted_top)).w_full());
             }
             nav = nav.child(self.render_nav_item(placement.route, compact, cx));
-            previous_bottom = placement.top + NAV_ROW_HEIGHT;
-            previous_group = Some(group);
+            painted_top = placement.top + placement.height;
+            painted_group = Some(placement.group);
         }
         nav
     }
 
     pub(super) fn sidebar_inner(&mut self, compact: bool, layout_width: f32, cx: &mut Context<Self>) -> AnyElement {
 
-        let selected = MAIN_ROUTES.iter().copied().find(|route| {
+        let selected = ALL_NAV_ROUTES.iter().copied().find(|route| {
             *route == self.route
                 || matches!(
                     (*route, self.route),
@@ -449,7 +508,7 @@ impl AppView {
             .bg(gpui::rgb(theme::SIDEBAR()))
             .border_r_1()
             .border_color(gpui::rgb(theme::BORDER_SOFT()));
-        if reduced_motion || (target_width - anim_from).abs() < 0.5 {
+        if !sidebar_width_animates(reduced_motion, target_width, anim_from) {
             anim_width.set(target_width);
             return outer.w(px(target_width)).child(inner).into_any_element();
         }
@@ -462,7 +521,7 @@ impl AppView {
                 ("sidebar-width-anim", epoch as usize),
                 animation,
                 move |this, delta| {
-                    let width = anim_from + (target_width - anim_from) * delta;
+                    let width = sidebar_animation_width(anim_from, target_width, delta);
                     anim_width.set(width);
                     this.w(px(width))
                 },

@@ -559,6 +559,101 @@ fn test_full_game(real: &GameInstallation, temp: &TempRoot) -> Value {
     })
 }
 
+fn test_cities1_native(real: &GameInstallation, temp: &TempRoot) -> Value {
+    let root = temp.path.join(&real.id);
+    let mut errors = Vec::new();
+    let source_state = pdxnext_rust::mods::cities1::state_path(real);
+    let source_hash_before = sha256_optional(&source_state);
+    let copy = match copied_game(real, &root) {
+        Ok(copy) => copy,
+        Err(error) => {
+            return json!({
+                "gameId": real.id,
+                "displayName": real.display_name,
+                "ok": false,
+                "format": "cities_skylines_cgsf",
+                "errors": [format!("copy setup failed: {error}")],
+            });
+        }
+    };
+    let copy_state = pdxnext_rust::mods::cities1::state_path(&copy);
+    let inventory = match pdxnext_rust::mods::cities1::discover_inventory_with_libraries(&copy, &[], &[]) {
+        Ok(value) => value,
+        Err(error) => {
+            errors.push(format!("inventory: {error}"));
+            pdxnext_rust::mods::cities1::Inventory::default()
+        }
+    };
+    let source_hash_after = sha256_optional(&source_state);
+    if source_hash_before != source_hash_after {
+        errors.push("cities1 source userGameState.cgs changed".to_string());
+    }
+    let sentinel = b"CGSF\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    if !copy_state.exists() {
+        if let Err(error) = std::fs::write(&copy_state, sentinel) {
+            errors.push(format!("prepare sentinel: {error}"));
+        }
+    }
+    let before = std::fs::read(&copy_state).ok();
+    let attempt = (|| -> Result<(bool, Option<String>, Option<String>), String> {
+        if inventory.packages.is_empty() {
+            return Ok((false, None, Some("no cities1 packages in isolated copy".to_string())));
+        }
+        let target = inventory
+            .packages
+            .iter()
+            .find(|package| package.plugin_key.is_some() && !package.locked && package.conflict.is_none())
+            .or_else(|| inventory.packages.iter().find(|package| package.enabled.is_some()))
+            .ok_or_else(|| "no togglable cities1 package".to_string())?;
+        let enabled = !target.enabled.unwrap_or(false);
+        match pdxnext_rust::mods::cities1::direct_save_enabled_with_probe(
+            &copy,
+            &target.id,
+            enabled,
+            &[],
+            &root.join("app-data"),
+            &|| Ok(false),
+        ) {
+            Ok(_) => Ok((false, None, None)),
+            Err(error) => Ok((true, Some(format!("{:?}", error.kind)), Some(error.message))),
+        }
+    })();
+    let mut rejected = false;
+    let mut rejection_kind = None;
+    let mut rejection_message = None;
+    match attempt {
+        Ok((value, kind, message)) => {
+            rejected = value;
+            rejection_kind = kind;
+            rejection_message = message;
+        }
+        Err(error) => errors.push(error),
+    }
+    let after = std::fs::read(&copy_state).ok();
+    let source_unchanged = source_hash_before == source_hash_after;
+    json!({
+        "gameId": real.id,
+        "displayName": real.display_name,
+        "ok": errors.is_empty(),
+        "format": "cities_skylines_cgsf",
+        "support": real.support.label_zh(),
+        "capabilities": {
+            "playsets": copy.capabilities.playsets,
+            "modLibrary": copy.capabilities.mod_library,
+            "dlc": copy.capabilities.dlc,
+        },
+        "sourceLoadPath": source_state,
+        "sourceUnchanged": source_unchanged,
+        "isolatedLoadPath": copy_state,
+        "packages": inventory.packages.len(),
+        "writeRejected": rejected,
+        "rejectionKind": rejection_kind,
+        "rejectionMessage": rejection_message,
+        "isolatedStateChanged": before != after,
+        "errors": errors,
+    })
+}
+
 fn test_launch_only(real: &GameInstallation, temp: &TempRoot) -> Value {
     let root = temp.path.join(&real.id);
     let mut errors = Vec::new();
@@ -666,7 +761,17 @@ fn real_copy_write_readback_and_launch_only_refusal() {
             result_rows.push(row);
             continue;
         };
-        let row = if real.support == pdxnext_rust::contracts::SupportLevel::LaunchOnly {
+        if real.id.eq_ignore_ascii_case("cities_skylines") {
+            let row = test_cities1_native(real, &temp);
+            if row.get("ok").and_then(Value::as_bool) != Some(true) {
+                let detail = row.get("errors").cloned().unwrap_or_else(|| json!([]));
+                failures.push(format!("{required}: {detail}"));
+            }
+            result_rows.push(row);
+            continue;
+        }
+        let row = if real.support == pdxnext_rust::contracts::SupportLevel::LaunchOnly
+        {
             let row = test_launch_only(real, &temp);
             launch_only_rejected = row.get("writeRejected").and_then(Value::as_bool);
             row

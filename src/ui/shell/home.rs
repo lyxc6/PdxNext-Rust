@@ -60,6 +60,13 @@ impl AppView {
             crate::ui::motion::MotionResolution::Animate
         );
         div()
+            .when(
+                matches!(
+                    route,
+                    Route::Playsets | Route::ModLibrary | Route::Workshop
+                ),
+                |this| this.h_full().min_h_0().flex().flex_col(),
+            )
             .child(page)
             .with_animation(
                 ("page-content", self.page_transition_epoch as usize),
@@ -147,50 +154,24 @@ impl AppView {
             offset,
             size,
         };
+        // Bind the painted artwork to the active game, not only to a path.
+        // A switch must release the outgoing game's frame immediately; the
+        // old request may still be running or finish late and must never
+        // leave its picture behind under the new game's name and controls.
         let identity = format!("{}|{:?}|{:?}", game.id, frame.path, frame.fit);
-        let waiting_for_theme = frame.path.is_none()
-            && !crate::ui::home::home_theme_ready(&game)
-            && self
-                .home_backdrop_current
-                .as_ref()
-                .is_some_and(|current| current.path.is_some());
-        if self.home_backdrop_key != identity && !waiting_for_theme {
+        if self.home_backdrop_key != identity {
             self.home_backdrop_key = identity;
             self.home_backdrop_epoch = self.home_backdrop_epoch.wrapping_add(1);
-            self.home_backdrop_prev = self.home_backdrop_current.take();
-            let solid = frame.path.is_none();
+            self.home_backdrop_prev = None;
             self.home_backdrop_current = Some(frame);
-            if solid {
-                self.home_backdrop_prev = None;
-            }
-        } else if self.home_backdrop_key == identity {
-            if let Some(current) = self.home_backdrop_current.as_mut() {
-                current.offset = offset;
-                current.size = size;
-            }
+        } else if let Some(current) = self.home_backdrop_current.as_mut() {
+            current.offset = offset;
+            current.size = size;
         }
-        if let Some(previous) = self.home_backdrop_prev.clone() {
-            if previous.path.is_some() {
-                stage = stage.child(home_backdrop_image(&previous));
-            }
-        }
-        let crossfade = crate::ui::motion::MotionSpec::preset(crate::ui::motion::MotionPreset::Standard)
-            .resolve(crate::ui::motion::resolution(
-                &self.settings.ui_motion,
-                self.prefs.reduced_motion || cx.reduce_motion(),
-            ));
         if let Some(current) = self.home_backdrop_current.clone() {
             if current.path.is_some() {
                 let image = home_backdrop_image(&current);
-                if self.home_backdrop_prev.is_some() && !crossfade.is_static() {
-                    stage = stage.child(div().absolute().inset_0().child(image).with_animation(
-                        ("home-backdrop", self.home_backdrop_epoch as usize),
-                        gpui::Animation::new(crossfade.total()).with_easing(gpui::ease_in_out),
-                        |this, delta| this.opacity(delta),
-                    ));
-                } else {
-                    stage = stage.child(image);
-                }
+                stage = stage.child(image);
             }
         }
         stage.into_any_element()

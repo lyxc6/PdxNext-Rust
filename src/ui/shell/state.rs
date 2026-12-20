@@ -199,11 +199,17 @@ pub struct AppView {
     pub(crate) playsets: Vec<PlaySet>,
     pub(crate) playsets_error: Option<String>,
     pub(crate) selected_playset_id: Option<String>,
+    pub(crate) playset_page: crate::ui::pages::playsets::PlaysetPageState,
+    /// Interaction state machine for the two-column and add-picker playset
+    /// workflow. Persistence always goes through its adapter.
+    pub(crate) playset_interaction: crate::ui::pages::playsets::PlaysetInteraction,
     pub(crate) playset_action: PlaysetAction,
     pub(crate) playset_input: Entity<InputState>,
     pub(crate) playset_draft: String,
     pub(crate) playset_candidate_query: String,
     pub(crate) playset_candidate_input: Entity<InputState>,
+    pub(crate) playset_search_query: String,
+    pub(crate) playset_search_input: Entity<InputState>,
     pub(crate) dlc_page: crate::ui::pages::dlc::DlcPage,
     pub(crate) workshop_ui: crate::ui::pages::workshop::WorkshopUi,
     pub(crate) library_input: Entity<InputState>,

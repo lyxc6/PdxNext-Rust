@@ -153,7 +153,18 @@ fn game_library_refresh_discovers_real_libraries_and_standalone_without_writes()
                     game.id
                 );
             }
-            SupportLevel::LaunchOnly | SupportLevel::Unsupported => {
+            SupportLevel::LaunchOnly => {
+                if game.id.eq_ignore_ascii_case("cities_skylines") {
+                    assert!(game.capabilities.playsets);
+                    assert!(game.capabilities.mod_library);
+                    assert!(!game.capabilities.dlc);
+                    assert!(!game.capabilities.saves);
+                } else {
+                    assert!(!game.capabilities.playsets);
+                    assert!(!game.capabilities.mod_library);
+                }
+            }
+            SupportLevel::Unsupported => {
                 assert!(!game.capabilities.playsets);
                 assert!(!game.capabilities.mod_library);
             }
@@ -252,8 +263,8 @@ fn game_library_refresh_discovers_real_libraries_and_standalone_without_writes()
     assert_eq!(standalone.raw_game_id, "cities_v2");
     assert_eq!(standalone.support, SupportLevel::LaunchOnly);
     assert!(standalone.capabilities.launch);
-    assert!(!standalone.capabilities.playsets);
-    assert!(!standalone.capabilities.mod_library);
+    assert!(standalone.capabilities.playsets);
+    assert!(standalone.capabilities.mod_library);
     assert_eq!(
         normalize_path(&standalone.user_data_dir),
         normalize_path(&user_dir)
@@ -983,4 +994,20 @@ fn playset_position_reconcile_and_reopen_stay_consistent() {
             "mod/beta.mod".to_string()
         ]
     );
+}
+
+#[test]
+fn missing_mods_keep_their_share_order_and_enabled_state() {
+    let temp = TempDir::new("missing-share-order");
+    let service = PlaySetService::new(temp.path());
+    let source = temp.path().join("shared.json");
+    write(&source, r#"{"game":"hoi4","name":"Ordered Share","mods":[{"displayName":"First Missing","enabled":true,"position":0,"steamId":"111"},{"displayName":"Second Missing","enabled":false,"position":1,"steamId":"222"},{"displayName":"Third Missing","enabled":true,"position":2,"steamId":"333"}]}"#);
+
+    let result = service.import(&source, &[], None).unwrap();
+    assert_eq!(result.imported_mods, 0);
+    assert_eq!(result.missing.len(), 3);
+    let names: Vec<&str> = result.missing.iter().map(|entry| entry.display_name.as_str()).collect();
+    assert_eq!(names, vec!["First Missing", "Second Missing", "Third Missing"]);
+    let ids: Vec<&str> = result.missing.iter().filter_map(|entry| entry.steam_id.as_deref()).collect();
+    assert_eq!(ids, vec!["111", "222", "333"]);
 }

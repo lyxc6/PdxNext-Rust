@@ -8,6 +8,9 @@ use gpui_kit::*;
 
 use super::theme;
 
+pub use tab_swap::{tab_bar, TabSwap, TAB_SWAP_TRAVEL};
+mod tab_swap;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     Zh,
@@ -735,13 +738,16 @@ where
         .flex()
         .items_center()
         .justify_center()
+        // Keep the card inside narrow windows instead of a fixed 480 DIP.
+        .px_4()
         .bg(gpui::rgba(0x05080DCC))
         .occlude()
         .on_click(on_backdrop)
         .child(
             div()
                 .id("confirm-card")
-                .w(px(480.0))
+                .w_full()
+                .max_w(px(480.0))
                 .flex()
                 .flex_col()
                 .gap_3()
@@ -808,6 +814,10 @@ where
         .absolute()
         .bottom_5()
         .right_5()
+        // Anchor both sides so the toast can shrink in narrow windows; the
+        // auto left margin keeps it pinned right until the 460 DIP cap.
+        .left_5()
+        .ml_auto()
         .max_w(px(460.0))
         .flex()
         .flex_row()

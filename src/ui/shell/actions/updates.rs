@@ -13,18 +13,33 @@ impl AppView {
             self.settings.update_manifest_url.trim().to_string()
         };
         let lang = self.lang;
+        let repo = self.app_data.as_ref().map(|data| data.repos().updates.clone());
         self.update_checking = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { crate::updates::check_for_update(&source) })
+                .spawn(async move { crate::updates::check_and_record(&source, repo.as_ref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.update_checking = false;
                 match result {
                     Ok(channel) => {
                         let available = channel.available_version.clone();
+                        let ready = this.app_data.as_ref().and_then(|data| {
+                            crate::updates::recover_ready_package(
+                                &data.repos().updates,
+                                &channel,
+                                &this.data_root,
+                            )
+                            .ok()
+                            .flatten()
+                        });
+                        if this.app_data.is_some() {
+                            crate::ui::pages::updates::shell_check_finished(
+                                this, cx, &channel, ready,
+                            );
+                        }
                         this.update_channel = channel;
                         this.toast = Some(ToastState {
                             message: match (lang, available) {
@@ -97,6 +112,17 @@ impl AppView {
             sha256,
             channel: self.update_channel.channel.clone(),
         };
+        let manifest_url = if self.update_channel.manifest_url.trim().is_empty()
+            || self.update_channel.manifest_url == "待更新服务配置"
+        {
+            if self.settings.update_manifest_url.trim().is_empty() {
+                crate::updates::DEFAULT_MANIFEST_URL.to_string()
+            } else {
+                self.settings.update_manifest_url.trim().to_string()
+            }
+        } else {
+            self.update_channel.manifest_url.clone()
+        };
         let data_root = self.data_root.clone();
         let lang = self.lang;
         self.notify_toast(
@@ -111,11 +137,14 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { crate::updates::stage_update(&manifest, &data_root) })
+                .spawn(async move {
+                    crate::updates::stage_update_recorded(&manifest, &manifest_url, &data_root)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(_) => {
+                        let channel = this.update_channel.clone();
                         this.toast = Some(ToastState {
                             message: pick(
                                 lang,
@@ -125,6 +154,20 @@ impl AppView {
                             .to_string(),
                             tone: Tone::Green,
                         });
+                        let ready = this.app_data.as_ref().and_then(|data| {
+                            crate::updates::recover_ready_package(
+                                &data.repos().updates,
+                                &channel,
+                                &this.data_root,
+                            )
+                            .ok()
+                            .flatten()
+                        });
+                        if this.app_data.is_some() {
+                            crate::ui::pages::updates::shell_check_finished(
+                                this, cx, &channel, ready,
+                            );
+                        }
                     }
                     Err(error) => {
                         this.toast = Some(ToastState {

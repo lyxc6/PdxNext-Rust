@@ -84,11 +84,24 @@ impl Render for AppView {
             .min_h_0()
             .w_full()
             .h_full()
-            .overflow_y_scroll()
+            .when(!(self.route == Route::Library && !self.narrow), |this| {
+                this.overflow_y_scroll()
+            })
             .when(home, |this| this.bg(gpui::rgba(0x00000000)))
             .child(
                 div()
                     .w_full()
+                    // Full-height pages need a definite parent height; the
+                    // outer scroll container only gives one when the wrapper
+                    // opts in. These pages own their inner list scrolling, so
+                    // they fill the viewport instead of collapsing to zero.
+                    .when(
+                        matches!(
+                            self.route,
+                            Route::Playsets | Route::ModLibrary | Route::Workshop
+                        ) || (self.route == Route::Library && !self.narrow),
+                        |this| this.h_full().min_h_0().flex().flex_col(),
+                    )
                     .px(horizontal_pad)
                     .py(vertical_pad)
                     // Home fills the real content height so its hero centers
@@ -153,6 +166,10 @@ impl Render for AppView {
                         // handler owns Esc too; `close_playset_menu` is the one
                         // close path (it ignores repeated calls).
                         this.close_playset_menu(cx);
+                    } else if !this.sidebar_collapsed {
+                        // UI-SPEC 2.2: Esc collapses the sidebar once no
+                        // overlay owns the key.
+                        this.set_sidebar_collapsed(true, cx);
                     }
                 }
             }))
