@@ -40,6 +40,7 @@
 | PS-07 | 保存冲突、坏 JSON、替换失败保留原文件与备份 | `atomic_write`, `games::loadfile` | PASS | `tests/games_playsets.rs`；`fs_util::replace_file_windows` 修复 1175 偶发失败并连续复测。 |
 | MOD-01 | 本地 Mod 合并扫描、来源、版本、封面与警告 | `mods::scan_mods` | PASS | 真实数据 7 游戏扫描；`evidence/qa/real-data-probe.md`；`after-modlibrary.png` 显示真实缩略图与详情。 |
 | MOD-02 | 打开本地目录、Steam 页面、工坊详情与安装状态 | `page_mod_library`, `workshop` | PARTIAL | 打开目录、工坊页面与加入目标播放集已接；启停/移除/排序只在播放集页，Mod 库无旁路；真实 Steam 下载状态与翻译未实现。 |
+| MOD-FILTER-UI | Mod 库来源分段筛选与游戏库样式统一 | `shared_page::segmented_choice` | PARTIAL | 隔离窗口 150% 下全部 85 → 本地 0 的选中样式、筛选文案和空列表通过，见 evidence/screenshots/mod-source-{mods,local}.png。Mod 库单测 31/31。工坊点击、键盘切换和其他缩放未确认。 |
 | MOD-03 | 方案 B：Mod 库只做库存管理与加入目标本地播放集 | `page_mod_library`, `PlaySetService::add_mods` | NOT_RUN | 待 UI/领域线交接后统一验证：无启停/移除/排序入口（含右键与快捷键）、停用成员仍视为已加入且仅显示状态可跳转播放集、批量去重、目标集不自动激活、游戏配置不变、工坊详情返回位置保持、库存显示排序不影响加载顺序；专项回归待补。 |
 | WS-01 | 工坊浏览、搜索、筛选、排序、详情与依赖 | `workshop::online::{browse,detail,comments,changelog}`, `src/ui/pages/workshop/**` | PASS | 本地扫描、缓存、六档排序、依赖树与详情；`tests/workshop_studio_ui.rs` 7/7。联机浏览、搜索、详情、依赖、评论与更新日志由 `tests/workshop_live.rs` 独立 smoke 实测通过（CS1 与 V3 在线 + 断网缓存回落）。 |
 | WS-02 | 缓存封面与元数据、离线回落 | `workshop::load_cached_workshop_items`, `refresh_workshop_page` | PASS | 真实缓存扫描与合并；`tests/steam_workshop.rs` 13/13；curl 手动代理已接并脱敏。 |

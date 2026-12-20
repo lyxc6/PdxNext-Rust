@@ -3,14 +3,12 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::button::{
-    Button as KitButton, ButtonVariants as _, Toggle as KitToggle, ToggleGroup as KitToggleGroup,
-};
+use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Sizable as _, Size as KitSize};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -361,32 +359,28 @@ impl AppView {
                 cx.listener(|this, _, window, cx| this.goto(Route::Playsets, window, cx)),
             ));
         }
-        let source_groups = vec![
+        let source_groups = [
             (ModLibraryFilter::All, format!("{} {}", pick(lang, "全部", "All"), total)),
             (ModLibraryFilter::Workshop, format!("{} {}", pick(lang, "工坊", "Workshop"), workshops.len())),
             (ModLibraryFilter::Local, format!("{} {}", pick(lang, "本地", "Local"), total.saturating_sub(workshops.len()))),
         ];
-        let source_filters = source_groups
-            .iter()
-            .map(|(value, _)| *value)
-            .collect::<Vec<_>>();
-        let source_group = KitToggleGroup::new("modlib-type")
-            .segmented()
-            .single()
-            .flex_shrink_0()
-            .with_size(KitSize::Small)
-            .on_click(cx.listener(move |this, checked: &Vec<bool>, _, cx| {
-                let filter = checked.iter().position(|on| *on)
-                    .and_then(|index| source_filters.get(index).copied())
-                    .unwrap_or(ModLibraryFilter::All);
+        let source_filters = source_groups.each_ref().map(|(value, _)| *value);
+        let source_group = segmented_choice(
+            "modlib-type",
+            source_groups
+                .into_iter()
+                .map(|(value, label)| (label, filter == value))
+                .collect(),
+            false,
+            cx,
+            move |this, index, cx| {
+                let filter = source_filters[index];
                 with_page_state(|state| state.filter = filter);
                 this.selected_mod_id = None;
                 this.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
-            }));
-        let source_group = source_groups.into_iter().enumerate().fold(source_group, |group, (index, (value, label))| {
-            group.child(KitToggle::new(format!("modlib-type-{index}")).label(label).checked(filter == value))
-        });
+            },
+        );
         let filter_options = self.modlib_filter_options();
         let compact_filter_options = filter_options.clone();
         let filter_view = cx.entity().clone();
