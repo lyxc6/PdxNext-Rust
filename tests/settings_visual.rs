@@ -722,3 +722,25 @@ fn custom_themes_save_select_rename_and_delete_through_the_theme_repo() {
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id.as_str(), second.id.as_str());
 }
+
+#[test]
+fn the_selected_custom_theme_survives_a_database_reopen() {
+    let temp = TempDir::new("themes-reopen");
+    let theme: CustomTheme = {
+        let store = pdxnext_rust::store::Store::open(temp.path()).unwrap();
+        let themes = store.repos().themes;
+        let mut colors = sample_theme("Persisted", ThemeMode::Light).colors;
+        colors.insert("accent".to_string(), "#e0a64b".to_string());
+        let theme = themes
+            .create("Persisted", ThemeMode::Light, colors)
+            .unwrap();
+        assert!(themes.select(Some(theme.id.as_str())).unwrap());
+        theme
+    };
+    let store = pdxnext_rust::store::Store::open(temp.path()).unwrap();
+    let reopened = store.repos().themes.selected().unwrap().unwrap();
+    assert_eq!(reopened.id, theme.id);
+    assert_eq!(reopened.name, "Persisted");
+    assert_eq!(reopened.mode, ThemeMode::Light);
+    assert_eq!(reopened.color("accent"), Some("#e0a64b"));
+}

@@ -137,7 +137,26 @@ pub(super) fn mix(left: u32, right: u32, amount: f32) -> u32 {
 
 /// Map the seven user colours onto the full runtime palette.
 pub(super) fn theme_to_palette(theme: &CustomTheme) -> palette::Palette {
-    let color = |token: ThemeToken| parse_theme_color(token.color(theme)).unwrap_or(0);
+    let mut colors = BTreeMap::new();
+    for token in ThemeToken::ALL {
+        colors.insert(token.key().to_string(), token.color(theme).to_string());
+    }
+    palette_from_theme(&colors)
+}
+
+/// Rebuild the full runtime palette from the seven user colours.
+///
+/// Startup has only a decoded `CustomTheme` and no `gpui::Window`, so this
+/// pure function is the single conversion path shared by live editing and
+/// restart restoration. Unknown tokens are ignored and missing ones fall back
+/// to the same editor defaults, keeping both paths byte-identical.
+pub(crate) fn palette_from_theme(colors: &BTreeMap<String, String>) -> palette::Palette {
+    let color = |token: ThemeToken| {
+        colors
+            .get(token.key())
+            .and_then(|value| parse_theme_color(value))
+            .unwrap_or_else(|| parse_theme_color(token.fallback()).unwrap_or(0))
+    };
     let background = color(ThemeToken::Background);
     let sidebar = color(ThemeToken::Sidebar);
     let card = color(ThemeToken::Card);
@@ -145,6 +164,8 @@ pub(super) fn theme_to_palette(theme: &CustomTheme) -> palette::Palette {
     let muted = color(ThemeToken::SecondaryText);
     let accent = color(ThemeToken::Accent);
     let border = color(ThemeToken::Border);
+    // Pick the base from the real background so untouched semantic colours
+    // (status colours, ink on light artwork) match the theme's brightness.
     let mut result = if palette::luminance(opaque(background)) < 0.35 {
         palette::Palette::dark()
     } else {
@@ -229,7 +250,13 @@ pub(super) fn theme_contrast_warnings(theme: &CustomTheme) -> Vec<ThemeContrastW
         ("次要文字 / 背景", "Secondary text / background"),
         color(ThemeToken::SecondaryText),
         background,
-        3.0,
+        4.5,
+    );
+    check(
+        ("次要文字 / 卡片", "Secondary text / card"),
+        color(ThemeToken::SecondaryText),
+        color(ThemeToken::Card),
+        4.5,
     );
     check(
         ("强调 / 背景", "Accent / background"),
@@ -279,4 +306,97 @@ pub(super) fn theme_snapshot(
         selected: repo.selected_id().map_err(|error| error.to_string())?,
         notice,
     })
+}
+
+/// Trim and canonicalize the editor draft before it is written.
+///
+/// Every one of the seven editable colours must parse; an invalid value is
+/// rejected instead of being silently written or dropped. Stored colours are
+/// normalized to lowercase `#rrggbb`, and the theme mode follows the chosen
+/// background brightness.
+pub(super) fn normalize_theme_draft(
+    mut draft: CustomTheme,
+    lang: Lang,
+) -> Result<CustomTheme, String> {
+    draft.name = draft.name.trim().to_string();
+    if draft.name.is_empty() {
+        return Err(pick(lang, "主题名称不能为空", "The theme needs a name").to_string());
+    }
+    for token in ThemeToken::ALL {
+        let value = token.color(&draft).to_string();
+        let Some(color) = parse_theme_color(&value) else {
+            return Err(
+                pick(lang, "颜色无效，需为 #hex 格式", "Invalid colour; use #hex").to_string()
+            );
+        };
+        token.set(&mut draft, format!("#{color:06x}"));
+    }
+    let background = parse_theme_color(ThemeToken::Background.color(&draft)).unwrap_or(0);
+    draft.mode = if palette::luminance(opaque(background)) < 0.35 {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    Ok(draft)
+}
+
+/// Save the editor draft, select it and return the refreshed snapshot.
+///
+/// Runs on the background executor in the app; kept pure over `ThemeRepo` so
+/// the exact save path can be exercised against an isolated SQLite database.
+pub(super) fn save_theme_to_repo(
+    repo: &ThemeRepo,
+    draft: CustomTheme,
+    lang: Lang,
+) -> Result<ThemeSnapshot, String> {
+    let draft = normalize_theme_draft(draft, lang)?;
+    let saved = repo.upsert(&draft).map_err(|error| error.to_string())?;
+    if !repo
+        .select(Some(saved.id.as_str()))
+        .map_err(|error| error.to_string())?
+    {
+        return Err(pick(lang, "主题选择失败", "Could not select the theme").to_string());
+    }
+    theme_snapshot(
+        repo,
+        Some((pick(lang, "主题已保存", "Theme saved").to_string(), true)),
+    )
+}
+
+/// Delete one theme and fall back to the first remaining theme, or to the
+/// built-in palette when none remain.
+pub(super) fn delete_theme_from_repo(
+    repo: &ThemeRepo,
+    id: &str,
+    lang: Lang,
+) -> Result<ThemeSnapshot, String> {
+    repo.delete(id).map_err(|error| error.to_string())?;
+    let themes = repo.list().map_err(|error| error.to_string())?;
+    match themes.first() {
+        Some(theme) => {
+            repo.select(Some(theme.id.as_str()))
+                .map_err(|error| error.to_string())?;
+        }
+        None => repo.clear_selection().map_err(|error| error.to_string())?,
+    }
+    theme_snapshot(
+        repo,
+        Some((pick(lang, "主题已删除", "Theme deleted").to_string(), true)),
+    )
+}
+
+/// Publish a committed theme to the runtime palette.
+///
+/// Cancels any unsaved preview first, then installs the saved theme or clears
+/// the custom palette when the last theme was deleted. An empty slot therefore
+/// never keeps showing a deleted theme until restart.
+pub(crate) fn publish_theme(theme: Option<&CustomTheme>) {
+    palette::cancel_preview();
+    match theme {
+        Some(theme) => {
+            palette::set_custom(Some(theme_to_palette(theme)));
+            palette::set_appearance(PaletteAppearance::Custom);
+        }
+        None => palette::set_custom(None),
+    }
 }

@@ -106,7 +106,7 @@ impl AppView {
                     .gap_6()
                     .child(launch)
                     .child(backup);
-                self.settings_section_motion(general.into_any_element(), cx)
+                self.performance_section_motion(general.into_any_element(), cx)
             }
             SettingsSection::Appearance => {
                 let mut appearance = group(locale("外观", "Appearance")).child(row(
@@ -168,10 +168,10 @@ impl AppView {
                         ),
                         form_narrow,
                     ));
-                self.settings_section_motion(appearance.into_any_element(), cx)
+                self.performance_section_motion(appearance.into_any_element(), cx)
             }
             SettingsSection::Typography => {
-                let typography = group(locale("字体与排版", "Font & typography"))
+                let typography = group(locale("文字排版", "Text typography"))
                     .child(row(
                         locale("界面密度", "Interface density"),
                         "",
@@ -225,7 +225,6 @@ impl AppView {
                         self.font_control(FontTarget::Monospace),
                         form_narrow,
                     ))
-                    .child(self.typography_preview())
                     .child(row(
                         locale("恢复默认排版", "Reset typography"),
                         locale(
@@ -241,7 +240,9 @@ impl AppView {
                         .into_any_element(),
                         form_narrow,
                     ));
-                let typography = typography
+                let preview_group = group(locale("字体预览", "Font preview"))
+                    .child(self.typography_preview());
+                let list_layout = group(locale("列表布局", "List layout"))
                     .child(row(
                         locale("播放集布局", "Playset layout"),
                         locale("窄窗口自动使用单列。", "Narrow windows use a single column."),
@@ -268,7 +269,15 @@ impl AppView {
                         ),
                         form_narrow,
                     ));
-                self.settings_section_motion(typography.into_any_element(), cx)
+                let typography = div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .child(typography)
+                    .child(preview_group)
+                    .child(list_layout);
+                self.performance_section_motion(typography.into_any_element(), cx)
             }
             SettingsSection::Performance => {
                 let performance = group(locale("性能与渲染", "Performance & rendering"))
@@ -317,14 +326,12 @@ impl AppView {
                             locale("恢复默认", "Reset"),
                             ButtonKind::Secondary,
                             cx.listener(|this, _, _, cx| {
-                                this.persist_with_notice(
+                                this.apply_performance_choice(
                                     |settings| {
                                         settings
                                             .performance
                                             .apply_preset(PerformancePreset::Balanced)
                                     },
-                                    "性能设置已恢复默认",
-                                    "Performance settings restored",
                                     cx,
                                 );
                             }),
@@ -332,27 +339,8 @@ impl AppView {
                         .into_any_element(),
                         form_narrow,
                     ));
-                let performance = performance
-                    .child(row(
-                        locale("界面动效", "Interface motion"),
-                        self.motion_description(),
-                        self.settings_dropdown(
-                            "setting-motion",
-                            Choice::Motion,
-                            vec![
-                                ChoiceOption::new(
-                                    locale("跟随系统", "System"),
-                                    MotionMode::FollowWindows.key(),
-                                ),
-                                ChoiceOption::new(locale("完整", "Full"), MotionMode::Full.key()),
-                                ChoiceOption::new(locale("减少", "Reduced"), MotionMode::Reduced.key()),
-                                ChoiceOption::new(locale("关闭", "Off"), MotionMode::Off.key()),
-                            ],
-                            cx,
-                        ),
-                        form_narrow,
-                    ));
-                self.settings_section_motion(performance.into_any_element(), cx)
+                let performance = self.render_performance_controls(performance, form_narrow, cx);
+                self.performance_section_motion(performance.into_any_element(), cx)
             }
             SettingsSection::Network => {
                 let network = group(locale("网络与代理", "Network & proxy"))
@@ -447,7 +435,7 @@ impl AppView {
                     .gap_6()
                     .child(network)
                     .child(cache);
-                self.settings_section_motion(network.into_any_element(), cx)
+                self.performance_section_motion(network.into_any_element(), cx)
             }
             SettingsSection::Language => {
                 let language = div()
@@ -475,7 +463,7 @@ impl AppView {
                         )),
                     )
                     .child(self.translation_group(form_narrow, cx));
-                self.settings_section_motion(language.into_any_element(), cx)
+                self.performance_section_motion(language.into_any_element(), cx)
             }
             SettingsSection::Accounts | SettingsSection::Mcp | SettingsSection::Updates => {
                 div().into_any_element()

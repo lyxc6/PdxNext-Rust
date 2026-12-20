@@ -299,6 +299,26 @@ impl SettingsInputs {
         }
     }
 
+    /// Re-seed one colour input from the committed draft value after a
+    /// cancelled preview. `set_value` is silent, so this cannot restart the
+    /// preview loop.
+    pub(super) fn sync_theme_picker(
+        &mut self,
+        token: ThemeToken,
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+    ) {
+        let value = self
+            .theme_draft
+            .as_ref()
+            .map(|theme| token.color(theme).to_string())
+            .unwrap_or_default();
+        if let Some(picker) = self.theme_pickers.get(&token) {
+            let color = theme_hsla(&value);
+            picker.update(cx, |picker, cx| picker.set_value(color, window, cx));
+        }
+    }
+
     /// The input that holds a text field.
     pub(super) fn text_input(&self, field: TextField) -> Option<Entity<InputState>> {
         Some(match field {
@@ -351,17 +371,21 @@ impl SettingsInputs {
             self.section_generation = self.section_generation.wrapping_add(1);
         }
         self.flush_theme_inputs(window, cx);
+        let lang = if settings.is_english() { Lang::En } else { Lang::Zh };
         if settings.ui_appearance != "custom" {
             let wanted = PaletteAppearance::parse(&settings.ui_appearance);
             if palette::appearance() != wanted {
                 palette::set_appearance(wanted);
             }
         }
-        if self.theme_preview_active
-            && (settings.ui_appearance != "custom" || section != 0)
-        {
+        // A category switch keeps the draft and its live preview (UI-SPEC 5.1);
+        // the preview only ends when the appearance itself stops being custom.
+        if self.theme_preview_active && settings.ui_appearance != "custom" {
             palette::cancel_preview();
             self.theme_preview_active = false;
+            self.theme_draft = self.theme_saved.clone();
+            self.theme_inputs_dirty = true;
+            self.flush_theme_inputs(window, cx);
         }
         // Enumerate the machine fonts when the settings page first opens, so
         // the live preview and the selectors share one cached list.
@@ -377,14 +401,19 @@ impl SettingsInputs {
                 .update(cx, |input, cx| input.set_value(wanted_size, window, cx));
         }
         if !self.font_seeded {
-            let interface =
-                SearchableVec::new(font_choices(&self.font_names, &settings.ui_font_family, true));
+            let interface = SearchableVec::new(font_choices(
+                &self.font_names,
+                &settings.ui_font_family,
+                true,
+                lang,
+            ));
             self.font_interface
                 .update(cx, |state, cx| state.set_items(interface, window, cx));
             let mono = SearchableVec::new(font_choices(
                 &self.font_names,
                 &settings.ui_mono_font_family,
                 false,
+                lang,
             ));
             self.font_mono
                 .update(cx, |state, cx| state.set_items(mono, window, cx));

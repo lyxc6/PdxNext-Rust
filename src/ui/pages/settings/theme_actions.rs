@@ -60,7 +60,7 @@ impl AppView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let (notice, applied) = {
+                let (notice, applied, published) = {
                     let fields = &mut this.settings_fields;
                     fields.theme_busy = false;
                     match result {
@@ -77,19 +77,19 @@ impl AppView {
                                 })
                                 .cloned();
                             fields.set_theme_draft(draft.clone());
-                            (snapshot.notice, draft)
+                            (snapshot.notice, draft, true)
                         }
                         Err(error) => {
                             fields.theme_loaded = true;
                             fields.theme_error = Some(error.clone());
-                            (Some((error, false)), None)
+                            (Some((error, false)), None, false)
                         }
                     }
                 };
-                if let Some(theme) = applied {
-                    palette::cancel_preview();
-                    palette::set_custom(Some(theme_to_palette(&theme)));
-                    palette::set_appearance(PaletteAppearance::Custom);
+                // A failed task must keep the current palette; a successful
+                // one publishes the new selection or clears it when none remain.
+                if published {
+                    publish_theme(applied.as_ref());
                 }
                 if let Some((message, success)) = notice {
                     if success {
@@ -118,36 +118,9 @@ impl AppView {
             );
             return;
         }
-        for token in ThemeToken::ALL {
-            if let Some(color) = parse_theme_color(token.color(&draft)) {
-                token.set(&mut draft, format!("#{color:06x}"));
-            }
-        }
-        draft.mode = {
-            let background =
-                parse_theme_color(ThemeToken::Background.color(&draft)).unwrap_or(0);
-            if palette::luminance(opaque(background)) < 0.35 {
-                ThemeMode::Dark
-            } else {
-                ThemeMode::Light
-            }
-        };
         let lang = self.lang;
         self.run_theme_task(cx, move |repo| {
-            let saved = repo.upsert(&draft).map_err(|error| error.to_string())?;
-            if !repo
-                .select(Some(saved.id.as_str()))
-                .map_err(|error| error.to_string())?
-            {
-                return Err(pick(lang, "主题选择失败", "Could not select the theme").to_string());
-            }
-            theme_snapshot(
-                &repo,
-                Some((
-                    pick(lang, "主题已保存", "Theme saved").to_string(),
-                    true,
-                )),
-            )
+            save_theme_to_repo(&repo, draft, lang)
         });
     }
 
@@ -194,24 +167,7 @@ impl AppView {
             return;
         };
         let lang = self.lang;
-        self.run_theme_task(cx, move |repo| {
-            repo.delete(&id).map_err(|error| error.to_string())?;
-            let themes = repo.list().map_err(|error| error.to_string())?;
-            match themes.first() {
-                Some(theme) => {
-                    repo.select(Some(theme.id.as_str()))
-                        .map_err(|error| error.to_string())?;
-                }
-                None => repo.clear_selection().map_err(|error| error.to_string())?,
-            }
-            theme_snapshot(
-                &repo,
-                Some((
-                    pick(lang, "主题已删除", "Theme deleted").to_string(),
-                    true,
-                )),
-            )
-        });
+        self.run_theme_task(cx, move |repo| delete_theme_from_repo(&repo, &id, lang));
     }
 
     pub(super) fn select_theme(&mut self, id: String, cx: &mut Context<Self>) {
@@ -228,9 +184,15 @@ impl AppView {
     }
 
     pub(super) fn undo_theme_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_fields.theme_saved.is_none() {
+            return;
+        }
         self.settings_fields.theme_draft = self.settings_fields.theme_saved.clone();
         self.settings_fields.theme_inputs_dirty = true;
         self.settings_fields.flush_theme_inputs(window, cx);
+        for token in ThemeToken::ALL {
+            self.settings_fields.sync_theme_picker(token, window, cx);
+        }
         palette::cancel_preview();
         self.settings_fields.theme_preview_active = false;
         cx.notify();

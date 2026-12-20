@@ -140,13 +140,16 @@ impl AppView {
         let lang = self.lang;
         let nav_compact = settings_nav_compact(self.content_width);
         let height = self.content_height.max(SETTINGS_MIN_HEIGHT);
-        let body = div()
+        let form = div()
             .id("settings-content")
             .w_full()
+            .max_w(px(CONTENT_WIDTH))
+            .min_w_0()
             .flex_1()
             .h_full()
-            .min_w_0()
             .min_h_0()
+            .flex()
+            .flex_col()
             .overflow_y_scroll()
             .child(content);
         let columns = if nav_compact {
@@ -154,17 +157,19 @@ impl AppView {
                 .w_full()
                 .flex()
                 .flex_col()
+                .items_center()
                 .gap_4()
-                .child(settings_category_picker(section, lang, cx))
-                .child(body)
+                .child(settings_category_picker(section, self.route, lang, cx))
+                .child(form)
         } else {
             div()
                 .w_full()
                 .flex()
                 .flex_row()
+                .justify_center()
                 .gap_6()
-                .child(settings_category_nav(section, lang, cx))
-                .child(body)
+                .child(settings_category_nav(section, self.route, lang, cx))
+                .child(form)
         };
         div()
             .w_full()
@@ -233,6 +238,23 @@ impl AppView {
             Choice::ModBackupMissing => self.settings.mod_backup_missing.clone(),
             Choice::PerformancePreset => self.settings.performance.preset.clone(),
             Choice::PerformanceMemory => self.settings.performance.memory_mb.to_string(),
+            Choice::PerformanceForegroundFps => self.settings.performance.foreground_fps.to_string(),
+            Choice::PerformanceBackgroundFps => self.settings.performance.background_fps.to_string(),
+            Choice::PerformanceDownloads => {
+                self.settings.performance.download_concurrency.to_string()
+            }
+            Choice::PerformanceImageQuality => self.settings.performance.image_quality.clone(),
+            Choice::PerformanceMinimizePause => {
+                self.settings.performance.minimize_pause.to_string()
+            }
+            Choice::PerformanceIdlePause => self.settings.performance.idle_pause.to_string(),
+            Choice::PerformanceGameEco => self.settings.performance.game_eco.to_string(),
+            Choice::PerformanceMotionSpeed => self.settings.performance.motion_speed.to_string(),
+            Choice::PerformanceSurface(surface) => {
+                motion_surface_enabled(&self.settings.performance, surface)
+                    .unwrap_or(false)
+                    .to_string()
+            }
             Choice::CompactLists => self.settings.compact_lists.to_string(),
             Choice::AlwaysOnTop => self.settings.window_always_on_top.to_string(),
             Choice::OnlineImages => self.settings.online_images_enabled.to_string(),
@@ -276,6 +298,18 @@ impl AppView {
                 let value = value.to_owned();
                 self.persist_typography(move |settings| write_choice(settings, choice, &value), cx);
             }
+            Choice::PerformancePreset
+            | Choice::PerformanceMemory
+            | Choice::PerformanceForegroundFps
+            | Choice::PerformanceBackgroundFps
+            | Choice::PerformanceDownloads
+            | Choice::PerformanceImageQuality
+            | Choice::PerformanceMotionSpeed
+            | Choice::PerformanceSurface(_)
+            | Choice::Motion => {
+                let value = value.to_owned();
+                self.apply_performance_choice(move |settings| write_choice(settings, choice, &value), cx);
+            }
             _ => {
                 let value = value.to_owned();
                 self.persist_with_notice(
@@ -287,4 +321,5 @@ impl AppView {
             }
         }
     }
+
 }

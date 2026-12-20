@@ -24,8 +24,8 @@ impl AppView {
             .label(label)
             .dropdown_caret(true)
             .outline()
-            .min_w(px(CONTROL_MIN_WIDTH))
             .w_full()
+            .min_w_0()
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 options.iter().fold(menu, |menu, option| {
                     let checked = option.value == active;
@@ -63,11 +63,15 @@ impl AppView {
             .map(|option| (option.label.to_string(), option.value == active))
             .collect();
         let values: Vec<&'static str> = options.iter().map(|option| option.value).collect();
-        segmented_choice(id, states, cx, move |this, index, cx| {
-            if let Some(value) = values.get(index).copied() {
-                this.apply_choice(choice, value, cx);
-            }
-        })
+        div()
+            .w_full()
+            .min_w_0()
+            .child(segmented_choice(id, states, cx, move |this, index, cx| {
+                if let Some(value) = values.get(index).copied() {
+                    this.apply_choice(choice, value, cx);
+                }
+            }))
+            .into_any_element()
     }
 
     /// Rows of the custom theme editor, appended to the appearance group.
@@ -204,8 +208,8 @@ impl AppView {
                     .label(active_name)
                     .dropdown_caret(true)
                     .outline()
-                    .min_w(px(CONTROL_MIN_WIDTH))
                     .w_full()
+                    .min_w_0()
                     .dropdown_menu_with_anchor(
                         Anchor::TopRight,
                         move |menu, _, _| {

@@ -25,6 +25,10 @@ impl AppView {
                         this.set_always_on_top(on, cx);
                         return;
                     }
+                    if choice.is_performance() {
+                        this.apply_performance_toggle(choice, on, cx);
+                        return;
+                    }
                     this.persist_with_notice(
                         move |settings| write_toggle(settings, choice, on),
                         "设置已保存",
@@ -42,7 +46,7 @@ impl AppView {
             .stepper(true)
             .placeholder(pick(self.lang, "跟随密度", "Follow density"))
             .accessibility_label(pick(self.lang, "正文字号", "Body font size"))
-            .w(px(120.0))
+        .w_full()
             .into_any_element()
     }
 
@@ -174,9 +178,10 @@ impl AppView {
         };
         Select::new(state)
             .w_full()
+            .min_w_0()
             .placeholder(label)
             .search_placeholder(pick(lang, "搜索字体…", "Search fonts…"))
-            .menu_width(px(320.))
+            .menu_width(px(280.))
             .accessibility_label(label)
             .into_any_element()
     }

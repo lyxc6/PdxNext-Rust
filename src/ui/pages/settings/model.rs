@@ -2,13 +2,13 @@
 
 use super::prelude::*;
 
-pub(super) const CONTENT_WIDTH: f32 = 760.0;
+pub(super) const CONTENT_WIDTH: f32 = 680.0;
 /// Width of the category navigation column.
 pub(super) const SETTINGS_NAV_WIDTH: f32 = 176.0;
 /// Gap between the category navigation and the form column.
 pub(super) const SETTINGS_NAV_GAP: f32 = 24.0;
 /// Widest the navigation and form may become together.
-pub(super) const SETTINGS_MAX_WIDTH: f32 = 1000.0;
+pub(super) const SETTINGS_MAX_WIDTH: f32 = 904.0;
 /// Below this content width the categories become a dropdown.
 pub(super) const SETTINGS_NAV_BREAKPOINT: f32 = 900.0;
 /// The settings container keeps at least this height; shorter windows scroll.
@@ -21,6 +21,8 @@ pub(super) const ROW_HEIGHT: f32 = 44.0;
 pub(super) const ROW_HEIGHT_WITH_DETAIL: f32 = 60.0;
 /// Width of the control column on wide rows.
 pub(super) const CONTROL_COLUMN: f32 = 240.0;
+/// Compact vertical rhythm. Multi-line copy grows the row naturally.
+pub(super) const ROW_VERTICAL_PADDING: f32 = 6.0;
 /// Longest path shown before the middle is elided.
 pub(super) const PATH_PREVIEW_CHARS: usize = 32;
 /// Horizontal travel of the settings category switch in DIP.
@@ -96,11 +98,53 @@ pub(super) enum Choice {
     ModBackupMissing,
     PerformancePreset,
     PerformanceMemory,
+    PerformanceForegroundFps,
+    PerformanceBackgroundFps,
+    PerformanceDownloads,
+    PerformanceImageQuality,
+    PerformanceMinimizePause,
+    PerformanceIdlePause,
+    PerformanceGameEco,
+    PerformanceMotionSpeed,
+    PerformanceSurface(usize),
     CompactLists,
     AlwaysOnTop,
     OnlineImages,
     StartupLogging,
 }
+
+impl Choice {
+    /// Whether changing this row alters the live performance/motion profile.
+    pub(super) fn is_performance(self) -> bool {
+        matches!(
+            self,
+            Choice::PerformancePreset
+                | Choice::PerformanceMemory
+                | Choice::PerformanceForegroundFps
+                | Choice::PerformanceBackgroundFps
+                | Choice::PerformanceDownloads
+                | Choice::PerformanceImageQuality
+                | Choice::PerformanceMinimizePause
+                | Choice::PerformanceIdlePause
+                | Choice::PerformanceGameEco
+                | Choice::PerformanceMotionSpeed
+                | Choice::PerformanceSurface(_)
+                | Choice::Motion
+        )
+    }
+}
+
+/// The eight independently switched UI motion surfaces in display order.
+pub(super) const MOTION_SURFACES: [(&str, &str); 8] = [
+    ("页面切换", "Page transitions"),
+    ("悬停与按压", "Hover and press"),
+    ("侧栏", "Sidebar"),
+    ("弹层与菜单", "Popups and menus"),
+    ("图片淡入", "Image reveal"),
+    ("骨架与加载", "Skeletons and loading"),
+    ("滚动回弹", "Scroll bounce"),
+    ("排序与回流", "Sort and reorder"),
+];
 
 /// The text fields that are written as the user types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

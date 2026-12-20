@@ -9,6 +9,7 @@ use gpui_kit::component::Icon;
 /// sidebar keeps focus, hover and selected rows consistent with Kit.
 pub(super) fn settings_category_nav(
     active: SettingsSection,
+    route: Route,
     lang: Lang,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
@@ -19,7 +20,12 @@ pub(super) fn settings_category_nav(
         menu = menu.child(
             SidebarMenuItem::new(section.label(lang))
                 .icon(Icon::new(section.icon()).size_4())
-                .active(section == active)
+                .active(is_category_active(section, active, route))
+                .px(px(10.0))
+                .h(px((theme::typography().nav_row_height() + 6.0).max(40.0)))
+                .justify_start()
+                .gap_2()
+                .text_color(gpui::rgb(theme::MUTED()))
                 .on_click(move |_, window, app| {
                     let _ = weak.update(app, |this: &mut AppView, cx| {
                         this.open_settings_section(section, window, cx)
@@ -30,6 +36,12 @@ pub(super) fn settings_category_nav(
     Sidebar::new("settings-categories")
         .collapsible(SidebarCollapsible::None)
         .w(px(SETTINGS_NAV_WIDTH))
+        .max_w(px(SETTINGS_NAV_WIDTH))
+        .flex_shrink_0()
+        .h_full()
+        .min_h_0()
+        .bg(gpui::rgba(0x00000000))
+        .border_color(gpui::rgb(theme::BORDER_SOFT()))
         .child(menu)
         .into_any_element()
 }
@@ -37,6 +49,7 @@ pub(super) fn settings_category_nav(
 /// The narrow-window replacement for the category column.
 pub(super) fn settings_category_picker(
     active: SettingsSection,
+    route: Route,
     lang: Lang,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
@@ -52,7 +65,7 @@ pub(super) fn settings_category_picker(
                 let weak = weak.clone();
                 menu.item(
                     PopupMenuItem::new(section.label(lang))
-                        .checked(section == active)
+                        .checked(is_category_active(section, active, route))
                         .on_click(move |_, window, app| {
                             let _ = weak.update(app, |this: &mut AppView, cx| {
                                 this.open_settings_section(section, window, cx)
@@ -66,23 +79,91 @@ pub(super) fn settings_category_picker(
 
 /// Below this form width the rows stack, as docs/design/UI-SPEC.md section 5 requires.
 pub(super) const NARROW_FORM_WIDTH: f32 = 520.0;
+/// The preferred control width inside a wide row. It shrinks with the form;
+/// it is not a physical-pixel measurement and is never multiplied by scaling.
+pub(super) const PREFERRED_CONTROL_WIDTH: f32 = 264.0;
+pub(super) const MIN_CONTROL_WIDTH: f32 = 200.0;
+pub(super) const LABEL_MIN_WIDTH: f32 = 168.0;
+pub(super) const ROW_GAP: f32 = 20.0;
 /// Whether the settings form is narrower than 520 DIP.
 ///
 /// `content_width` is the real area the shell gives the page, with the sidebar
 /// and page margins already removed. The wide layout also spends the category
 /// column and its gap, so the form can only use what is left.
 pub(super) fn settings_form_narrow(content_width: f32, nav_compact: bool) -> bool {
-    let form = if nav_compact {
-        content_width.min(CONTENT_WIDTH)
+    settings_form_width(content_width) < NARROW_FORM_WIDTH
+}
+
+/// The actual width the form column gets inside the maximum-width block.
+pub(super) fn settings_form_width(content_width: f32) -> f32 {
+    let width = content_width.max(0.0);
+    if settings_nav_compact(width) {
+        width.min(CONTENT_WIDTH)
     } else {
-        (content_width - SETTINGS_NAV_WIDTH - SETTINGS_NAV_GAP).min(CONTENT_WIDTH)
-    };
-    form < NARROW_FORM_WIDTH
+        (width.min(SETTINGS_MAX_WIDTH) - SETTINGS_NAV_WIDTH - SETTINGS_NAV_GAP)
+            .clamp(0.0, CONTENT_WIDTH)
+    }
+}
+
+/// The shared wide-row geometry. Label and description take the remaining
+/// space; selectors and inputs share one bounded control column.
+pub(super) fn settings_row_columns(form_width: f32) -> (f32, f32, f32) {
+    let width = form_width.max(0.0);
+    if width < NARROW_FORM_WIDTH {
+        return (width, width, 0.0);
+    }
+    let control = PREFERRED_CONTROL_WIDTH
+        .min((width - LABEL_MIN_WIDTH - ROW_GAP).max(MIN_CONTROL_WIDTH))
+        .min(width);
+    let label = (width - control - ROW_GAP).max(0.0);
+    (label, control, ROW_GAP)
+}
+
+/// A centered navigation/form pair uses the real content width, not a fixed
+/// window breakpoint. The pair never exceeds its maximum or overflows.
+pub(super) fn settings_shell_width(content_width: f32) -> f32 {
+    content_width.max(0.0).min(SETTINGS_MAX_WIDTH)
 }
 
 /// Whether the category navigation becomes a dropdown above the form.
 pub(super) fn settings_nav_compact(content_width: f32) -> bool {
-    content_width < SETTINGS_NAV_BREAKPOINT
+    content_width.max(0.0) < SETTINGS_NAV_BREAKPOINT
+}
+
+/// Whether a category row is the selected entry for the current route.
+/// The three routes outside Settings own only their own entry; returning from
+/// them must not also highlight a stale local category.
+pub(super) fn is_category_active(
+    section: SettingsSection,
+    active: SettingsSection,
+    route: Route,
+) -> bool {
+    if section.is_local() {
+        route == Route::Settings && section == active
+    } else {
+        let target = match section {
+            SettingsSection::Accounts => Route::Accounts,
+            SettingsSection::Mcp => Route::Mcp,
+            SettingsSection::Updates => Route::Updates,
+            _ => return false,
+        };
+        route == target && section == active
+    }
+}
+
+/// A stable per-surface switch id; the eight rows are not keyed by their label.
+pub(super) fn motion_surface_id(index: usize) -> &'static str {
+    match index {
+        0 => "setting-motion-page",
+        1 => "setting-motion-hover",
+        2 => "setting-motion-sidebar",
+        3 => "setting-motion-popup",
+        4 => "setting-motion-image",
+        5 => "setting-motion-skeleton",
+        6 => "setting-motion-scroll",
+        7 => "setting-motion-sort",
+        _ => "setting-motion-invalid",
+    }
 }
 
 /// The height of a group heading, which follows the density.
@@ -104,17 +185,17 @@ pub(super) fn font_size_text(size: u32) -> String {
 
 /// Rows for one font selector: the system default, every installed family,
 /// and the current value when it is no longer installed.
-pub(super) fn font_choices(names: &[String], current: &str, interface: bool) -> Vec<FontChoice> {
+pub(super) fn font_choices(names: &[String], current: &str, interface: bool, lang: Lang) -> Vec<FontChoice> {
     let mut choices = Vec::with_capacity(names.len() + 2);
     choices.push(if interface {
         FontChoice {
             family: theme::FONT_UI.to_string(),
-            label: "系统默认 / System default".to_string(),
+            label: pick(lang, "系统默认", "System default").to_string(),
         }
     } else {
         FontChoice {
             family: String::new(),
-            label: "跟随系统等宽 / System mono".to_string(),
+            label: pick(lang, "跟随系统等宽", "System mono").to_string(),
         }
     });
     let current = current.trim();
@@ -171,10 +252,10 @@ pub(super) fn group(label: impl Into<SharedString>) -> Div {
         .w_full()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap_1()
         .min_h(px(group_title_height()))
         .justify_end()
-        .pb_2()
+        .pb_1()
         .border_b_1()
         .border_color(gpui::rgb(theme::BORDER_SOFT()))
         .child(styled_text(label, TextKind::H3, theme::TEXT(), true))
@@ -190,7 +271,30 @@ pub(super) fn row(
     control: AnyElement,
     narrow: bool,
 ) -> Div {
+    row_with_width(
+        label,
+        description,
+        control,
+        narrow,
+        if narrow {
+            NARROW_FORM_WIDTH - 1.0
+        } else {
+            settings_form_width(CONTENT_WIDTH)
+        },
+    )
+}
+
+/// The one settings row used by every category. Geometry comes from the form
+/// column, so a shorter label never moves the control off the shared axis.
+pub(super) fn row_with_width(
+    label: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    control: AnyElement,
+    narrow: bool,
+    form_width: f32,
+) -> Div {
     let description = description.into();
+    let (label_width, control_width, gap) = settings_row_columns(form_width);
     let height = if description.is_empty() {
         ROW_HEIGHT
     } else {
@@ -199,22 +303,25 @@ pub(super) fn row(
     div()
         .w_full()
         .flex()
-        .gap_3()
+        .gap(px(if narrow { 8.0 } else { gap }))
         .min_h(px(height))
-        .py_2()
+        .py(px(ROW_VERTICAL_PADDING))
         .when(narrow, |row| row.flex_col().items_start())
-        .when(!narrow, |row| row.items_start().gap_4())
+        .when(!narrow, |row| row.items_start())
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap_1()
                 .min_w_0()
-                .when(narrow, |label| label.w_full())
-                .when(!narrow, |label| label.flex_1())
-                .child(styled_text(label, TextKind::Body, theme::TEXT(), false))
+                .when(!narrow, |label| label.w(px(label_width)))
+                .flex_none()
+                .when(description.is_empty(), |text| {
+                    text.justify_center().min_h(px(theme::typography().control_height()))
+                })
+                .child(styled_text(label, TextKind::Body, theme::TEXT(), false).w_full())
                 .when(!description.is_empty(), |text| {
-                    text.child(styled_text(description, TextKind::Small, theme::MUTED(), false))
+                    text.child(styled_text(description, TextKind::Small, theme::MUTED(), false).w_full())
                 }),
         )
         .child(
@@ -222,13 +329,19 @@ pub(super) fn row(
                 .min_w_0()
                 .when(narrow, |area| area.w_full())
                 .when(!narrow, |area| {
-                    area.w(px(CONTROL_COLUMN))
+                    area.w(px(control_width))
                         .flex_none()
                         .flex()
-                        .items_center()
-                        .justify_end()
+                        .items_start()
                 })
-                .child(control),
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_end()
+                        .items_start()
+                        .child(control),
+                ),
         )
 }
 
@@ -241,6 +354,8 @@ pub(super) fn preview_line(
     semibold: bool,
 ) -> Label {
     let label = Label::new(text)
+        .w_full()
+        .min_w_0()
         .font_family(family.to_string())
         .text_size(px(size))
         .text_color(gpui::rgb(color));
@@ -284,13 +399,47 @@ pub(super) fn write_choice(settings: &mut AppSettings, choice: Choice, value: &s
                 settings.performance.mark_custom();
             }
         }
+        Choice::PerformanceForegroundFps => {
+            if let Ok(fps) = value.parse::<u32>() {
+                settings.performance.foreground_fps = fps;
+                settings.performance.mark_custom();
+            }
+        }
+        Choice::PerformanceBackgroundFps => {
+            if let Ok(fps) = value.parse::<u32>() {
+                settings.performance.background_fps = fps;
+                settings.performance.mark_custom();
+            }
+        }
+        Choice::PerformanceDownloads => {
+            if let Ok(count) = value.parse::<u32>() {
+                settings.performance.download_concurrency = count;
+                settings.performance.mark_custom();
+            }
+        }
+        Choice::PerformanceImageQuality => {
+            if matches!(value, "saver" | "balanced" | "high") {
+                settings.performance.image_quality = value.to_owned();
+                settings.performance.mark_custom();
+            }
+        }
+        Choice::PerformanceMotionSpeed => {
+            if let Ok(speed) = value.parse::<u32>() {
+                settings.performance.motion_speed = speed;
+                settings.performance.mark_custom();
+            }
+        }
         Choice::FontScale => {
             settings.ui_font_scale = value.parse().unwrap_or(100);
         }
         Choice::CompactLists
         | Choice::AlwaysOnTop
         | Choice::OnlineImages
-        | Choice::StartupLogging => {}
+        | Choice::StartupLogging
+        | Choice::PerformanceMinimizePause
+        | Choice::PerformanceIdlePause
+        | Choice::PerformanceGameEco
+        | Choice::PerformanceSurface(_) => {}
     }
 }
 
@@ -301,8 +450,64 @@ pub(super) fn write_toggle(settings: &mut AppSettings, choice: Choice, on: bool)
         Choice::AlwaysOnTop => settings.window_always_on_top = on,
         Choice::OnlineImages => settings.online_images_enabled = on,
         Choice::StartupLogging => settings.startup_logging = on,
+        Choice::PerformanceMinimizePause => {
+            settings.performance.minimize_pause = on;
+            settings.performance.mark_custom();
+        }
+        Choice::PerformanceIdlePause => {
+            settings.performance.idle_pause = on;
+            settings.performance.mark_custom();
+        }
+        Choice::PerformanceGameEco => {
+            settings.performance.game_eco = on;
+            settings.performance.mark_custom();
+        }
+        Choice::PerformanceSurface(surface) => {
+            set_motion_surface(&mut settings.performance, surface, on);
+            settings.performance.mark_custom();
+        }
         _ => {}
     }
+}
+
+/// One motion surface by display order, matching the persisted switches.
+pub(super) fn motion_surface_enabled(
+    performance: &crate::settings::PerformanceSettings,
+    surface: usize,
+) -> Option<bool> {
+    use crate::settings::MotionSurface;
+    let surface = match surface {
+        0 => MotionSurface::Page,
+        1 => MotionSurface::Hover,
+        2 => MotionSurface::Sidebar,
+        3 => MotionSurface::Popup,
+        4 => MotionSurface::Image,
+        5 => MotionSurface::Skeleton,
+        6 => MotionSurface::Scroll,
+        7 => MotionSurface::Sort,
+        _ => return None,
+    };
+    Some(performance.motion_enabled(surface))
+}
+
+/// Write one motion surface by display order.
+pub(super) fn set_motion_surface(
+    performance: &mut crate::settings::PerformanceSettings,
+    surface: usize,
+    on: bool,
+) {
+    let target = match surface {
+        0 => &mut performance.page_motion,
+        1 => &mut performance.hover_motion,
+        2 => &mut performance.sidebar_motion,
+        3 => &mut performance.popup_motion,
+        4 => &mut performance.image_motion,
+        5 => &mut performance.skeleton_motion,
+        6 => &mut performance.scroll_motion,
+        7 => &mut performance.sort_motion,
+        _ => return,
+    };
+    *target = on;
 }
 
 pub(super) fn proxy_status(settings: &AppSettings, lang: Lang) -> String {

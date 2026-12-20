@@ -7,6 +7,7 @@ mod helpers;
 mod inputs;
 mod model;
 mod prelude;
+mod performance_controls;
 mod render;
 mod sections;
 mod theme_actions;
@@ -16,3 +17,4 @@ mod tests;
 
 pub(crate) use inputs::SettingsInputs;
 pub(crate) use model::{background_layer, background_object_fit, SettingsSection};
+pub(crate) use theme_model::palette_from_theme;
