@@ -3,6 +3,7 @@
 use super::prelude::*;
 use super::state::*;
 use super::render::*;
+use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
 
 pub(super) fn history_group(
     view: &AppView,
@@ -110,68 +111,110 @@ pub(super) fn history_group(
             tool_control,
             layout,
         ))
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .py_2()
-                .border_b_1()
-                .border_color(gpui::rgb(theme::BORDER()))
-                .child(div().w(px(160.0)).flex_shrink_0().child(styled_text(
-                    pick(lang, "时间", "Time"),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                )))
-                .child(div().w(px(220.0)).flex_shrink_0().child(styled_text(
-                    pick(lang, "工具", "Tool"),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                )))
-                .child(styled_text(
-                    pick(lang, "结果", "Result"),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                )),
-        )
-        .when(filtered.is_empty(), |panel| {
-            panel.child(muted(if records.is_empty() {
-                pick(lang, "暂无调用记录", "No calls yet")
-            } else {
-                pick(lang, "没有符合筛选条件的调用", "No calls match this filter")
-            }))
-        })
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .children(filtered.into_iter().map(|record| history_row(lang, record))),
-        )
+        .child(history_table(lang, &filtered, layout))
         .into_any_element()
 }
 
-pub(super) fn history_row(lang: Lang, record: &McpCallRecord) -> Div {
+const HISTORY_TIME_WIDTH: f32 = 160.0;
+const HISTORY_TOOL_WIDTH: f32 = 220.0;
+
+fn history_table(lang: Lang, records: &[&McpCallRecord], layout: &Layout) -> AnyElement {
+    let empty = if records.is_empty() {
+        pick(lang, "暂无调用记录", "No calls yet")
+    } else {
+        pick(lang, "没有符合筛选条件的调用", "No calls match this filter")
+    };
+    if records.is_empty() {
+        return group(empty, layout, None).into_any_element();
+    }
+    let body = TableBody::new().children(
+        records.iter().map(|record| history_row(lang, record, layout)),
+    );
+    let table = Table::new()
+        .accessibility_label(pick(lang, "MCP 调用历史", "MCP call history"));
+    if layout.narrow {
+        return table.child(body).into_any_element();
+    }
+    let header = TableHeader::new().child(
+        TableRow::new()
+            .child(TableHead::new().w(px(HISTORY_TIME_WIDTH)).child(styled_text(
+                pick(lang, "时间", "Time"), TextKind::Small, theme::MUTED(), false,
+            )))
+            .child(TableHead::new().w(px(HISTORY_TOOL_WIDTH)).child(styled_text(
+                pick(lang, "工具", "Tool"), TextKind::Small, theme::MUTED(), false,
+            )))
+            .child(TableHead::new().child(styled_text(
+                pick(lang, "结果", "Result"), TextKind::Small, theme::MUTED(), false,
+            ))),
+    );
+    table.child(header).child(body).into_any_element()
+}
+
+fn history_result(lang: Lang, record: &McpCallRecord) -> Div {
     let (result, color) = if record.ok {
         (pick(lang, "成功", "Success"), theme::GREEN())
     } else {
         (pick(lang, "失败", "Failed"), theme::RED())
     };
     div()
-        .w_full()
         .flex()
         .flex_row()
         .items_center()
-        .gap_3()
-        .py_2()
+        .gap_2()
+        .child(dot(color, 6.0))
+        .child(styled_text(result, TextKind::Body, color, false))
+}
+
+pub(super) fn history_row(lang: Lang, record: &McpCallRecord, layout: &Layout) -> TableRow {
+    if layout.narrow {
+        return TableRow::new().child(
+            TableCell::new()
+                .col_span(3)
+                .w_full()
+                .min_w(px(0.0))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap_2()
+                        .py_2()
+                        .child(styled_text(
+                            mcp::format_call_time(&record.at),
+                            TextKind::Small,
+                            theme::MUTED(),
+                            false,
+                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(styled_text(
+                                    record.tool.clone(),
+                                    TextKind::Body,
+                                    theme::TEXT(),
+                                    false,
+                                ))
+                                .child(styled_text(
+                                    record.detail.clone(),
+                                    TextKind::Small,
+                                    theme::MUTED(),
+                                    false,
+                                )),
+                        )
+                        .child(history_result(lang, record)),
+                ),
+        );
+    }
+    TableRow::new()
         .child(
-            div()
-                .w(px(160.0))
+            TableCell::new()
+                .w(px(HISTORY_TIME_WIDTH))
                 .flex_shrink_0()
                 .child(styled_text(
                     mcp::format_call_time(&record.at),
@@ -181,33 +224,30 @@ pub(super) fn history_row(lang: Lang, record: &McpCallRecord) -> Div {
                 )),
         )
         .child(
-            div()
-                .w(px(220.0))
+            TableCell::new()
+                .w(px(HISTORY_TOOL_WIDTH))
                 .flex_shrink_0()
                 .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(styled_text(
-                    record.tool.clone(),
-                    TextKind::Body,
-                    theme::TEXT(),
-                    false,
-                ))
-                .child(styled_text(
-                    record.detail.clone(),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                )),
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(styled_text(
+                            record.tool.clone(),
+                            TextKind::Body,
+                            theme::TEXT(),
+                            false,
+                        ))
+                        .child(styled_text(
+                            record.detail.clone(),
+                            TextKind::Small,
+                            theme::MUTED(),
+                            false,
+                        )),
+                ),
         )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(dot(color, 6.0))
-                .child(styled_text(result, TextKind::Body, color, false)),
-        )
+        .child(TableCell::new().child(history_result(lang, record)))
 }

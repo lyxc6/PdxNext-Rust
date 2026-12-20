@@ -116,7 +116,12 @@ pub fn prepare(
     data_root: &Path,
     mode: ApplyMode,
 ) -> AppResult<PendingSession> {
-    prepare_at(loadfile::load_file_path(game), &game.id, data_root, mode)
+    let path = if crate::mods::cities1::is_cities1(game) {
+        crate::mods::cities1::state_path(game)
+    } else {
+        loadfile::load_file_path(game)
+    };
+    prepare_at(path, &game.id, data_root, mode)
 }
 
 /// [`prepare`] for an explicit load file.
@@ -148,16 +153,34 @@ impl PendingSession {
     }
 }
 
-/// Record the applied file as a session after verifying it on disk.
+/// Record the applied file as a session after verifying that the bytes on
+/// disk still match the revision the caller wrote. A file that an external
+/// writer replaced before confirmation is never recorded as ours and its
+/// bytes are left untouched. If the session record cannot be stored, our
+/// write is rolled back only while the file still holds exactly our bytes.
 pub fn confirm(
     repo: &DocumentRepo,
     pending: PendingSession,
+    expected_revision: &str,
 ) -> AppResult<LaunchSession> {
     let (bytes, revision_after) = fs_util::read_bytes_optional(&pending.load_file)?;
     if bytes.is_none() {
+        let path = pending.load_file.clone();
+        discard(pending);
         return Err(AppError::new(
             ErrorKind::NotFound,
-            format!("加载文件缺失: {}", pending.load_file.display()),
+            format!("加载文件缺失: {}", path.display()),
+        ));
+    }
+    if revision_after != expected_revision {
+        let path = pending.load_file.clone();
+        discard(pending);
+        return Err(AppError::new(
+            ErrorKind::Conflict,
+            format!(
+                "加载文件在写入确认前被外部修改: {} (expected {expected_revision}, got {revision_after})",
+                path.display()
+            ),
         ));
     }
     let session = LaunchSession {
@@ -172,7 +195,16 @@ pub fn confirm(
         started_at: pending.started_at,
         note: None,
     };
-    save(repo, &session)?;
+    if let Err(error) = save(repo, &session) {
+        // The write is ours but could not be tracked for restore; put the
+        // previous state back only while the file is still exactly our bytes.
+        let _ = restore_file(
+            &session.load_file,
+            session.backup.as_deref(),
+            &session.revision_after,
+        );
+        return Err(error);
+    }
     Ok(session)
 }
 
@@ -228,10 +260,14 @@ pub fn begin_at(
         fs_util::atomic_write(&load_file, content, Some(&revision_before), true)?;
     let (after_bytes, read_back) = fs_util::read_bytes_optional(&load_file)?;
     if after_bytes.as_deref() != Some(content) || read_back != revision_after {
-        // Never launch on an unverified file: put the previous state back.
-        let _ = restore_file(&load_file, backup.as_deref(), &read_back);
+        // Never launch on an unverified file. If an external writer replaced
+        // the bytes in the meantime, leave them untouched instead of putting
+        // the old backup over them.
+        if read_back == revision_after {
+            let _ = restore_file(&load_file, backup.as_deref(), &read_back);
+        }
         return Err(AppError::new(
-            ErrorKind::Io,
+            ErrorKind::Conflict,
             format!("加载文件回读校验失败: {}", load_file.display()),
         ));
     }
@@ -536,6 +572,107 @@ mod tests {
         assert!(!fixture.load_file.exists());
     }
 
+
+    #[test]
+    fn confirm_rejects_external_rewrite_without_overwriting_it() {
+        let fixture = Fixture::new("confirm-race");
+        std::fs::write(&fixture.load_file, b"old").unwrap();
+        let prepared_pending = prepare_at(
+            fixture.load_file.clone(),
+            "ck3",
+            &fixture.root,
+            ApplyMode::Manual,
+        )
+        .unwrap();
+        std::fs::write(&fixture.load_file, b"written-by-us").unwrap();
+        let expected = crate::games::fs_util::revision_of_bytes(Some(b"written-by-us"));
+        std::fs::write(&fixture.load_file, b"official-launcher").unwrap();
+        let error = confirm(&fixture.repo, prepared_pending, &expected).unwrap_err();
+        assert_eq!(error.kind, crate::contracts::ErrorKind::Conflict);
+        assert_eq!(
+            std::fs::read(&fixture.load_file).unwrap(),
+            b"official-launcher"
+        );
+        assert!(pending(&fixture.repo, "ck3").unwrap().is_none());
+    }
+
+    #[test]
+    fn failed_spawn_rolls_back_even_when_after_exit_policy_is_persistent() {
+        let fixture = Fixture::new("spawn-failure");
+        std::fs::write(&fixture.load_file, b"old").unwrap();
+        let before = crate::games::fs_util::read_bytes_optional(&fixture.load_file).unwrap().1;
+        let prepared_pending = prepare_at(
+            fixture.load_file.clone(),
+            "ck3",
+            &fixture.root,
+            ApplyMode::Persistent,
+        )
+        .unwrap();
+        std::fs::write(&fixture.load_file, b"new").unwrap();
+        let expected = crate::games::fs_util::revision_of_bytes(Some(b"new"));
+        let mut session = confirm(&fixture.repo, prepared_pending, &expected).unwrap();
+        // The process failed to start: launch_with_session flips to Manual and
+        // calls complete with a dead process, so the previous bytes come back.
+        session.mode = ApplyMode::Manual;
+        let outcome = complete(&fixture.repo, session, |_| false).unwrap();
+        assert_eq!(outcome, SessionOutcome::Restored);
+        assert_eq!(std::fs::read(&fixture.load_file).unwrap(), b"old");
+        assert_eq!(
+            crate::games::fs_util::read_bytes_optional(&fixture.load_file).unwrap().1,
+            before
+        );
+        assert!(pending(&fixture.repo, "ck3").unwrap().is_none());
+    }
+
+    #[test]
+    fn restart_recovers_prepared_session_once() {
+        let fixture = Fixture::new("restart-prepared");
+        std::fs::write(&fixture.load_file, b"original").unwrap();
+        let prepared_pending = prepare_at(
+            fixture.load_file.clone(),
+            "ck3",
+            &fixture.root,
+            ApplyMode::Manual,
+        )
+        .unwrap();
+        std::fs::write(&fixture.load_file, b"prepared-content").unwrap();
+        let expected = crate::games::fs_util::revision_of_bytes(Some(b"prepared-content"));
+        let prepared = confirm(&fixture.repo, prepared_pending, &expected).unwrap();
+        assert_eq!(prepared.state, SessionState::Prepared);
+        // A fresh store connection models an app restart reading persisted state.
+        let reopened = Store::open(&fixture.root).unwrap().repos().documents;
+        let loaded = pending(&reopened, "ck3").unwrap().unwrap();
+        assert_eq!(loaded.state, SessionState::Prepared);
+        let outcomes = recover_all(&reopened, |_| false).unwrap();
+        assert_eq!(
+            outcomes,
+            vec![("ck3".to_string(), SessionOutcome::Restored)]
+        );
+        assert_eq!(std::fs::read(&fixture.load_file).unwrap(), b"original");
+        assert!(pending(&reopened, "ck3").unwrap().is_none());
+        // A second restart is a no-op: nothing is restored twice.
+        assert!(recover_all(&reopened, |_| false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn restart_keeps_externally_rewritten_file_after_game_exit() {
+        let fixture = Fixture::new("restart-conflict");
+        std::fs::write(&fixture.load_file, b"original").unwrap();
+        let mut session = begin(&fixture, "new", ApplyMode::Manual);
+        mark_running(&fixture.repo, &mut session, 2024).unwrap();
+        // The game ran and exited; an external writer then replaced the file.
+        std::fs::write(&fixture.load_file, b"official-launcher").unwrap();
+        let reopened = Store::open(&fixture.root).unwrap().repos().documents;
+        let outcomes = recover_all(&reopened, |_| false).unwrap();
+        assert!(matches!(
+            outcomes.as_slice(),
+            [(gid, SessionOutcome::Conflict { .. })] if gid == "ck3"
+        ));
+        assert_eq!(
+            std::fs::read(&fixture.load_file).unwrap(),
+            b"official-launcher"
+        );
+    }
     #[test]
     fn recover_all_finishes_exited_sessions() {
         let fixture = Fixture::new("recover");

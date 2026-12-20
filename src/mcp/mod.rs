@@ -1040,8 +1040,14 @@ fn activate_playset(ctx: &RequestContext, args: &Value) -> AppResult<Value> {
     let libraries = crate::games::steam_libraries();
     let mods = crate::mods::scan_mods(&game, &libraries)?;
     let active = service.activate(id, &game, &mods)?;
-    let preview = crate::games::loadfile::load_file_preview(&game)?;
-    Ok(json!({"activated": active, "load_file": preview}))
+    let preview = crate::games::loadfile::state_preview(&game)?;
+    Ok(json!({
+        "activated": active,
+        "load_file": preview,
+        "state_path": crate::games::loadfile::state_path_for(&game),
+        "native_sorting": false,
+        "native_asset_toggles": false
+    }))
 }
 
 fn set_mod_enabled(ctx: &RequestContext, args: &Value) -> AppResult<Value> {

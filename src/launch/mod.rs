@@ -140,6 +140,9 @@ pub fn prepare_plan_aligned(
     continue_save: bool,
 ) -> AppResult<LaunchPlan> {
     let mut plan = build_plan(game, extra_args, continue_save)?;
+    if crate::mods::cities1::is_cities1(game) {
+        return prepare_cities1_plan(game, service, mods, extra_args, continue_save);
+    }
     if !game.capabilities.playsets {
         plan.preflight
             .push("content_management=launch_only".to_string());
@@ -167,6 +170,57 @@ pub fn prepare_plan_aligned(
         }
     }
     Ok(plan)
+}
+
+fn prepare_cities1_plan(
+    game: &GameInstallation,
+    service: &PlaySetService,
+    mods: &[ModEntry],
+    extra_args: &[String],
+    continue_save: bool,
+) -> AppResult<LaunchPlan> {
+    let mut plan = build_plan(game, extra_args, continue_save)?;
+    match service.get_active_for_game(&game.id) {
+        Ok(None) => plan
+            .warnings
+            .push("当前游戏没有激活的播放集，沿用一代现有 userGameState.cgs".to_string()),
+        Ok(Some(_)) => {
+            // A configured active set whose native state cannot be applied must
+            // not launch with a different set that looks active in the store.
+            validate_cities1_prelaunch(game)?;
+            let preview = service.sync_active(game, mods)?;
+            plan.preflight.push("active_playset=aligned".to_string());
+            plan.preflight.push("cities1_native_state=cgsf".to_string());
+            plan.preflight.push(format!("load_file={}", preview.path.display()));
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(plan)
+}
+
+fn validate_cities1_prelaunch(game: &GameInstallation) -> AppResult<()> {
+    let inventory = crate::mods::cities1::discover_inventory(game, &[])?;
+    if inventory.has_assets_dll() {
+        return Err(AppError::new(
+            ErrorKind::Unsupported,
+            "Addons/Assets 中发现 DLL；无法安全映射原生启用键，拒绝对齐",
+        ));
+    }
+    if let Some(error) = inventory.state_error {
+        return Err(AppError::new(
+            ErrorKind::InvalidData,
+            format!("userGameState.cgs 无法安全读取或无损往返: {error}"),
+        ));
+    }
+    for package in &inventory.packages {
+        if package.conflict.is_some() {
+            return Err(AppError::new(
+                ErrorKind::Conflict,
+                format!("一代库存存在身份或启用键歧义: {}", package.name),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Spawn the executable detached and return immediately without waiting.
@@ -218,6 +272,20 @@ pub fn align_and_launch(
     extra_args: &[String],
     continue_save: bool,
 ) -> AppResult<LaunchOutcome> {
+    if let Some(repo) = service.document_repo() {
+        let data_root = service.data_root().to_path_buf();
+        let (_plan, outcome, _session) = launch_with_session(
+            game,
+            service,
+            mods,
+            extra_args,
+            continue_save,
+            &data_root,
+            &repo,
+            session::ApplyMode::Manual,
+        )?;
+        return Ok(outcome);
+    }
     Ok(launch_aligned(game, service, mods, extra_args, continue_save)?.1)
 }
 
@@ -238,26 +306,56 @@ pub fn launch_with_session(
     repo: &DocumentRepo,
     mode: session::ApplyMode,
 ) -> AppResult<(LaunchPlan, LaunchOutcome, Option<session::LaunchSession>)> {
+    if crate::mods::cities1::is_cities1(game) {
+        let plan = prepare_plan_aligned(game, service, mods, extra_args, continue_save)?;
+        let outcome = launch(&plan)?;
+        return Ok((plan, outcome, None));
+    }
     let mut plan = build_plan(game, extra_args, continue_save)?;
+    // Finish earlier sessions whose game already exited (app restart or a
+    // crashed launch) before writing a new configuration for this launch.
+    let _ = session::recover_all(repo, session::process_alive);
+    let previous = match session::pending(repo, &game.id) {
+        Ok(previous) => previous,
+        Err(_) => None,
+    };
+    let previous_still_running = previous.as_ref().is_some_and(|previous| {
+        previous.state == session::SessionState::Running
+            && previous.pid.is_some_and(session::process_alive)
+    });
     let mut recorded = None;
-    if game.capabilities.playsets {
+    if !game.capabilities.playsets {
+        plan.preflight
+            .push("content_management=launch_only".to_string());
+    } else if previous_still_running {
+        plan.warnings.push(
+            "上一个游戏进程仍在运行，跳过启动前配置对齐，避免覆盖正在加载的配置".to_string(),
+        );
+    } else {
         match service.get_active_for_game(&game.id) {
             Ok(Some(_)) => {
                 let pending = session::prepare(game, data_root, mode)?;
                 match service.sync_active(game, mods) {
-                    Ok(preview) => match session::confirm(repo, pending) {
-                        Ok(launch_session) => {
-                            plan.preflight.push("active_playset=aligned".to_string());
-                            plan.preflight
-                                .push(format!("load_file={}", preview.path.display()));
-                            recorded = Some(launch_session);
+                    Ok(preview) => {
+                        let expected = preview
+                            .revision
+                            .clone()
+                            .or_else(|| fs_util::file_revision(&preview.path).ok())
+                            .unwrap_or_default();
+                        match session::confirm(repo, pending, &expected) {
+                            Ok(launch_session) => {
+                                plan.preflight.push("active_playset=aligned".to_string());
+                                plan.preflight
+                                    .push(format!("load_file={}", preview.path.display()));
+                                recorded = Some(launch_session);
+                            }
+                            Err(error) => {
+                                plan.warnings.push(format!(
+                                    "启动会话记录失败，继续使用现有配置: {error}"
+                                ));
+                            }
                         }
-                        Err(error) => {
-                            plan.warnings.push(format!(
-                                "启动会话记录失败，继续使用现有配置: {error}"
-                            ));
-                        }
-                    },
+                    }
                     Err(error) => {
                         session::discard(pending);
                         plan.warnings.push(format!(
@@ -275,9 +373,6 @@ pub fn launch_with_session(
                     .push(format!("读取激活播放集失败，沿用现有配置: {error}"));
             }
         }
-    } else {
-        plan.preflight
-            .push("content_management=launch_only".to_string());
     }
 
     match launch(&plan) {
@@ -291,8 +386,11 @@ pub fn launch_with_session(
             Ok((plan, outcome, recorded))
         }
         Err(error) => {
-            if let Some(launch_session) = recorded.take() {
-                // The game never started: put the previous file back now.
+            if let Some(mut launch_session) = recorded.take() {
+                // The game never started: put the previous file back now,
+                // whatever the after-exit policy would have been. `complete`
+                // still refuses to overwrite bytes an external writer changed.
+                launch_session.mode = session::ApplyMode::Manual;
                 let _ = session::complete(repo, launch_session, |_| false);
             }
             Err(error)
@@ -303,6 +401,9 @@ pub fn launch_with_session(
 pub fn load_file_preview_for_launch(
     game: &GameInstallation,
 ) -> AppResult<Option<crate::contracts::LoadFilePreview>> {
+    if crate::mods::cities1::is_cities1(game) {
+        return loadfile::state_preview(game);
+    }
     if !game.capabilities.playsets {
         return Ok(None);
     }
