@@ -88,9 +88,6 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
     }
 
     let narrow = app.narrow;
-    // The left column loses fixed columns before the table starts clipping:
-    // the detail pane takes 380 DIP that the table used to have.
-    let dense = narrow || app.content_width < 1200.0;
     let section = app.saves_page.section;
     let loading = app.saves_page.loading;
     let metadata_loading = app.saves_page.metadata_loading;
@@ -137,12 +134,20 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
     let local_count = app.saves_page.files.len();
     let backup_count = app.saves_page.backups.iter().filter(|r| !r.in_trash).count();
     let trash_count = app.saves_page.backups.iter().filter(|r| r.in_trash).count();
+    let chrome = SavesChrome::from_page(&app.saves_page, &query);
+    // The table only admits fixed columns that fit beside the name column and
+    // the inline actions; the detail pane takes 380 DIP of the same row.
+    let columns = Columns::for_page(
+        app.content_width,
+        narrow,
+        app.content_width >= 560.0,
+        typography.scale(),
+    );
 
     // Nothing in any section and no active search: collapse the whole page to
     // one centered state. Keeping the toolbar, detail pane and quota bar here
     // would only show controls that cannot do anything.
-    let all_empty = local_count == 0 && backup_count == 0 && trash_count == 0;
-    if all_empty && query.trim().is_empty() && !loading && !metadata_loading && error.is_none() {
+    if chrome.collapsed_empty() {
         let path_text = app
             .saves_page
             .location
@@ -155,18 +160,59 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
         } else {
             truncate(&path_text, 48)
         };
-        let deferred_hint = if app.saves_page.running_pid.is_some() {
-            pick(
-                lang,
-                "游戏运行中，自动扫描已暂缓；退出游戏后会自动补扫一次。",
-                "The game is running: automatic scans are paused and one catch-up scan runs after it exits.",
-            )
+        // Only claim a scan was deferred when it really was: an empty list
+        // with automatic scanning on has no reason to show a banner.
+        let deferred_hint = if app.saves_page.auto_scan_gate.deferred() {
+            if app.saves_page.running_pid.is_some() {
+                Some(pick(
+                    lang,
+                    "游戏运行中，自动扫描已暂缓；退出游戏后会自动补扫一次。",
+                    "The game is running: automatic scans are paused and one catch-up scan runs after it exits.",
+                ))
+            } else {
+                Some(pick(
+                    lang,
+                    "自动扫描已关闭；重新扫描仍然可用。",
+                    "Automatic scanning is off; scanning again still works.",
+                ))
+            }
         } else {
-            pick(
-                lang,
-                "自动扫描已关闭；重新扫描仍然可用。",
-                "Automatic scanning is off; scanning again still works.",
-            )
+            None
+        };
+        // A missing folder, a read failure and an empty-but-present folder
+        // each get their own wording and only the missing folder invites the
+        // user to create a first save.
+        let (title, explanation) = match chrome.empty_state(app.saves_page.scan_state) {
+            EmptyListState::DirectoryMissing => (
+                pick(lang, "存档目录尚不存在", "Save folder not created yet"),
+                match lang {
+                    Lang::Zh => format!(
+                        "已定位到 {path_text}。先启动游戏并保存一次，再回来刷新。"
+                    ),
+                    Lang::En => format!(
+                        "Expected at {path_text}. Start the game, save once, then refresh."
+                    ),
+                },
+            ),
+            EmptyListState::ReadFailed => (
+                pick(lang, "无法读取存档目录", "Could not read the save folder"),
+                match lang {
+                    Lang::Zh => format!("{path_text} 读取失败，请检查权限后重试。"),
+                    Lang::En => format!(
+                        "Reading {path_text} failed. Check permissions and retry."
+                    ),
+                },
+            ),
+            EmptyListState::NoSaves => (
+                pick(lang, "此游戏还没有本地存档", "This game has no local saves"),
+                match lang {
+                    Lang::Zh => format!("{path_text} 已存在，但还没有存档文件。"),
+                    Lang::En => format!(
+                        "{path_text} exists but holds no save files yet."
+                    ),
+                },
+            ),
+            EmptyListState::NoMatch => unreachable!("the collapsed state has no query"),
         };
         return app.page_shell(
             div()
@@ -180,17 +226,13 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
                 .py_16()
                 .child(styled_text("▱", TextKind::H2, theme::MUTED(), false))
                 .child(styled_text(
-                    pick(lang, "还没有存档", "No saves yet"),
+                    title,
                     TextKind::H3,
                     theme::TEXT(),
                     true,
                 ))
                 .child(styled_text(
-                    pick(
-                        lang,
-                        "启动游戏并保存一次，或切换到有存档的游戏。",
-                        "Start a game and save once, or switch to a game with saves.",
-                    ),
+                    explanation,
                     TextKind::Small,
                     theme::MUTED(),
                     false,
@@ -227,8 +269,8 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
                             ),
                     )
                 })
-                .when(app.saves_page.auto_scan_gate.deferred(), |this| {
-                    this.child(info_banner(deferred_hint, Tone::Gold))
+                .when_some(deferred_hint, |this, hint| {
+                    this.child(info_banner(hint, Tone::Gold))
                 })
                 .child(
                     Button::new("saves-all-empty-refresh")
@@ -407,7 +449,7 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
             }),
         ))
         .child(div().flex_1())
-        .child(sort_button)
+        .when(chrome.show_sort(), |this| this.child(sort_button))
         .child(
             Button::new("saves-refresh")
                 .ghost()
@@ -926,7 +968,7 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
                 row,
                 index,
                 section,
-                dense,
+                columns,
                 blocked,
                 reduced_motion,
                 selected_id.as_deref() == Some(row.id.as_str()),
@@ -942,7 +984,7 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
             .child(
                 TableHeader::new()
                     .bg(gpui::rgb(theme::SURFACE_HI()))
-                    .child(header_row(section, dense, lang, row_height)),
+                    .child(header_row(section, columns, lang, row_height)),
             )
             .child(TableBody::new().children(body_rows));
         let location = location_line(
@@ -976,6 +1018,9 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
         .track_scroll(&app.saves_page.list_scroll)
         .overflow_y_scroll()
         .child(body);
+    // The placeholder only makes sense while there is a row to select. An
+    // empty, filtered-empty or collapsed page does not render it at all; the
+    // list's own empty state already explains what to do next.
     let empty_detail = || {
         div()
             .w_full()
@@ -995,6 +1040,7 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
                 false,
             ))
     };
+    let show_detail_column = chrome.show_detail_column();
 
     let content: AnyElement = if narrow {
         let open = detail_open && detail.is_some();
@@ -1036,18 +1082,23 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
             .w_full()
             .h(px(list_height))
             .child(list_pane)
-            .when_some(drawer, |this, drawer| this.child(drawer))
+            // The drawer only exists for a selected row; without rows the
+            // list's empty state is the whole page content.
+            .when(show_detail_column, |this| {
+                this.when_some(drawer, |this, drawer| this.child(drawer))
+            })
             .into_any_element()
     } else {
-        div()
+        let row = div()
             .w_full()
             .flex()
             .flex_row()
             .items_stretch()
             .gap_3()
             .h(px(list_height))
-            .child(list_pane)
-            .child(
+            .child(list_pane);
+        let row = if show_detail_column {
+            row.child(
                 div()
                     .id("saves-detail-scroll")
                     .w(px(detail_width))
@@ -1060,7 +1111,10 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
                         empty_detail().into_any_element()
                     }),
             )
-            .into_any_element()
+        } else {
+            row
+        };
+        row.into_any_element()
     };
 
     app.page_shell(

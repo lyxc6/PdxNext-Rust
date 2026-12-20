@@ -5,6 +5,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::IconName;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::ui::shell::{AppView};
@@ -26,19 +27,21 @@ pub(super) fn row_actions(
     selected: bool,
     pending: Option<&Operation>,
     lang: Lang,
+    labelled: bool,
     cx: &mut Context<AppView>,
 ) -> Div {
     let preview = preview_button(row, index, selected, lang, cx);
     let row_pending = pending.filter(|operation| operation.target_id() == Some(row.id.as_str()));
     let menu_builder = row_menu(row, section, selected, lang, cx);
     let menu_label = pick(lang, "更多操作", "More actions");
+    let label = labelled.then(|| pick(lang, "操作", "Actions"));
     let menu = Button::new(format!("saves-actions-{index}"))
         .ghost()
         .compact()
         .tab_stop(true)
         .h(px(24.0))
         .icon(IconName::Ellipsis)
-        .label(pick(lang, "操作", "Actions"))
+        .when_some(label, |button, label| button.label(label))
         .tooltip(menu_label)
         .accessibility_label(menu_label)
         .disabled(blocked)

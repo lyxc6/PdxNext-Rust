@@ -354,3 +354,121 @@ impl SavesPage {
         self.path_expanded = false;
     }
 }
+/// Structural presentation choices for the saves page. Kept separate from
+/// the GPUI render function so empty-state transitions are covered by unit
+/// tests instead of only by looking at the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SavesChrome {
+    /// Whether the active section has rows after applying the search text.
+    pub(crate) has_rows: bool,
+    /// Whether the inventory holds no local save, backup or trash record.
+    pub(crate) all_empty: bool,
+    /// Whether the search box currently holds a non-blank query.
+    pub(crate) has_query: bool,
+    /// Whether the first scan and background metadata pass are finished.
+    pub(crate) settled: bool,
+    /// Whether a scan or write error is currently shown.
+    pub(crate) has_error: bool,
+}
+
+impl SavesChrome {
+    /// Derive the page's structural choices from its live state and the
+    /// untrimmed search text.
+    pub(crate) fn from_page(page: &SavesPage, query: &str) -> Self {
+        let query = query.trim();
+        let local_count = page.files.len();
+        let backup_count = page.backups.iter().filter(|record| !record.in_trash).count();
+        let trash_count = page.backups.iter().filter(|record| record.in_trash).count();
+        let matches_local = page
+            .files
+            .iter()
+            .map(Row::from)
+            .filter(|row| row.matches(query))
+            .count();
+        let matches_backups = page
+            .backups
+            .iter()
+            .filter(|record| !record.in_trash)
+            .map(Row::from)
+            .filter(|row| row.matches(query))
+            .count();
+        let matches_trash = page
+            .backups
+            .iter()
+            .filter(|record| record.in_trash)
+            .map(Row::from)
+            .filter(|row| row.matches(query))
+            .count();
+        let has_rows = match page.section {
+            Section::Local => matches_local > 0,
+            Section::Backups => matches_backups > 0,
+            Section::Trash => matches_trash > 0,
+        };
+        Self {
+            has_rows,
+            all_empty: local_count == 0 && backup_count == 0 && trash_count == 0,
+            has_query: !query.is_empty(),
+            settled: !page.loading && !page.metadata_loading,
+            has_error: page.error.is_some(),
+        }
+    }
+
+    /// True when the page collapses to one centered "nothing here yet" state.
+    /// Errors, loading and any stored backup or trash item keep the normal
+    /// chrome so the user can still switch tabs or act on the failure.
+    pub(crate) fn collapsed_empty(&self) -> bool {
+        self.all_empty && !self.has_query && self.settled && !self.has_error
+    }
+
+    /// True when the active section has no rows after filtering, and the
+    /// collapsed state does not already replace the whole page.
+    pub(crate) fn section_empty(&self) -> bool {
+        !self.has_rows && !self.collapsed_empty()
+    }
+
+    /// The sort control is only meaningful when the current section still
+    /// has rows to reorder; an empty or filtered-empty list hides it.
+    pub(crate) fn show_sort(&self) -> bool {
+        self.has_rows
+    }
+
+    /// The wide layout shows a detail column only when there is a row in the
+    /// active section to inspect. No placeholder is rendered for an empty
+    /// list, a filtered-empty list, or the collapsed "no saves yet" page.
+    pub(crate) fn show_detail_column(&self) -> bool {
+        self.has_rows
+    }
+
+    /// Filtered-empty keeps a one-click way back to the full list.
+    pub(crate) fn show_clear_search(&self) -> bool {
+        self.has_query && !self.has_rows && !self.collapsed_empty()
+    }
+
+    /// Directory missing and scan failure are different situations: only a
+    /// missing folder is described as "not created yet".
+    pub(crate) fn empty_state(&self, scan_state: SaveScanState) -> EmptyListState {
+        if self.has_query {
+            return EmptyListState::NoMatch;
+        }
+        match scan_state {
+            SaveScanState::NoDirectory => EmptyListState::DirectoryMissing,
+            SaveScanState::Failed => EmptyListState::ReadFailed,
+            SaveScanState::Empty | SaveScanState::Ready | SaveScanState::Unsupported => {
+                EmptyListState::NoSaves
+            }
+        }
+    }
+}
+
+/// The explanation an empty list should show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EmptyListState {
+    /// Search text matched nothing in the current section.
+    NoMatch,
+    /// The game has a known layout, but its folder has never been created.
+    DirectoryMissing,
+    /// A scan ran and the filesystem returned an error.
+    ReadFailed,
+    /// The folder exists and contains no saves yet.
+    NoSaves,
+}

@@ -55,3 +55,24 @@ pub(super) fn truncate(text: &str, limit: usize) -> String {
     shortened.push('…');
     shortened
 }
+
+/// Numeric ordering key for an in-game date such as `867.1.1` or `2256.11.09`.
+/// Components are compared as numbers, so year 867 sorts before 1066 instead
+/// of after it as plain text would. Returns `None` when the value has no
+/// digits at all, which keeps unknown dates out of the ordered group.
+pub(super) fn game_date_order(date: &str) -> Option<Vec<u64>> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    for ch in date.chars() {
+        if ch.is_ascii_digit() {
+            current.push(ch);
+        } else if !current.is_empty() {
+            parts.push(current.parse::<u64>().ok()?);
+            current.clear();
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current.parse::<u64>().ok()?);
+    }
+    (!parts.is_empty()).then_some(parts)
+}

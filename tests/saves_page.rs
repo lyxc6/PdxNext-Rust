@@ -996,3 +996,71 @@ fn page_creates_a_local_playset_from_a_save() {
     .unwrap();
     assert_eq!(second.playset.name, "My Save (2)");
 }
+
+#[test]
+fn page_does_not_report_a_save_referenced_mod_as_extra_when_the_library_lacks_it() {
+    // The save names a mod that is no longer installed, so it cannot be
+    // resolved against the local library. The playset still enables it: the
+    // raw reference proves the save used it, so it is not "extra".
+    let library = vec![mod_entry("mod/alpha.mod", "Alpha", Some("111111111"), "1.0")];
+    let save_mods = saves::SaveModList::Known {
+        source: "meta_data.mods".to_string(),
+        mods: vec![
+            save_mod_entry("mod/alpha.mod"),
+            save_mod_entry("mod/uninstalled.mod"),
+        ],
+    };
+    let game = fixture_game("ck3", PathBuf::from("user"), PathBuf::from("install"));
+    let playset = playset_with_mods(
+        "set-1",
+        "Main",
+        &["mod/alpha.mod", "mod/uninstalled.mod"],
+    );
+    let comparison = saves::playset::compare_with_playset(
+        &game,
+        &library,
+        Some(&playset),
+        &save_mods,
+        "",
+    );
+    assert!(comparison.known);
+    assert_eq!(comparison.matched.len(), 1);
+    assert_eq!(comparison.unresolved.len(), 1);
+    assert_eq!(comparison.unresolved[0].reference, "mod/uninstalled.mod");
+    assert!(
+        comparison.extra.is_empty(),
+        "unexpected extra mods: {:?}",
+        comparison.extra
+    );
+    assert!(!comparison.order_mismatch);
+
+    // The same holds when the save stores the bare workshop id while the
+    // playset stores the descriptor id for that id.
+    let library = vec![mod_entry(
+        "mod/alpha.mod",
+        "Alpha",
+        Some("111111111"),
+        "1.0",
+    )];
+    let save_mods = saves::SaveModList::Known {
+        source: "meta_data.mods".to_string(),
+        mods: vec![save_mod_entry("mod/alpha.mod"), save_mod_entry("222222222")],
+    };
+    let playset = playset_with_mods(
+        "set-2",
+        "Main",
+        &["mod/alpha.mod", "mod/workshop_222222222.mod"],
+    );
+    let comparison = saves::playset::compare_with_playset(
+        &game,
+        &library,
+        Some(&playset),
+        &save_mods,
+        "",
+    );
+    assert!(
+        comparison.extra.is_empty(),
+        "a workshop-id reference in the save must suppress the matching playset row: {:?}",
+        comparison.extra
+    );
+}

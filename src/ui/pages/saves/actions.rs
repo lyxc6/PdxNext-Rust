@@ -457,33 +457,38 @@ impl AppView {
     /// Reorder already-filtered rows. Kept free of GPUI state so the ordering
     /// rules (unknown dates last, case-insensitive names) stay testable.
     pub(super) fn sort_rows(rows: &mut [Row], sort: SortKey) {
-        rows.sort_by(|left, right| match sort {
-            SortKey::ModifiedNewest => right.time.cmp(&left.time),
-            SortKey::ModifiedOldest => left.time.cmp(&right.time),
-            SortKey::NameAsc => left
-                .name
-                .to_lowercase()
-                .cmp(&right.name.to_lowercase())
-                .then_with(|| left.id.cmp(&right.id)),
-            SortKey::NameDesc => right
-                .name
-                .to_lowercase()
-                .cmp(&left.name.to_lowercase())
-                .then_with(|| left.id.cmp(&right.id)),
-            SortKey::SizeLargest => right.size.cmp(&left.size),
-            SortKey::SizeSmallest => left.size.cmp(&right.size),
-            SortKey::GameDateNewest => {
-                // Unknown dates sort last instead of looking like the oldest.
-                let key = |row: &Row| {
-                    let date = row.date.trim();
-                    if date.is_empty() {
-                        String::new()
-                    } else {
-                        date.to_string()
+        // Every key is total: ties fall back to the row id so re-sorting a
+        // refreshed inventory never swaps equal-looking rows between frames.
+        rows.sort_by(|left, right| {
+            let order = match sort {
+                SortKey::ModifiedNewest => right.time.cmp(&left.time),
+                SortKey::ModifiedOldest => left.time.cmp(&right.time),
+                SortKey::NameAsc => left
+                    .name
+                    .to_lowercase()
+                    .cmp(&right.name.to_lowercase()),
+                SortKey::NameDesc => right
+                    .name
+                    .to_lowercase()
+                    .cmp(&left.name.to_lowercase()),
+                SortKey::SizeLargest => right.size.cmp(&left.size),
+                SortKey::SizeSmallest => left.size.cmp(&right.size),
+                SortKey::GameDateNewest => {
+                    // Dates compare by their numeric components, so 867 sorts
+                    // before 1066. Unknown dates sort last instead of looking
+                    // like the oldest, in both positions of the comparison.
+                    match (
+                        game_date_order(&left.date),
+                        game_date_order(&right.date),
+                    ) {
+                        (None, None) => std::cmp::Ordering::Equal,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (Some(left_key), Some(right_key)) => right_key.cmp(&left_key),
                     }
-                };
-                key(right).cmp(&key(left))
-            }
+                }
+            };
+            order.then_with(|| left.id.cmp(&right.id))
         });
     }
 
