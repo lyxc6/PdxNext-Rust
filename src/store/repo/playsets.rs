@@ -3,6 +3,7 @@
 use super::super::error::StoreError;
 use super::super::official::OfficialSnapshot;
 use super::super::{now_ms, Store};
+use std::collections::HashMap;
 use crate::contracts::{AppResult, PlaySet, PlaySetMod};
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -310,6 +311,19 @@ impl PlaySetRepo {
         official_id: &str,
         name_override: Option<&str>,
     ) -> AppResult<Option<OfficialImport>> {
+        self.import_official_with_ids(snapshot, official_id, name_override, &HashMap::new())
+    }
+
+    /// Copy an official playset while resolving mod references to the scanned
+    /// library's identities. Unresolved references keep the official UUID so
+    /// no member is dropped.
+    pub fn import_official_with_ids(
+        &self,
+        snapshot: &OfficialSnapshot,
+        official_id: &str,
+        name_override: Option<&str>,
+        resolved_ids: &HashMap<String, String>,
+    ) -> AppResult<Option<OfficialImport>> {
         let Some(official) = snapshot.playset(official_id).cloned() else {
             return Ok(None);
         };
@@ -317,6 +331,7 @@ impl PlaySetRepo {
         let official_fingerprint = official.fingerprint();
         let conflict_payload = serde_json::to_string(&official).ok();
         let name_override = name_override.map(str::to_string);
+        let resolved_ids = resolved_ids.clone();
 
         self.store.write_tx(move |transaction| {
             let existing = transaction
@@ -398,7 +413,10 @@ impl PlaySetRepo {
                     .iter()
                     .enumerate()
                     .map(|(index, entry)| PlaySetMod {
-                        mod_id: entry.mod_id.clone(),
+                        mod_id: resolved_ids
+                            .get(&entry.mod_id)
+                            .cloned()
+                            .unwrap_or_else(|| entry.mod_id.clone()),
                         enabled: entry.enabled,
                         position: index,
                     })
@@ -442,6 +460,59 @@ impl PlaySetRepo {
                 playset,
             }))
         })
+    }
+
+    /// Rewrite official UUID references to the identities resolved from the
+    /// official database. Only `playset_mods.mod_id` changes: order, enabled
+    /// flags, local additions and playset metadata stay untouched. Idempotent;
+    /// returns the number of rewritten rows.
+    pub fn repair_official_mod_ids(
+        &self,
+        game_id: &str,
+        mapping: &HashMap<String, String>,
+    ) -> AppResult<usize> {
+        if mapping.is_empty() {
+            return Ok(0);
+        }
+        let game_id = game_id.to_string();
+        let mapping = mapping.clone();
+        let changed = self.store.write_tx(move |transaction| {
+            let mut sets: Vec<String> = Vec::new();
+            {
+                let mut statement = transaction.prepare(
+                    "SELECT playset_id FROM playsets
+                     WHERE game_id = ?1 AND origin = 'official'",
+                )?;
+                let rows = statement.query_map([&game_id], |row| row.get(0))?;
+                for row in rows {
+                    sets.push(row?);
+                }
+            }
+            let mut changed = 0usize;
+            for set_id in sets {
+                for (old_id, new_id) in &mapping {
+                    if old_id.eq_ignore_ascii_case(new_id) {
+                        continue;
+                    }
+                    let existing: i64 = transaction.query_row(
+                        "SELECT count(*) FROM playset_mods
+                         WHERE game_id = ?1 AND playset_id = ?2 AND mod_id = ?3 COLLATE NOCASE",
+                        params![game_id, set_id, new_id],
+                        |row| row.get(0),
+                    )?;
+                    if existing > 0 {
+                        continue;
+                    }
+                    changed += transaction.execute(
+                        "UPDATE playset_mods SET mod_id = ?1
+                         WHERE game_id = ?2 AND playset_id = ?3 AND mod_id = ?4 COLLATE NOCASE",
+                        params![new_id, game_id, set_id, old_id],
+                    )?;
+                }
+            }
+            Ok(changed)
+        })?;
+        Ok(changed)
     }
 
     /// Append one audit-trail entry.

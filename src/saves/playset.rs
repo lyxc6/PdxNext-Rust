@@ -206,6 +206,23 @@ pub fn compare_with_playset(
         .filter_map(|item| item.mod_id.as_deref())
         .map(normalize_reference)
         .collect();
+    // A save can name a mod the local library no longer has. The raw
+    // reference is still evidence that the save used it, so a playset row
+    // with the same id must not be reported as "extra".
+    let save_reference_ids: HashSet<String> = save_mods
+        .iter()
+        .map(|entry| normalize_reference(&entry.reference))
+        .filter(|reference| !reference.is_empty())
+        .collect();
+    let save_workshop_ids: HashSet<String> = save_mods
+        .iter()
+        .filter_map(|entry| workshop_digits(&normalize_reference(&entry.reference)))
+        .collect();
+    let reference_in_save = |mod_id: &str| {
+        let key = normalize_reference(mod_id);
+        save_reference_ids.contains(&key)
+            || workshop_digits(&key).is_some_and(|digits| save_workshop_ids.contains(&digits))
+    };
 
     for item in resolved {
         let in_playset = item
@@ -222,7 +239,8 @@ pub fn compare_with_playset(
         }
     }
     for (position, mod_id) in playset_ids.iter().enumerate() {
-        if resolved_ids.contains(&normalize_reference(mod_id)) {
+        let key = normalize_reference(mod_id);
+        if resolved_ids.contains(&key) || reference_in_save(mod_id) {
             continue;
         }
         let entry = library

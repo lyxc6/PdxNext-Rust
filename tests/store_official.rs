@@ -421,4 +421,258 @@ mod local_import {
         assert_eq!(service.list_for_game("ck3").unwrap().len(), 2);
         let _ = fs::remove_dir_all(&root);
     }
+
+#[test]
+fn official_import_is_read_only_and_never_reimports_after_first_success() {
+    let root = temp_root("local-import-readonly");
+    let game = temp_game(&root);
+    let official_path = game.user_data_dir.join("launcher-v2.sqlite");
+    create_two_official(&official_path, "off-a");
+    let official_before = fs::read(&official_path).unwrap();
+    let store = Store::open(root.join("app")).unwrap();
+    let service = PlaySetService::from_store(root.join("app"), store.clone());
+
+    let first = service.import_official_once(&game).unwrap();
+    assert_eq!(first.status, "ready");
+    assert_eq!(fs::read(&official_path).unwrap(), official_before);
+    let local = service.list_for_game("ck3").unwrap();
+    assert_eq!(local.len(), 2);
+    let official_a = local.iter().find(|set| set.name == "Official A").unwrap();
+    assert_eq!(official_a.mods.len(), 2);
+    assert_eq!(official_a.mods[0].position, 0);
+    assert_eq!(official_a.mods[1].position, 1);
+
+    service.rename(&official_a.id, "Local Renamed").unwrap();
+    let second = service.import_official_once(&game).unwrap();
+    assert!(second.already_done);
+    let after = service.list_for_game("ck3").unwrap();
+    assert!(after.iter().any(|set| set.name == "Local Renamed"));
+    assert!(!after.iter().any(|set| set.name == "Official A"));
+    assert_eq!(fs::read(&official_path).unwrap(), official_before);
+    let _ = fs::remove_dir_all(&root);
+}
+
+    #[test]
+    fn resolve_official_mod_ids_matches_registry_steam_and_workshop_paths() {
+        use pdxnext_rust::contracts::{ModEntry, ModSource};
+        use pdxnext_rust::playsets::resolve_official_mod_ids;
+        use pdxnext_rust::store::{
+            OfficialDbStatus, OfficialPlaySet, OfficialPlaySetMod, OfficialSnapshot,
+        };
+
+        fn entry(id: &str, workshop: Option<&str>, path: &str) -> ModEntry {
+            ModEntry {
+                id: id.to_string(),
+                game_id: "ck3".to_string(),
+                name: id.to_string(),
+                version: String::new(),
+                supported_version: String::new(),
+                path: Some(PathBuf::from(path)),
+                archive_path: None,
+                thumbnail_path: None,
+                size_bytes: 0,
+                workshop_id: workshop.map(str::to_string),
+                source: if workshop.is_some() {
+                    ModSource::Workshop
+                } else {
+                    ModSource::Local
+                },
+                description: String::new(),
+                tags: Vec::new(),
+                enabled: false,
+                in_playset: false,
+                unregistered: false,
+                warning: None,
+            }
+        }
+
+        fn reference(
+            mod_id: &str,
+            registry_id: Option<&str>,
+            steam_id: Option<&str>,
+            dir_path: Option<&str>,
+        ) -> OfficialPlaySetMod {
+            OfficialPlaySetMod {
+                mod_id: mod_id.to_string(),
+                enabled: true,
+                position: 0,
+                present_in_mods: registry_id.is_some() || steam_id.is_some() || dir_path.is_some(),
+                display_name: None,
+                registry_id: registry_id.map(str::to_string),
+                steam_id: steam_id.map(str::to_string),
+                dir_path: dir_path.map(str::to_string),
+                archive_path: None,
+            }
+        }
+
+        let library = vec![
+            entry("mod/ugc_111.mod", Some("111"), r"C:\workshop\content\1158310\111"),
+            entry("mod/ugc_222.mod", Some("222"), r"C:\workshop\content\1158310\222"),
+            entry("mod/ugc_333.mod", Some("333"), r"C:\workshop\content\1158310\333"),
+        ];
+        let snapshot = OfficialSnapshot {
+            game_id: "ck3".to_string(),
+            path: PathBuf::from("launcher-v2.sqlite"),
+            status: OfficialDbStatus::Ready,
+            error: None,
+            fingerprint: "fixture".to_string(),
+            captured_at: 0,
+            mods: Vec::new(),
+            missing_mods: Vec::new(),
+            playsets: vec![OfficialPlaySet {
+                id: "off-a".to_string(),
+                name: "Official".to_string(),
+                active: true,
+                load_order: Some(0),
+                created_at: None,
+                updated_at: None,
+                dlcs: Vec::new(),
+                has_dlc_table: false,
+                mods: vec![
+                    reference("2c3f6f7a-0000-0000-0000-000000000001", Some("mod/ugc_111.mod"), None, None),
+                    reference("2c3f6f7a-0000-0000-0000-000000000002", None, Some("222"), None),
+                    reference("2c3f6f7a-0000-0000-0000-000000000003", None, None, Some(r"C:\workshop\content\1158310\333")),
+                    reference("2c3f6f7a-0000-0000-0000-000000000004", None, None, None),
+                ],
+            }],
+        };
+
+        let mapping = resolve_official_mod_ids(&snapshot, &library);
+        assert_eq!(mapping.len(), 3);
+        assert_eq!(
+            mapping.get("2c3f6f7a-0000-0000-0000-000000000001").map(String::as_str),
+            Some("mod/ugc_111.mod")
+        );
+        assert_eq!(
+            mapping.get("2c3f6f7a-0000-0000-0000-000000000002").map(String::as_str),
+            Some("mod/ugc_222.mod")
+        );
+        assert_eq!(
+            mapping.get("2c3f6f7a-0000-0000-0000-000000000003").map(String::as_str),
+            Some("mod/ugc_333.mod")
+        );
+        assert!(!mapping.contains_key("2c3f6f7a-0000-0000-0000-000000000004"));
+    }
+
+    #[test]
+    fn repair_rewrites_only_official_members_and_keeps_order_flags_and_local_sets() {
+        use pdxnext_rust::contracts::{PlaySet, PlaySetMod};
+        use pdxnext_rust::store::{
+            OfficialDbStatus, OfficialPlaySet, OfficialPlaySetMod, OfficialSnapshot,
+        };
+        use std::collections::HashMap;
+
+        let root = temp_root("local-repair");
+        let store = Store::open(root.join("app")).unwrap();
+        let playsets = store.repos().playsets;
+        let ids = [
+            "2c3f6f7a-0000-0000-0000-000000000001",
+            "2c3f6f7a-0000-0000-0000-000000000002",
+            "2c3f6f7a-0000-0000-0000-000000000004",
+        ];
+        let snapshot = OfficialSnapshot {
+            game_id: "ck3".to_string(),
+            path: PathBuf::from("launcher-v2.sqlite"),
+            status: OfficialDbStatus::Ready,
+            error: None,
+            fingerprint: "fixture".to_string(),
+            captured_at: 0,
+            mods: Vec::new(),
+            missing_mods: Vec::new(),
+            playsets: vec![OfficialPlaySet {
+                id: "off-a".to_string(),
+                name: "Official".to_string(),
+                active: false,
+                load_order: Some(0),
+                created_at: None,
+                updated_at: None,
+                dlcs: Vec::new(),
+                has_dlc_table: false,
+                mods: vec![
+                    OfficialPlaySetMod {
+                        mod_id: ids[0].to_string(),
+                        enabled: true,
+                        position: 0,
+                        ..Default::default()
+                    },
+                    OfficialPlaySetMod {
+                        mod_id: ids[1].to_string(),
+                        enabled: false,
+                        position: 1,
+                        ..Default::default()
+                    },
+                    OfficialPlaySetMod {
+                        mod_id: ids[2].to_string(),
+                        enabled: false,
+                        position: 2,
+                        ..Default::default()
+                    },
+                ],
+            }],
+        };
+        let imported = playsets
+            .import_official_with_ids(&snapshot, "off-a", None, &HashMap::new())
+            .unwrap()
+            .unwrap();
+        let official_id = imported.playset.id.clone();
+        assert_eq!(imported.playset.mods[0].mod_id, ids[0]);
+
+        // A user-created local set that deliberately references an official id
+        // must never be rewritten by the repair pass.
+        let local = PlaySet {
+            id: "ps-local".to_string(),
+            game_id: "ck3".to_string(),
+            name: "Local".to_string(),
+            active: false,
+            mods: vec![PlaySetMod {
+                mod_id: ids[0].to_string(),
+                enabled: true,
+                position: 0,
+            }],
+            disabled_dlcs: Vec::new(),
+            updated_at: "1".to_string(),
+        };
+        playsets.save(&local).unwrap();
+
+        let mut mapping = HashMap::new();
+        mapping.insert(ids[0].to_string(), "mod/ugc_111.mod".to_string());
+        mapping.insert(ids[1].to_string(), "mod/ugc_222.mod".to_string());
+        let rewritten = playsets.repair_official_mod_ids("ck3", &mapping).unwrap();
+        assert_eq!(rewritten, 2);
+
+        let repaired = playsets.get("ck3", &official_id).unwrap().unwrap();
+        assert_eq!(repaired.name, "Official");
+        assert_eq!(repaired.mods.len(), 3);
+        assert_eq!(repaired.mods[0].mod_id, "mod/ugc_111.mod");
+        assert_eq!(repaired.mods[0].position, 0);
+        assert!(repaired.mods[0].enabled);
+        assert_eq!(repaired.mods[1].mod_id, "mod/ugc_222.mod");
+        assert_eq!(repaired.mods[1].position, 1);
+        assert!(!repaired.mods[1].enabled);
+        assert_eq!(repaired.mods[2].mod_id, ids[2]);
+        assert_eq!(repaired.mods[2].position, 2);
+        assert!(!repaired.mods[2].enabled);
+
+        let local_after = playsets.get("ck3", "ps-local").unwrap().unwrap();
+        assert_eq!(local_after.mods[0].mod_id, ids[0]);
+
+        // Idempotent: a second pass finds nothing left to rewrite.
+        assert_eq!(
+            playsets.repair_official_mod_ids("ck3", &mapping).unwrap(),
+            0
+        );
+        let again = playsets.get("ck3", &official_id).unwrap().unwrap();
+        assert_eq!(again.mods, repaired.mods);
+
+        // A target id that already exists is not overwritten into a duplicate.
+        let mut collision = HashMap::new();
+        collision.insert(ids[2].to_string(), "mod/ugc_111.mod".to_string());
+        assert_eq!(
+            playsets.repair_official_mod_ids("ck3", &collision).unwrap(),
+            0
+        );
+        let after_collision = playsets.get("ck3", &official_id).unwrap().unwrap();
+        assert_eq!(after_collision.mods[2].mod_id, ids[2]);
+        let _ = fs::remove_dir_all(&root);
+    }
 }

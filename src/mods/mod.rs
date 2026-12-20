@@ -5,6 +5,7 @@
 //! `ModEntry` rows, and reads enabled state from the game's active load file.
 
 pub mod descriptor;
+pub mod cities1;
 pub mod repair;
 pub mod sorting;
 
@@ -538,36 +539,183 @@ fn scan_workshop(game: &GameInstallation, drafts: &mut Vec<ModDraft>) {
     }
 }
 
+fn cs2_hidden_or_temporary(folder: &str) -> bool {
+    folder.starts_with('.')
+        || folder.starts_with('~')
+        || folder.starts_with('$')
+        || folder.ends_with(".tmp")
+        || folder.ends_with(".temp")
+        || folder.eq_ignore_ascii_case("downloading")
+}
+
+fn cs2_numeric_folder(folder: &str) -> Option<(&str, &str)> {
+    let mut parts = folder.split('_');
+    let source_id = parts.next()?;
+    let version = parts.next()?;
+    if parts.next().is_some() || !is_ascii_digits(source_id) || !is_ascii_digits(version) {
+        return None;
+    }
+    Some((source_id, version))
+}
+
+fn cs2_has_payload(path: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(path) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(_) => continue,
+        };
+        if !metadata.is_file() || metadata.len() == 0 {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with('.') {
+            continue;
+        }
+        let extension = Path::new(&name)
+            .extension()
+            .map(|value| value.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if matches!(
+            extension.as_str(),
+            "dll" | "so" | "bundle" | "pdb" | "pak" | "bin" | "json" | "txt" | "xml"
+        ) || matches!(extension.as_str(), "dat" | "cok" | "tor")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn cs2_cache_entries(pdx_root: &Path) -> Vec<Value> {
+    let Some(cache_path) = pdx_root.parent().map(|parent| parent.join("pdx_mods_cache.json"))
+    else {
+        return Vec::new();
+    };
+    let Ok(text) = fs_util::read_text(&cache_path) else {
+        return Vec::new();
+    };
+    let Ok(document) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    if let Some(items) = document.get("items").and_then(Value::as_array) {
+        return items.clone();
+    }
+    document.as_array().cloned().unwrap_or_default()
+}
+
+fn cs2_cache_entry<'a>(entries: &'a [Value], source_id: &str) -> Option<&'a Value> {
+    entries.iter().find(|item| {
+        item.get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id == source_id)
+            && item
+                .get("source")
+                .and_then(Value::as_str)
+                .is_none_or(|source| source.eq_ignore_ascii_case("pdx_mods"))
+    })
+}
+
+fn cs2_non_empty_field(entry: &Value, key: &str) -> Option<String> {
+    entry
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
 fn scan_cs2(game: &GameInstallation, drafts: &mut Vec<ModDraft>) {
     if !game.id.eq_ignore_ascii_case("cities_skylines_2") {
         return;
     }
     let pdx_root = game.mod_path.join("pdx_mods");
     if pdx_root.is_dir() {
-        for entry in fs_util::read_dir_sorted(&pdx_root) {
-            if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
-                continue;
-            }
-            let path = entry.path();
-            let folder = folder_name(&path);
-            let source_id = folder.split('_').next().unwrap_or(&folder).to_string();
-            let id = if is_ascii_digits(&source_id) {
-                format!("pdx:{source_id}")
-            } else {
-                format!("local:{}:{folder}", game.id)
-            };
-            let workshop_id = is_ascii_digits(&source_id).then_some(source_id);
-            drafts.push(ModDraft {
-                id,
-                name: folder,
-                path: Some(path),
-                workshop_id,
-                source: ModSource::Workshop,
-                unregistered: false,
-                warning: None,
-                ..ModDraft::default()
-            });
+        collect_cs2_cache_drafts(&game.id, &pdx_root, drafts);
+    }
+}
+
+fn collect_cs2_cache_drafts(game_id: &str, pdx_root: &Path, drafts: &mut Vec<ModDraft>) {
+    let cache = cs2_cache_entries(pdx_root);
+    for entry in fs_util::read_dir_sorted(&pdx_root) {
+        if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            continue;
         }
+        let path = entry.path();
+        let folder = folder_name(&path);
+        if cs2_hidden_or_temporary(&folder) {
+            continue;
+        }
+        let Some((source_id, folder_version)) = cs2_numeric_folder(&folder) else {
+            continue;
+        };
+        if !cs2_has_payload(&path) {
+            continue;
+        }
+        let metadata_path = path.join(".metadata").join("metadata.json");
+        let metadata = if metadata_path.is_file() {
+            parse_metadata_file(&metadata_path).ok()
+        } else {
+            None
+        };
+        // The user cache can lag behind the on-disk install. Only trust an
+        // entry when its version matches this numeric directory; otherwise
+        // keep the local copy discoverable and never relabel it from another
+        // version.
+        let cache_item = cs2_cache_entry(&cache, source_id).filter(|item| {
+            cs2_non_empty_field(item, "version").as_deref() == Some(folder_version)
+        });
+        let _ = game_id;
+        let display_name = cache_item
+            .and_then(|item| cs2_non_empty_field(item, "displayName"))
+            .or_else(|| metadata.as_ref().and_then(|data| data.name.clone()))
+            .unwrap_or_else(|| folder.clone());
+        let version = cache_item
+            .and_then(|item| cs2_non_empty_field(item, "version"))
+            .or_else(|| metadata.as_ref().and_then(|data| data.version.clone()))
+            .unwrap_or_else(|| folder_version.to_string());
+        let supported_version = cache_item
+            .and_then(|item| cs2_non_empty_field(item, "requiredGameVersion"))
+            .or_else(|| {
+                metadata
+                    .as_ref()
+                    .and_then(|data| data.supported_version.clone())
+            })
+            .unwrap_or_default();
+        let description = cache_item
+            .and_then(|item| cs2_non_empty_field(item, "shortDescription"))
+            .or_else(|| metadata.as_ref().and_then(|data| data.description.clone()))
+            .unwrap_or_default();
+        let thumbnail_path = find_thumbnail(
+            Some(&path),
+            None,
+            metadata.as_ref().and_then(|data| data.picture.as_deref()),
+        );
+        let warning = if cache_item.is_some() {
+            None
+        } else if cache.is_empty() {
+            Some("pdx_mods_cache.json 暂不可用，保留本地数字版本目录，显示目录名".to_string())
+        } else {
+            Some("pdx_mods_cache.json 未记录此目录版本，保留目录名与本地版本".to_string())
+        };
+        drafts.push(ModDraft {
+            id: format!("pdx:{source_id}"),
+            name: display_name,
+            version,
+            supported_version,
+            path: Some(path),
+            thumbnail_path,
+            workshop_id: Some(source_id.to_string()),
+            source: ModSource::Workshop,
+            description,
+            tags: Vec::new(),
+            unregistered: false,
+            warning,
+            has_registry_descriptor: false,
+            ..ModDraft::default()
+        });
     }
 }
 
@@ -854,6 +1002,9 @@ fn add_playlist_enabled_state(
 
 /// Scan all local mods for `game`, merging extra roots when supplied.
 pub fn scan_mods(game: &GameInstallation, extra_paths: &[PathBuf]) -> AppResult<Vec<ModEntry>> {
+    if cities1::is_cities1(game) {
+        return cities1::scan_mods(game, extra_paths);
+    }
     let mut drafts = Vec::new();
     if game.id.eq_ignore_ascii_case("cities_skylines_2") {
         scan_cs2(game, &mut drafts);
@@ -939,4 +1090,172 @@ pub fn duplicate_id_check(rows: &[ModEntry]) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod cs2_scan_tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
+
+    struct TempRoot {
+        path: PathBuf,
+    }
+
+    impl TempRoot {
+        fn new(label: &str) -> Self {
+            let sequence = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "pdxnext-cs2-{label}-{}-{sequence}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn write_file(path: &Path, bytes: &[u8]) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn cs2_scan_skips_downloading_incomplete_and_unlisted_directories() {
+        let temp = TempRoot::new("skip");
+        let mods = temp.path.join("pdx_mods");
+        write_file(&mods.join("75190_5/SchoolCapacityBalancer.dll"), b"compiled mod");
+        write_file(&mods.join("75190_5/.metadata/thumbnail.png"), b"png");
+        write_file(&mods.join(".downloading/78601_30/NoPollution.dll"), b"not visible");
+        write_file(&mods.join("95965_4/ZoneOrganizer.dll"), b"older version");
+        write_file(&mods.join("77777_1/Empty.dll"), b"");
+        write_file(&mods.join("88888_1/Unlisted.dll"), b"unlisted but present");
+        write_file(
+            &temp.path.join("pdx_mods_cache.json"),
+            &serde_json::to_vec(&json!({
+                "items": [
+                    {
+                        "source": "pdx_mods",
+                        "id": "75190",
+                        "version": "5",
+                        "displayName": "School Capacity Balancer",
+                        "requiredGameVersion": "1.3.5*",
+                        "shortDescription": "Adjust school capacity",
+                        "state": "published",
+                        "operatingSystem": "Windows"
+                    },
+                    {
+                        "source": "pdx_mods",
+                        "id": "78601",
+                        "version": "30",
+                        "displayName": "No Pollution"
+                    },
+                    {
+                        "source": "pdx_mods",
+                        "id": "95965",
+                        "version": "5",
+                        "displayName": "Zone Organizer"
+                    },
+                    {
+                        "source": "pdx_mods",
+                        "id": "77777",
+                        "version": "1",
+                        "displayName": "Empty payload"
+                    }
+                ],
+                "configVersion": 1
+            }))
+            .unwrap(),
+        );
+        let mut drafts = Vec::new();
+        collect_cs2_cache_drafts("cities_skylines_2", &mods, &mut drafts);
+        assert_eq!(drafts.len(), 3, "stale local copy and unlisted numeric directory must stay");
+        let draft = drafts
+            .iter()
+            .find(|draft| draft.id == "pdx:75190")
+            .expect("listed current directory");
+        assert_ne!(draft.name, ".downloading");
+        assert_ne!(draft.name, "75190_5");
+        assert_eq!(draft.name, "School Capacity Balancer");
+        assert_eq!(draft.version, "5");
+        assert_eq!(draft.supported_version, "1.3.5*");
+        assert_eq!(draft.description, "Adjust school capacity");
+        assert_eq!(draft.source, ModSource::Workshop);
+        assert_eq!(draft.workshop_id.as_deref(), Some("75190"));
+        assert!(draft.warning.is_none());
+        assert!(draft.thumbnail_path.as_ref().is_some_and(|path| path.is_file()));
+        assert_eq!(draft.path.as_deref(), Some(mods.join("75190_5").as_path()));
+        assert!(!drafts.iter().any(|draft| draft.path.as_ref().is_some_and(|p| p.to_string_lossy().contains(".downloading"))));
+        assert!(!drafts.iter().any(|draft| draft.id == "pdx:77777"));
+        let stale = drafts
+            .iter()
+            .find(|draft| draft.id == "pdx:95965")
+            .expect("older valid numeric copy remains discoverable");
+        assert_eq!(stale.name, "95965_4");
+        assert_eq!(stale.version, "4");
+        assert!(stale.warning.as_deref().is_some_and(|warning| warning.contains("未记录此目录版本")));
+        let unlisted = drafts
+            .iter()
+            .find(|draft| draft.id == "pdx:88888")
+            .expect("numeric directory survives a lagging cache");
+        assert_eq!(unlisted.name, "88888_1");
+        assert!(unlisted.warning.is_some());
+    }
+
+    #[test]
+    fn cs2_scan_keeps_valid_numeric_directory_when_cache_file_is_missing() {
+        let temp = TempRoot::new("no-cache");
+        let mods = temp.path.join("pdx_mods");
+        write_file(&mods.join("75684_2/DepotCapacityChanger.dll"), b"compiled");
+        let mut drafts = Vec::new();
+        collect_cs2_cache_drafts("cities_skylines_2", &mods, &mut drafts);
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].id, "pdx:75684");
+        assert_eq!(drafts[0].name, "75684_2");
+        assert_eq!(drafts[0].version, "2");
+        assert!(drafts[0].warning.as_deref().is_some_and(|warning| warning.contains("暂不可用")));
+    }
+    #[test]
+    fn cs2_scan_ignores_downloading_entries_with_a_payload_file() {
+        let temp = TempRoot::new("downloading");
+        let mods = temp.path.join("pdx_mods");
+        write_file(&mods.join(".downloading/78601_30/NoPollution.dll"), b"partial");
+        write_file(&mods.join("78601_30/NoPollution.dll"), b"complete");
+        write_file(
+            &temp.path.join("pdx_mods_cache.json"),
+            &serde_json::to_vec(&json!({
+                "items": [
+                    { "source": "pdx_mods", "id": "78601", "version": "30", "author": "Wayz" }
+                ]
+            }))
+            .unwrap(),
+        );
+        let mut drafts = Vec::new();
+        collect_cs2_cache_drafts("cities_skylines_2", &mods, &mut drafts);
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].path.as_deref(), Some(mods.join("78601_30").as_path()));
+    }
+    #[test]
+    fn cs2_numeric_directory_filter_rejects_hidden_and_malformed_names() {
+        assert_eq!(cs2_numeric_folder("75190_5"), Some(("75190", "5")));
+        assert_eq!(cs2_numeric_folder("75190_5_extra"), None);
+        assert_eq!(cs2_numeric_folder("75190"), None);
+        assert_eq!(cs2_numeric_folder("75190_v5"), None);
+        assert!(cs2_hidden_or_temporary(".downloading"));
+        assert!(cs2_hidden_or_temporary("download.tmp"));
+        assert!(!cs2_hidden_or_temporary("75190_5"));
+    }
 }

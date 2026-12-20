@@ -21,11 +21,13 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::{params, OptionalExtension};
 
+pub mod membership;
 pub mod mod_diff;
 
 pub use mod_diff::{
     diff_playset, matching_mods, ModDiffEntry, ModDiffOptions, ModDiffState, ModDiffSummary,
 };
+pub use membership::{stable_mod_key, AppendModsOutcome, PlaysetMembership};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaySetSnapshot {
@@ -71,6 +73,8 @@ pub struct OfficialImportSummary {
     pub activated: Option<String>,
     /// True when a previous run already finished (`ready` once).
     pub already_done: bool,
+    /// Official references rewritten to scanned library identities this run.
+    pub repaired: usize,
 }
 #[derive(Clone, Debug)]
 struct LoadedStore {
@@ -99,6 +103,141 @@ impl std::fmt::Debug for PlaySetService {
             .field("store_backed", &self.store.is_some())
             .finish()
     }
+}
+
+/// Normalize an official mod reference or filesystem path for identity
+/// comparison. Official data mixes `/`, `\`, case and trailing separators.
+fn official_identity_key(value: &str) -> String {
+    let mut key = value
+        .trim()
+        .trim_matches('"')
+        .replace('/', "\\")
+        .to_lowercase();
+    while key.len() > 3 && key.ends_with('\\') {
+        key.pop();
+    }
+    key
+}
+
+/// Lookup of the scanned library keyed by every identity an official
+/// `launcher-v2.sqlite` may reference: mod id, workshop id and on-disk path.
+struct OfficialLibraryIndex<'a> {
+    by_id: HashMap<String, &'a ModEntry>,
+    by_workshop: HashMap<String, &'a ModEntry>,
+    by_path: HashMap<String, &'a ModEntry>,
+}
+
+impl<'a> OfficialLibraryIndex<'a> {
+    fn build(library: &'a [ModEntry]) -> Self {
+        let mut index = Self {
+            by_id: HashMap::new(),
+            by_workshop: HashMap::new(),
+            by_path: HashMap::new(),
+        };
+        for entry in library {
+            let id_key = official_identity_key(&entry.id);
+            if !id_key.is_empty() {
+                index.by_id.entry(id_key.clone()).or_insert(entry);
+                if let Some(stripped) = id_key.strip_prefix("mod\\") {
+                    index.by_id.entry(stripped.to_string()).or_insert(entry);
+                    if let Some(stem) = stripped.strip_suffix(".mod") {
+                        index.by_id.entry(stem.to_string()).or_insert(entry);
+                    }
+                }
+            }
+            if let Some(workshop) = entry.workshop_id.as_deref() {
+                let digits = workshop.trim().to_lowercase();
+                if !digits.is_empty() {
+                    index.by_workshop.entry(digits.clone()).or_insert(entry);
+                    let trimmed = digits.trim_start_matches('0');
+                    if !trimmed.is_empty() && trimmed != digits {
+                        index.by_workshop.entry(trimmed.to_string()).or_insert(entry);
+                    }
+                }
+            }
+            for path in [entry.path.as_deref(), entry.archive_path.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                let key = official_identity_key(&path.to_string_lossy());
+                if !key.is_empty() {
+                    index.by_path.entry(key).or_insert(entry);
+                }
+            }
+        }
+        index
+    }
+
+    fn resolve(&self, item: &crate::store::official::OfficialPlaySetMod) -> Option<&'a ModEntry> {
+        let mut references = vec![official_identity_key(&item.mod_id)];
+        if let Some(registry_id) = item.registry_id.as_deref() {
+            references.push(official_identity_key(registry_id));
+        }
+        for reference in &references {
+            if reference.is_empty() {
+                continue;
+            }
+            if let Some(entry) = self.by_id.get(reference) {
+                return Some(*entry);
+            }
+            if reference.chars().all(|ch| ch.is_ascii_digit()) {
+                if let Some(entry) = self.by_workshop.get(reference) {
+                    return Some(*entry);
+                }
+            }
+        }
+        if let Some(steam_id) = item.steam_id.as_deref() {
+            let key = steam_id.trim().to_lowercase();
+            if let Some(entry) = self.by_workshop.get(&key) {
+                return Some(*entry);
+            }
+        }
+        for value in [item.dir_path.as_deref(), item.archive_path.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            let key = official_identity_key(value);
+            if key.is_empty() {
+                continue;
+            }
+            if let Some(entry) = self.by_path.get(&key) {
+                return Some(*entry);
+            }
+            if let Some(folder) = key.rsplit('\\').next() {
+                if !folder.is_empty() && folder.chars().all(|ch| ch.is_ascii_digit()) {
+                    if let Some(entry) = self.by_workshop.get(folder) {
+                        return Some(*entry);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Translate official mod references (usually bare registry UUIDs) into the
+/// identities of the same installed copies in the scanned library. Only
+/// unambiguous links are returned; unresolved references keep their official
+/// id so no member is ever dropped.
+pub fn resolve_official_mod_ids(
+    snapshot: &crate::store::official::OfficialSnapshot,
+    library: &[ModEntry],
+) -> HashMap<String, String> {
+    let index = OfficialLibraryIndex::build(library);
+    let mut mapping = HashMap::new();
+    for playset in &snapshot.playsets {
+        for item in &playset.mods {
+            if mapping.contains_key(&item.mod_id) {
+                continue;
+            }
+            if let Some(entry) = index.resolve(item) {
+                if !item.mod_id.eq_ignore_ascii_case(&entry.id) {
+                    mapping.insert(item.mod_id.clone(), entry.id.clone());
+                }
+            }
+        }
+    }
+    mapping
 }
 
 impl PlaySetService {
@@ -146,6 +285,12 @@ impl PlaySetService {
     /// Whether this service reads and writes the shared SQLite store.
     pub fn is_store_backed(&self) -> bool {
         self.store.is_some()
+    }
+
+    /// Shared document repository for launch-session records when this
+    /// service is backed by the application store.
+    pub fn document_repo(&self) -> Option<crate::store::DocumentRepo> {
+        self.store.as_ref().map(|store| store.repos().documents)
     }
 
     pub fn data_root(&self) -> &Path {
@@ -886,6 +1031,9 @@ impl PlaySetService {
         game: &GameInstallation,
         mods: &[ModEntry],
     ) -> AppResult<PlaySet> {
+        if crate::mods::cities1::is_cities1(game) {
+            return self.activate_cities1(id, game, mods);
+        }
         if !game.capabilities.playsets {
             return Err(AppError::new(
                 ErrorKind::Unsupported,
@@ -914,6 +1062,7 @@ impl PlaySetService {
             .cloned();
         let load_path = loadfile::load_file_path(game);
         let previous_document = loadfile::read_load_file(&load_path).ok();
+        let safe_recovery = loadfile::needs_safe_recovery(&load_path)?;
         if self.store.is_some() && self.load_store()?.revision != loaded.revision {
             return Err(AppError::new(
                 ErrorKind::Conflict,
@@ -923,7 +1072,18 @@ impl PlaySetService {
         let mut candidate = loaded.playsets[index].clone();
         candidate.active = true;
         candidate.updated_at = fs_util::now_iso();
-        loadfile::apply_playset(game, &candidate, mods)?;
+        let report = loadfile::apply_playset_with_report(game, &candidate, mods)?;
+        let expected_revision = report.preview.revision.as_deref();
+        let read_back = fs_util::file_revision(&load_path).ok();
+        if loadfile::needs_safe_recovery(&load_path)?
+            || expected_revision.is_none()
+            || read_back.as_deref() != expected_revision
+        {
+            return Err(AppError::new(
+                ErrorKind::Conflict,
+                "加载文件写入后立即被外部程序改写，请重试",
+            ));
+        }
         let mut playsets = loaded.playsets.clone();
         for playset in playsets.iter_mut() {
             if playset.game_id.eq_ignore_ascii_case(&game.id) {
@@ -939,6 +1099,8 @@ impl PlaySetService {
         if let Err(error) = self.write_store(&loaded, &playsets) {
             if let Some(previous) = previous_active.as_ref() {
                 let _ = loadfile::apply_playset(game, previous, mods);
+            } else if safe_recovery {
+                let _ = fs::remove_file(&load_path);
             } else if let Some(document) = previous_document
                 .as_ref()
                 .filter(|document| document.exists)
@@ -960,6 +1122,18 @@ impl PlaySetService {
         game: &GameInstallation,
         mods: &[ModEntry],
     ) -> AppResult<LoadFilePreview> {
+        if crate::mods::cities1::is_cities1(game) {
+            let active = self
+                .get_active_for_game(&game.id)?
+                .ok_or_else(|| AppError::new(ErrorKind::NotFound, "当前游戏没有激活的播放集"))?;
+            return crate::mods::cities1::apply_playset_verified(
+                game,
+                &active,
+                mods,
+                self.data_root(),
+            )
+            .map(|report| report.preview);
+        }
         if !game.capabilities.playsets {
             return Err(AppError::new(
                 ErrorKind::Unsupported,
@@ -969,7 +1143,83 @@ impl PlaySetService {
         let active = self
             .get_active_for_game(&game.id)?
             .ok_or_else(|| AppError::new(ErrorKind::NotFound, "当前游戏没有激活的播放集"))?;
-        loadfile::apply_playset(game, &active, mods)
+        loadfile::apply_playset_verified(game, &active, mods).map(|report| report.preview)
+    }
+
+    fn activate_cities1(
+        &self,
+        id: &str,
+        game: &GameInstallation,
+        mods: &[ModEntry],
+    ) -> AppResult<PlaySet> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| AppError::new(ErrorKind::Io, "播放集锁已损坏"))?;
+        let loaded = self.load_store()?;
+        let index = find_index(&loaded.playsets, id)?;
+        if !loaded.playsets[index]
+            .game_id
+            .eq_ignore_ascii_case(&game.id)
+        {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                "播放集不属于当前游戏",
+            ));
+        }
+        if self.store.is_some() && self.load_store()?.revision != loaded.revision {
+            return Err(AppError::new(
+                ErrorKind::Conflict,
+                "播放集数据已被其他程序修改，请重新加载",
+            ));
+        }
+        let mut candidate = loaded.playsets[index].clone();
+        candidate.active = true;
+        candidate.updated_at = fs_util::now_iso();
+        let receipt = crate::mods::cities1::apply_playset(
+            game,
+            &candidate,
+            mods,
+            self.data_root(),
+        )?;
+        let on_disk = fs_util::file_revision(&receipt.preview.path)?;
+        if receipt.preview.revision.as_deref() != Some(on_disk.as_str()) {
+            if let Some(backup) = receipt.backup.as_deref() {
+                crate::mods::cities1::restore_backup(game, backup, self.data_root())?;
+            }
+            return Err(AppError::new(
+                ErrorKind::Conflict,
+                "一代配置写入后立即被外部程序改写，已恢复原字节",
+            ));
+        }
+        let mut playsets = loaded.playsets.clone();
+        for playset in playsets.iter_mut() {
+            if playset.game_id.eq_ignore_ascii_case(&game.id) {
+                playset.active = playset.id == candidate.id;
+                if playset.id == candidate.id {
+                    playset.updated_at = candidate.updated_at.clone();
+                }
+            }
+        }
+        if let Err(error) = self.write_store(&loaded, &playsets) {
+            if receipt.changed {
+                if let Some(backup) = receipt.backup.as_deref() {
+                    if let Err(rollback) =
+                        crate::mods::cities1::restore_backup(game, backup, self.data_root())
+                    {
+                        return Err(AppError::new(
+                            error.kind,
+                            format!(
+                                "{}；一代配置回滚失败: {}；原件备份: {}",
+                                error.message, rollback.message, backup.display()
+                            ),
+                        ));
+                    }
+                }
+            }
+            return Err(error);
+        }
+        Ok(candidate)
     }
 
     /// Import the official launcher's playsets into the local store exactly
@@ -985,6 +1235,11 @@ impl PlaySetService {
     /// marker unset so a later ready read can still import (never a false
     /// "complete"). Only when the game has no active local playset does the
     /// official active set become active locally.
+    ///
+    /// Official references are stored with the identity of the installed copy
+    /// found by the library scan; anything unresolved keeps its official id.
+    /// Sets imported before that translation existed are repaired in place
+    /// once, without re-importing or touching order, flags or local additions.
     pub fn import_official_once(
         &self,
         game: &GameInstallation,
@@ -994,16 +1249,57 @@ impl PlaySetService {
             return Ok(OfficialImportSummary::default());
         };
         let marker_key = format!("playset_official_import:{}", game.id);
+        let repair_key = format!("playset_official_id_repair:v1:{}", game.id);
         // A marker means a previous run finished. A transient read error
         // falls through to a (harmless, idempotent) re-import rather than
         // surfacing an error on a page refresh.
-        if matches!(self.meta_get(&marker_key), Ok(Some(_))) {
+        let imported_before = matches!(self.meta_get(&marker_key), Ok(Some(_)));
+        let repaired_before = matches!(self.meta_get(&repair_key), Ok(Some(_)));
+        if imported_before && repaired_before {
             return Ok(OfficialImportSummary {
                 status: "done".to_string(),
                 already_done: true,
                 ..Default::default()
             });
         }
+
+        if imported_before {
+            // Older imports kept the bare official UUID. Repair them once, in
+            // place, as soon as the official database can be read again.
+            let Ok(snapshot) =
+                crate::store::official::OfficialDb::for_game_data_dir(&game.user_data_dir)
+                    .snapshot(&game.id)
+            else {
+                return Ok(OfficialImportSummary {
+                    status: "done".to_string(),
+                    already_done: true,
+                    ..Default::default()
+                });
+            };
+            if !snapshot.status.is_ready() {
+                return Ok(OfficialImportSummary {
+                    status: "done".to_string(),
+                    already_done: true,
+                    ..Default::default()
+                });
+            }
+            let repaired = self.repair_imported_official_ids(game, &snapshot);
+            self.meta_put(
+                &repair_key,
+                &serde_json::json!({
+                    "at": crate::store::now_ms(),
+                    "repaired": repaired,
+                })
+                .to_string(),
+            )?;
+            return Ok(OfficialImportSummary {
+                status: "done".to_string(),
+                already_done: true,
+                repaired,
+                ..Default::default()
+            });
+        }
+
         let snapshot =
             crate::store::official::OfficialDb::for_game_data_dir(&game.user_data_dir)
                 .snapshot(&game.id)?;
@@ -1014,6 +1310,9 @@ impl PlaySetService {
                 ..Default::default()
             });
         }
+
+        let library = mods::scan_mods(game, &[]).unwrap_or_default();
+        let mapping = resolve_official_mod_ids(&snapshot, &library);
 
         let repo = store.repos().playsets;
         let existing = repo.list(&game.id)?;
@@ -1028,7 +1327,9 @@ impl PlaySetService {
             // target for the official active set below.
             let name_taken = names.contains(&official.name.to_ascii_lowercase());
             if !name_taken {
-                if let Some(result) = repo.import_official(&snapshot, &official.id, None)? {
+                if let Some(result) =
+                    repo.import_official_with_ids(&snapshot, &official.id, None, &mapping)?
+                {
                     if result.outcome == crate::store::OfficialImportOutcome::Imported {
                         imported += 1;
                         names.insert(official.name.to_ascii_lowercase());
@@ -1040,6 +1341,10 @@ impl PlaySetService {
             }
             skipped += 1;
         }
+
+        // Covers sets copied by an interrupted earlier run before the marker
+        // was written: only their member identities change.
+        let repaired = repo.repair_official_mod_ids(&game.id, &mapping)?;
 
         let mut activated = None;
         if repo.active(&game.id)?.is_none() {
@@ -1068,6 +1373,7 @@ impl PlaySetService {
             skipped,
             activated: activated.clone(),
             already_done: false,
+            repaired,
         };
         self.meta_put(
             &marker_key,
@@ -1076,10 +1382,44 @@ impl PlaySetService {
                 "imported": imported,
                 "skipped": skipped,
                 "activated": activated,
+                "repaired": repaired,
+            })
+            .to_string(),
+        )?;
+        self.meta_put(
+            &repair_key,
+            &serde_json::json!({
+                "at": crate::store::now_ms(),
+                "repaired": repaired,
             })
             .to_string(),
         )?;
         Ok(summary)
+    }
+
+    /// Resolve official UUID references in already imported sets and rewrite
+    /// only `playset_mods.mod_id`. Order, enabled flags, local additions and
+    /// playset metadata stay untouched; the rewrite is idempotent.
+    fn repair_imported_official_ids(
+        &self,
+        game: &GameInstallation,
+        snapshot: &crate::store::official::OfficialSnapshot,
+    ) -> usize {
+        let Some(store) = self.store.as_ref() else {
+            return 0;
+        };
+        let Ok(library) = mods::scan_mods(game, &[]) else {
+            return 0;
+        };
+        let mapping = resolve_official_mod_ids(snapshot, &library);
+        if mapping.is_empty() {
+            return 0;
+        }
+        store
+            .repos()
+            .playsets
+            .repair_official_mod_ids(&game.id, &mapping)
+            .unwrap_or(0)
     }
 
     /// Clear the active local playset for a game, honouring a deliberate

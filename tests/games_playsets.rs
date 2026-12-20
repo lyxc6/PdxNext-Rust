@@ -4,6 +4,8 @@ use pdxnext_rust::contracts::{
 use pdxnext_rust::games;
 use pdxnext_rust::games::loadfile::{self, LoadFileKind};
 use pdxnext_rust::launch;
+use pdxnext_rust::launch::session::{self, ApplyMode, SessionOutcome, SessionState};
+use pdxnext_rust::store::Store;
 use pdxnext_rust::mods::{self, AutoSortMode};
 use pdxnext_rust::playsets::PlaySetService;
 use serde_json::{json, Value};
@@ -147,7 +149,8 @@ fn launcher_settings_probe_expands_paths_and_canonicalizes_aliases() {
     assert_eq!(game.raw_game_id, "cities_v2");
     assert_eq!(game.support, SupportLevel::LaunchOnly);
     assert!(game.capabilities.launch);
-    assert!(!game.capabilities.playsets);
+    assert!(game.capabilities.playsets);
+    assert!(game.capabilities.mod_library);
     assert_eq!(game.format_version, "1.1");
     assert_eq!(game.exe_path, exe);
     assert_eq!(game.mod_path, user_dir.join("mods"));
@@ -308,43 +311,25 @@ fn loadfile_v0_preserves_unknown_keys_and_writes_compact_atomic_json() {
 }
 
 #[test]
-fn launch_only_game_refuses_playset_activation_without_touching_load_file() {
-    let temp = TempDir::new("launch-only-write-guard");
+fn cities1_playsets_use_cgsf_and_not_pdx_content_load() {
+    let temp = TempDir::new("cities1-playset");
     let game = fixture_game(temp.path(), "cities_skylines", "1", Path::new("unused.exe"));
-    assert!(!game.capabilities.playsets);
+    assert!(game.capabilities.playsets);
     let config = loadfile::load_file_path(&game);
-    let original = br#"{"enabledUGC":[{"path":"keep-me"}],"enabledMods":[],"disabledDLC":[]}"#;
-    write(&config, original);
+    let legacy = br#"{"enabledUGC":[{"path":"keep-me"}],"enabledMods":[],"disabledDLC":[]}"#;
+    write(&config, legacy);
     let mod_entry = fixture_mod("pdx:1", "One", Some(temp.path()), None);
     let playset = pdxnext_rust::contracts::PlaySet {
-        id: "ps".into(),
-        game_id: "cities_skylines".into(),
-        name: "Launch only".into(),
-        active: true,
-        mods: vec![PlaySetMod {
-            mod_id: "pdx:1".into(),
-            enabled: true,
-            position: 0,
-        }],
-        disabled_dlcs: Vec::new(),
-        updated_at: "2026-01-01T00:00:00Z".into(),
+        id: "ps".into(), game_id: "cities_skylines".into(), name: "CGSF".into(), active: true,
+        mods: vec![PlaySetMod { mod_id: "pdx:1".into(), enabled: true, position: 0 }],
+        disabled_dlcs: Vec::new(), updated_at: "2026-01-01T00:00:00Z".into(),
     };
-    let direct = loadfile::apply_playset(&game, &playset, &[mod_entry.clone()]).unwrap_err();
-    assert_eq!(direct.kind, ErrorKind::Unsupported);
-    assert_eq!(fs::read(&config).unwrap(), original);
-
-    let service = PlaySetService::new(temp.path().join("data-root"));
-    let created = service.create("cities_skylines", "Launch only").unwrap();
-    let activation = service
-        .activate(&created.id, &game, &[mod_entry])
-        .unwrap_err();
-    assert_eq!(activation.kind, ErrorKind::Unsupported);
-    assert_eq!(fs::read(&config).unwrap(), original);
-    assert!(!service
-        .list_for_game("cities_skylines")
-        .unwrap()
-        .iter()
-        .any(|item| item.active));
+    let report = loadfile::apply_playset_with_report(&game, &playset, &[mod_entry.clone()]).unwrap();
+    assert_eq!(report.preview.format, "cities_skylines_cgsf");
+    assert_eq!(fs::read(&config).unwrap(), legacy);
+    assert!(!loadfile::load_file_path(&game).file_name().unwrap().eq("dlc_load.json"));
+    let created = PlaySetService::new(temp.path().join("data-root")).create("cities_skylines", "CGSF").unwrap();
+    assert_eq!(created.game_id, "cities_skylines");
 }
 
 #[test]
@@ -958,4 +943,220 @@ fn launch_plan_validates_and_spawns_harmless_helper_detached() {
         .iter()
         .any(|line| line.contains("active_playset=aligned")));
     assert!(loadfile::load_file_path(&game).is_file());
+}
+
+#[test]
+fn sync_active_reports_missing_mods_and_preserves_other_load_file_keys() {
+    let temp = TempDir::new("playset-sync-missing");
+    let game = fixture_game(temp.path(), "hoi4", "0", &temp.path().join("game.exe"));
+    let path = loadfile::load_file_path(&game);
+    write(&path, r#"{"enabled_mods":["mod/ugc_old.mod"],"disabled_dlcs":[],"unrelated":"keep"}"#);
+
+    let service = PlaySetService::new(temp.path());
+    let set = service.create("hoi4", "Sync Set").unwrap();
+    let set = service
+        .add_mods(&set.id, &["mod/present.mod".to_string(), "mod/absent.mod".to_string()])
+        .unwrap();
+    service.activate(&set.id, &game, &[]).unwrap();
+    let present = fixture_mod("mod/present.mod", "Present", Some(&temp.path().join("mod/present")), None);
+    let preview = service.sync_active(&game, &[present]).unwrap();
+
+    let raw: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(raw["enabled_mods"], serde_json::json!(["mod/present.mod"]));
+    assert_eq!(raw["unrelated"], serde_json::json!("keep"));
+    assert_eq!(preview.path, path);
+}
+
+#[test]
+fn import_reports_missing_mods_in_share_file_order() {
+    let temp = TempDir::new("playset-import-missing-order");
+    let service = PlaySetService::new(temp.path());
+    let source = temp.path().join("shared.json");
+    write(&source, r#"{"game":"hoi4","name":"Shared","mods":[{"displayName":"One","enabled":true,"position":0,"steamId":"111"},{"displayName":"Two","enabled":true,"position":1,"steamId":"222"},{"displayName":"Three","enabled":false,"position":2,"steamId":"333"}]}"#);
+
+    let result = service.import(&source, &[], None).unwrap();
+    assert_eq!(result.missing.len(), 3);
+    assert_eq!(result.missing[0].display_name, "One");
+    assert_eq!(result.missing[0].steam_id.as_deref(), Some("111"));
+    assert_eq!(result.missing[2].display_name, "Three");
+    assert_eq!(result.missing[2].steam_id.as_deref(), Some("333"));
+}
+
+#[test]
+fn launch_session_spawn_failure_restores_previous_load_file() {
+    let temp = TempDir::new("launch-spawn-failure");
+    let invalid_exe = temp.path().join("not-an-executable.exe");
+    write(&invalid_exe, b"this is not a valid executable");
+    let game = fixture_game(temp.path(), "hoi4", "0", &invalid_exe);
+    let config = loadfile::load_file_path(&game);
+    let data_root = temp.path().join("app-data");
+    let store = Store::open(&data_root).unwrap();
+    let service = PlaySetService::from_store(data_root.clone(), store.clone());
+    let repo = store.repos().documents;
+    let playset = service.create("hoi4", "Spawn Failure").unwrap();
+    service.add_mod(&playset.id, "mod/absent.mod").unwrap();
+    service.activate(&playset.id, &game, &[]).unwrap();
+    // A previous launch left content that differs from what this playset will
+    // write: the pre-launch bytes are the rollback baseline.
+    let original = r#"{"enabled_mods":["mod/keep.mod"],"disabled_dlcs":["dlc/x"],"sentinel":7}"#;
+    write(&config, original);
+
+    let plan = launch::build_plan(&game, &[], false).unwrap();
+    assert_eq!(plan.executable, invalid_exe);
+    let error = launch::launch_with_session(
+        &game,
+        &service,
+        &[],
+        &[],
+        false,
+        &data_root,
+        &repo,
+        ApplyMode::Persistent,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Io);
+    // Even under Persistent the failed spawn must restore the bytes that
+    // were on disk before this launch wrote its own alignment.
+    assert_eq!(fs::read(&config).unwrap(), original.as_bytes());
+    assert!(session::pending(&repo, "hoi4").unwrap().is_none());
+}
+
+#[test]
+fn restart_recovers_prepared_launch_session_once() {
+    let temp = TempDir::new("launch-restart-prepared");
+    let game = fixture_game(temp.path(), "hoi4", "0", Path::new("unused.exe"));
+    let config = loadfile::load_file_path(&game);
+    let data_root = temp.path().join("app-data");
+    let store = Store::open(&data_root).unwrap();
+    let service = PlaySetService::from_store(data_root.clone(), store.clone());
+    let repo = store.repos().documents;
+    let playset = service.create("hoi4", "Prepared").unwrap();
+    service.add_mod(&playset.id, "mod/absent.mod").unwrap();
+    service.activate(&playset.id, &game, &[]).unwrap();
+    // Different enabled mods so the upcoming alignment really changes bytes.
+    let original = br#"{"enabled_mods":["mod/old.mod"],"disabled_dlcs":[],"sentinel":"keep"}"#;
+    write(&config, original);
+    // Simulate a crash right after alignment: a Prepared session exists but
+    // no process was ever recorded.
+    let prepared_pending =
+        session::prepare_at(config.clone(), "hoi4", &data_root, ApplyMode::Manual).unwrap();
+    let preview = service.sync_active(&game, &[]).unwrap();
+    let expected = preview.revision.clone().unwrap();
+    let prepared = session::confirm(&repo, prepared_pending, &expected).unwrap();
+    assert_eq!(prepared.state, SessionState::Prepared);
+
+    // "Restart": reopen the same data root and recover with a dead process.
+    let reopened_store = Store::open(&data_root).unwrap();
+    let reopened_repo = reopened_store.repos().documents;
+    let stored = session::pending(&reopened_repo, "hoi4").unwrap().unwrap();
+    assert_eq!(stored.state, SessionState::Prepared);
+    let outcomes = session::recover_all(&reopened_repo, |_| false).unwrap();
+    assert_eq!(outcomes, vec![("hoi4".to_string(), SessionOutcome::Restored)]);
+    assert_eq!(fs::read(&config).unwrap(), original.as_slice());
+    assert!(session::pending(&reopened_repo, "hoi4").unwrap().is_none());
+    // A second restart does not restore again.
+    assert!(session::recover_all(&reopened_repo, |_| false).unwrap().is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn align_and_launch_records_session_and_keeps_aligned_config_after_exit() {
+    let temp = TempDir::new("launch-entry-session");
+    let cmd = PathBuf::from(
+        std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()),
+    );
+    if !cmd.is_file() {
+        return;
+    }
+    let game = fixture_game(temp.path(), "hoi4", "0", &cmd);
+    let config = loadfile::load_file_path(&game);
+    let mod_dir = game.mod_path.join("a_dir");
+    write(mod_dir.join("common/a.txt"), b"a");
+    write(
+        game.mod_path.join("a.mod"),
+        format!("name=\"A\"\npath=\"{}\"\n", mod_dir.to_string_lossy()),
+    );
+    let rows = mods::scan_mods(&game, &[]).unwrap();
+    let data_root = temp.path().join("app-data");
+    let store = Store::open(&data_root).unwrap();
+    let service = PlaySetService::from_store(data_root.clone(), store.clone());
+    let repo = store.repos().documents;
+    let playset = service.create("hoi4", "Entry Session").unwrap();
+    service.add_mod(&playset.id, "mod/a.mod").unwrap();
+    service.activate(&playset.id, &game, &rows).unwrap();
+    // Drift the load file away from the active playset before launching.
+    let pre_launch = r#"{"enabled_mods":[],"disabled_dlcs":[]}"#;
+    write(&config, pre_launch);
+
+    // The executable itself is cmd; these arguments run the harmless ping helper.
+    let extra = vec![
+        "/C".to_string(),
+        "ping".to_string(),
+        "-n".to_string(),
+        "1".to_string(),
+        "127.0.0.1".to_string(),
+    ];
+    let outcome = launch::align_and_launch(&game, &service, &rows, &extra, false).unwrap();
+    assert!(outcome.pid > 0);
+    let stored = session::pending(&repo, "hoi4").unwrap().unwrap();
+    assert_eq!(stored.state, SessionState::Running);
+    assert_eq!(stored.pid, Some(outcome.pid));
+    let raw: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    assert_eq!(raw["enabled_mods"], json!(["mod/a.mod"]));
+    // After the game exits the previous load configuration is restored.
+    let outcomes = session::recover_all(&repo, |_| false).unwrap();
+    assert_eq!(outcomes, vec![("hoi4".to_string(), SessionOutcome::Restored)]);
+    assert!(session::pending(&repo, "hoi4").unwrap().is_none());
+    assert_eq!(fs::read(&config).unwrap(), pre_launch.as_bytes());
+}
+
+#[cfg(windows)]
+#[test]
+fn external_rewrite_after_exit_is_not_overwritten_by_launch_session() {
+    let temp = TempDir::new("launch-external-rewrite");
+    let cmd = PathBuf::from(
+        std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()),
+    );
+    if !cmd.is_file() {
+        return;
+    }
+    let game = fixture_game(temp.path(), "hoi4", "0", &cmd);
+    let config = loadfile::load_file_path(&game);
+    let data_root = temp.path().join("app-data");
+    let store = Store::open(&data_root).unwrap();
+    let service = PlaySetService::from_store(data_root.clone(), store.clone());
+    let repo = store.repos().documents;
+    let playset = service.create("hoi4", "Rewrite").unwrap();
+    service.add_mod(&playset.id, "mod/absent.mod").unwrap();
+    service.activate(&playset.id, &game, &[]).unwrap();
+    write(&config, r#"{"enabled_mods":[],"disabled_dlcs":[]}"#);
+    let extra = vec![
+        "/C".to_string(),
+        "ping".to_string(),
+        "-n".to_string(),
+        "1".to_string(),
+        "127.0.0.1".to_string(),
+    ];
+    let (_plan, outcome, stored) = launch::launch_with_session(
+        &game,
+        &service,
+        &[],
+        &extra,
+        false,
+        &data_root,
+        &repo,
+        ApplyMode::Manual,
+    )
+    .unwrap();
+    assert!(outcome.pid > 0);
+    assert!(stored.is_some());
+    // The game exited; another launcher rewrote the load file meanwhile.
+    let external = br#"{"enabled_mods":["mod/official.mod"],"official":true}"#;
+    write(&config, external);
+    let outcomes = session::recover_all(&repo, |_| false).unwrap();
+    assert!(matches!(
+        outcomes.as_slice(),
+        [(gid, SessionOutcome::Conflict { .. })] if gid == "hoi4"
+    ));
+    assert_eq!(fs::read(&config).unwrap(), external.as_slice());
 }
