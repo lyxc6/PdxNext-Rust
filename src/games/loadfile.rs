@@ -256,6 +256,26 @@ pub fn read_file_preview(path: &Path) -> AppResult<LoadFilePreview> {
     Ok(preview_from_document(&document))
 }
 
+/// Read the state file a game actually consumes. Cities: Skylines 1 uses the
+/// native CGSF plugin flags, not `content_load.json` or `dlc_load.json`.
+pub fn state_path_for(game: &GameInstallation) -> PathBuf {
+    if crate::mods::cities1::is_cities1(game) {
+        crate::mods::cities1::state_path(game)
+    } else {
+        load_file_path(game)
+    }
+}
+
+pub fn state_preview(game: &GameInstallation) -> AppResult<Option<LoadFilePreview>> {
+    if crate::mods::cities1::is_cities1(game) {
+        return crate::mods::cities1::read_state_preview(game).map(Some);
+    }
+    if !game.capabilities.playsets {
+        return Ok(None);
+    }
+    load_file_preview(game).map(Some)
+}
+
 pub fn validate_load_file(path: &Path) -> AppResult<LoadFilePreview> {
     read_file_preview(path)
 }
@@ -266,6 +286,16 @@ fn preview_from_document(document: &LoadFileContent) -> LoadFilePreview {
         format: document.kind.format_label().to_string(),
         content: document.content.clone(),
         revision: document.revision.clone(),
+    }
+}
+
+/// Whether the file currently on disk leaves the active playset unreadable
+/// (missing or invalid). A safe activation can recreate such a file, while
+/// a healthy file must never be silently replaced.
+pub fn needs_safe_recovery(path: &Path) -> AppResult<bool> {
+    match read_load_file(path) {
+        Ok(document) => Ok(!document.exists),
+        Err(_) => Ok(true),
     }
 }
 
@@ -405,6 +435,14 @@ pub fn apply_playset_with_report(
     playset: &PlaySet,
     mods: &[ModEntry],
 ) -> AppResult<LoadFileWriteReport> {
+    if crate::mods::cities1::is_cities1(game) {
+        return crate::mods::cities1::apply_playset_report(
+            game,
+            playset,
+            mods,
+            &crate::platform::paths::data_root(),
+        );
+    }
     if !game.capabilities.playsets {
         return Err(AppError::new(
             ErrorKind::Unsupported,
@@ -1029,4 +1067,36 @@ pub fn validate_mod_path(path: &Path) -> AppResult<()> {
         ));
     }
     Ok(())
+}
+
+/// Materialize the playset and immediately re-read the file revision. A
+/// missing or externally replaced file is reported as a conflict so callers
+/// never launch on unverified configuration.
+pub fn apply_playset_verified(
+    game: &GameInstallation,
+    playset: &PlaySet,
+    mods: &[ModEntry],
+) -> AppResult<LoadFileWriteReport> {
+    if crate::mods::cities1::is_cities1(game) {
+        return crate::mods::cities1::apply_playset_verified(
+            game,
+            playset,
+            mods,
+            &crate::platform::paths::data_root(),
+        );
+    }
+    let report = apply_playset_with_report(game, playset, mods)?;
+    let on_disk = fs_revision(&report.preview.path)?;
+    let expected = report.preview.revision.as_deref();
+    if expected.is_none() || expected != Some(on_disk.as_str()) {
+        return Err(AppError::new(
+            ErrorKind::Conflict,
+            format!(
+                "加载文件回读与写入内容不一致: {} (expected {:?}, got {on_disk})",
+                report.preview.path.display(),
+                expected
+            ),
+        ));
+    }
+    Ok(report)
 }

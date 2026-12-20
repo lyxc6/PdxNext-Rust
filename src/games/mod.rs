@@ -8,6 +8,7 @@
 
 pub mod fs_util;
 pub mod loadfile;
+pub mod cities1_support;
 
 use crate::contracts::{
     AppError, AppResult, Capabilities, ErrorKind, GameInstallation, SupportLevel,
@@ -144,6 +145,8 @@ pub fn known_support(game_id: &str) -> SupportLevel {
         .any(|candidate| candidate.eq_ignore_ascii_case(&canonical))
     {
         SupportLevel::Full
+    } else if crate::mods::cities1::is_supported_id(&canonical) {
+        SupportLevel::LaunchOnly
     } else {
         SupportLevel::Unsupported
     }
@@ -879,6 +882,12 @@ pub fn discover_games() -> AppResult<Vec<GameInstallation>> {
                     found.push(game);
                 }
             }
+        }
+    }
+
+    if let Some(cities1) = cities1_support::discover() {
+        if seen_game_ids.insert(cities1.id.to_ascii_lowercase()) {
+            found.push(cities1);
         }
     }
 

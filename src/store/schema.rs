@@ -4,7 +4,7 @@ use super::error::StoreError;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
 /// Current schema version stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 /// Bring the database to [`SCHEMA_VERSION`].
 ///
@@ -41,6 +41,9 @@ pub fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     }
     if current < 8 {
         v8(&transaction)?;
+    }
+    if current < 9 {
+        v9(&transaction)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -379,6 +382,12 @@ fn v8(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// v9: persistent crash-analysis index of Mod files and script definitions.
+fn v9(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+    transaction.execute_batch(crate::store::repo::CRASH_INDEX_SCHEMA_SQL)?;
+    Ok(())
+}
+
 fn v1(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     transaction.execute_batch(
         r#"
@@ -697,4 +706,54 @@ fn v1(transaction: &Transaction<'_>) -> Result<(), StoreError> {
         "#,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v9_creates_crash_index_schema_on_new_and_upgraded_databases() {
+        let mut connection = Connection::open_in_memory().expect("open in-memory database");
+        migrate(&mut connection).expect("migrate a fresh database");
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("read user_version");
+        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(SCHEMA_VERSION, 9);
+
+        let object_count = |connection: &Connection, kind: &str, name: &str| -> i64 {
+            connection
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = ?1 AND name = ?2",
+                    [kind, name],
+                    |row| row.get(0),
+                )
+                .expect("inspect sqlite_master")
+        };
+        for table in ["crash_index_games", "crash_index_files"] {
+            assert_eq!(object_count(&connection, "table", table), 1, "missing {table}");
+        }
+        for index in ["ix_crash_index_files_path", "ix_crash_index_files_fingerprint"] {
+            assert_eq!(object_count(&connection, "index", index), 1, "missing {index}");
+        }
+
+        // Simulate an existing v8 database: drop only the v9 objects, rewind
+        // the version, then migrate in place.
+        connection
+            .execute_batch(
+                "DROP TABLE crash_index_files;
+                 DROP TABLE crash_index_games;
+                 PRAGMA user_version = 8;",
+            )
+            .expect("rewind to v8");
+        migrate(&mut connection).expect("upgrade v8 in place");
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("read user_version");
+        assert_eq!(version, 9);
+        for table in ["crash_index_games", "crash_index_files"] {
+            assert_eq!(object_count(&connection, "table", table), 1, "missing {table}");
+        }
+    }
 }

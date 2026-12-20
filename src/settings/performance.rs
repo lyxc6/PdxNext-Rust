@@ -6,11 +6,15 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::RwLock;
+use std::time::Duration;
 
 /// Memory budgets offered by the presets, in megabytes.
 pub const MEMORY_CHOICES: [u32; 3] = [128, 256, 512];
 /// A foreground frame rate of zero follows the display refresh rate.
 pub const FOREGROUND_FOLLOW: u32 = 0;
+/// Frame scale limits for the motion-speed multiplier, in percent.
+pub const MOTION_SPEED_MIN: u32 = 50;
+pub const MOTION_SPEED_MAX: u32 = 200;
 
 /// The four values a named preset pins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,7 +177,7 @@ impl PerformanceSettings {
         self.background_fps = self.background_fps.clamp(1, 60);
         self.memory_mb = self.memory_mb.clamp(64, 2048);
         self.download_concurrency = self.download_concurrency.clamp(1, 16);
-        self.motion_speed = self.motion_speed.clamp(50, 200);
+        self.motion_speed = self.motion_speed.clamp(MOTION_SPEED_MIN, MOTION_SPEED_MAX);
         if !matches!(self.image_quality.as_str(), "saver" | "balanced" | "high") {
             self.image_quality = "balanced".to_string();
         }
@@ -200,6 +204,62 @@ impl PerformanceSettings {
             MotionSurface::Sort => self.sort_motion,
         }
     }
+
+    /// Scale a canonical motion duration by the user's speed preference.
+    ///
+    /// 100% returns the exact input. Faster speeds shorten, slower speeds
+    /// lengthen, clamped to the 0..=350 ms ladder ceiling. Reduced/off
+    /// resolution is applied by the caller before or after this helper.
+    pub fn scaled_motion_duration(&self, base_ms: u64) -> Duration {
+        motion_duration_for(base_ms, self.motion_speed)
+    }
+
+    /// Whether the user asked for an explicit reduced/off experience in any
+    /// part of the app; the shell can push this into GPUI's global flag so
+    /// official Kit controls honour it too.
+    pub fn forces_reduced_gpui_motion(&self, ui_motion: &str, windows_reduced: bool) -> bool {
+        !matches!(ui_motion, "full")
+            && (windows_reduced
+                || matches!(ui_motion, "reduced" | "off")
+                || !self.page_motion)
+    }
+
+    /// The number of entries the shared hot caches should hold at this budget.
+    pub fn hot_entry_allowance(&self) -> usize {
+        (self.memory_mb as usize)
+            .saturating_mul(32)
+            .clamp(64, 65_536)
+    }
+}
+
+/// Scale one motion duration by a 50–200% speed value, clamped to the ladder.
+pub fn motion_duration_for(base_ms: u64, motion_speed: u32) -> Duration {
+    let speed = motion_speed.clamp(MOTION_SPEED_MIN, MOTION_SPEED_MAX) as f64;
+    let scaled = ((base_ms as f64) * 100.0 / speed).round() as u64;
+    Duration::from_millis(scaled.min(350))
+}
+
+/// Resolve duration for a UI surface after its independent switch, the
+/// four-mode motion preference, Windows' reduced-motion flag and speed.
+/// Returns `None` exactly when the surface must snap without a time curve.
+pub fn surface_motion(
+    settings: &super::AppSettings,
+    surface: MotionSurface,
+    app_reduce_motion: bool,
+    base_ms: u64,
+) -> (crate::ui::motion::MotionResolution, Duration) {
+    use crate::ui::motion::{MotionPreset, MotionResolution};
+    if !settings.performance.motion_enabled(surface) {
+        return (MotionResolution::Snap, Duration::ZERO);
+    }
+    let resolution = crate::ui::motion::resolution(&settings.ui_motion, app_reduce_motion);
+    let scaled = settings.performance.scaled_motion_duration(base_ms);
+    let duration = match resolution {
+        MotionResolution::Animate => scaled,
+        MotionResolution::Essential => scaled.min(MotionPreset::Micro.duration()),
+        MotionResolution::Snap => Duration::ZERO,
+    };
+    (resolution, duration)
 }
 
 /// One animated surface that can be switched independently.
@@ -240,9 +300,7 @@ pub fn memory_bytes() -> u64 {
 
 /// Entry allowance for the shared cache at the current budget.
 pub fn hot_entries() -> usize {
-    (current().memory_mb as usize)
-        .saturating_mul(32)
-        .clamp(64, 65_536)
+    current().hot_entry_allowance()
 }
 
 #[cfg(test)]
@@ -308,5 +366,30 @@ mod tests {
         assert!(settings.motion_enabled(MotionSurface::Page));
         settings.page_motion = false;
         assert!(!settings.motion_enabled(MotionSurface::Page));
+    }
+
+    #[test]
+    fn motion_speed_scales_durations_without_exceeding_the_ladder() {
+        let mut settings = PerformanceSettings::default();
+        assert_eq!(settings.scaled_motion_duration(160), Duration::from_millis(160));
+        settings.motion_speed = 200;
+        assert_eq!(settings.scaled_motion_duration(160), Duration::from_millis(80));
+        settings.motion_speed = 50;
+        assert_eq!(settings.scaled_motion_duration(160), Duration::from_millis(320));
+        assert_eq!(settings.scaled_motion_duration(350), Duration::from_millis(350));
+        settings.motion_speed = 125;
+        assert_eq!(settings.scaled_motion_duration(160), Duration::from_millis(128));
+    }
+
+    #[test]
+    fn a_saved_memory_budget_changes_the_published_cache_allowance() {
+        let low = PerformanceSettings { memory_mb: 128, ..PerformanceSettings::default() };
+        publish(&low);
+        assert_eq!(memory_bytes(), 128 * 1024 * 1024);
+        assert_eq!(hot_entries(), 128 * 32);
+        let high = PerformanceSettings { memory_mb: 512, ..low };
+        publish(&high);
+        assert_eq!(memory_bytes(), 512 * 1024 * 1024);
+        assert_eq!(hot_entries(), 512 * 32);
     }
 }

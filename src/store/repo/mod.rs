@@ -1,6 +1,8 @@
 //! Typed repositories over [`crate::store::Store`].
 
 mod achievements;
+mod crash_index;
+mod crash_troubleshoot;
 pub(crate) mod documents;
 mod images;
 mod mcp;
@@ -16,6 +18,10 @@ mod workshop;
 pub use achievements::{
     AchievementProgress, AchievementRepo, AchievementScope, ParseCacheKey, SaveSelection,
 };
+pub use crash_index::{
+    CrashIndexFileLocation, CrashIndexRepo, CrashIndexStats, CRASH_INDEX_SCHEMA_SQL,
+};
+pub use crash_troubleshoot::{CrashTroubleshootRepo, StoredTroubleshootSession};
 pub use documents::{DocumentRepo, SettingsRepo};
 pub use images::{ImageReconcile, ImageRecord, ImageRepo};
 pub use mcp::{CallRecord, McpKeyRecord, McpRepo};
@@ -51,6 +57,7 @@ pub struct StoreRepos {
     pub scan: ScanRepo,
     pub studio: StudioRepo,
     pub themes: ThemeRepo,
+    pub crash_index: CrashIndexRepo,
     pub updates: UpdateRepo,
 }
 
@@ -69,6 +76,7 @@ impl StoreRepos {
             scan: ScanRepo::new(store.clone()),
             studio: StudioRepo::new(store.clone()),
             themes: ThemeRepo::new(store.clone()),
+            crash_index: CrashIndexRepo::new(store.clone()),
             updates: UpdateRepo::new(store),
         }
     }

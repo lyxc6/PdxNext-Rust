@@ -23,9 +23,11 @@ pub use content_translation::{
 };
 pub use performance::{
     current as current_performance, hot_entries, memory_bytes, publish as publish_performance,
-    MotionSurface, PerformancePreset, PerformanceSettings, PerformanceTargets, FOREGROUND_FOLLOW,
-    MEMORY_CHOICES,
-};
+    motion_duration_for, surface_motion, MotionSurface, PerformancePreset, PerformanceSettings,
+    PerformanceTargets, FOREGROUND_FOLLOW, MEMORY_CHOICES, MOTION_SPEED_MAX, MOTION_SPEED_MIN,
+};// surface_motion returns this type, so callers must be able to name it.
+pub use crate::ui::motion::MotionResolution;
+
 pub use preferences::{
     apply_always_on_top, clear_workshop_cache, expired_workshop_images, parse_launch_arguments,
     resolve_executable, validate_background_image, validate_backup_directory, validate_proxy,
@@ -115,6 +117,8 @@ pub struct AppSettings {
     pub sidebar_collapsed: Option<bool>,
     pub follow_system_theme: bool,
     pub playset_layout: String,
+    /// Persisted two-column split position as a percentage (32-68).
+    pub playset_split_percent: u16,
     pub compact_lists: bool,
     pub selected_game_id: Option<String>,
     pub last_route: String,
@@ -179,6 +183,7 @@ impl Default for AppSettings {
             sidebar_collapsed: None,
             follow_system_theme: true,
             playset_layout: default_playset_layout(),
+            playset_split_percent: 50,
             compact_lists: false,
             selected_game_id: None,
             last_route: "home".to_string(),
@@ -252,6 +257,10 @@ impl AppSettings {
         if !matches!(self.playset_layout.as_str(), "single" | "two_column") {
             self.playset_layout = default_playset_layout();
         }
+        if self.playset_split_percent == 0 {
+            self.playset_split_percent = 50;
+        }
+        self.playset_split_percent = self.playset_split_percent.clamp(32, 68);
         if !matches!(
             self.background_mode.as_str(),
             "cover" | "fill" | "center" | "solid"
@@ -310,6 +319,30 @@ impl AppSettings {
         }
         self.performance = self.performance.clone().normalized();
         self
+    }
+
+    /// The page-transition resolution for a render with this profile. This is
+    /// the shell handoff: `ui_motion` and Windows' reduce-motion flag plus the
+    /// independent Page switch.
+    pub fn page_motion_resolution(
+        &self,
+        app_reduce_motion: bool,
+    ) -> crate::ui::motion::MotionResolution {
+        if !self.performance.motion_enabled(crate::settings::MotionSurface::Page) {
+            return crate::ui::motion::MotionResolution::Snap;
+        }
+        crate::ui::motion::resolution(&self.ui_motion, app_reduce_motion)
+    }
+
+    /// Duration of a semantic motion step after speed scaling and mode checks.
+    pub fn motion_duration(&self, base_ms: u64, app_reduce_motion: bool) -> std::time::Duration {
+        crate::settings::surface_motion(
+            self,
+            crate::settings::MotionSurface::Page,
+            app_reduce_motion,
+            base_ms,
+        )
+        .1
     }
 
     /// Whether the interface should use the dark palette.
@@ -434,6 +467,7 @@ impl SettingsStore {
             let value = serde_json::to_value(&copy)
                 .map_err(|error| AppError::io("序列化设置", error))?;
             repos.settings.save(&value)?;
+            performance::publish(&copy.performance);
             return Ok(self.database_path());
         }
         fs::create_dir_all(&self.data_root)
@@ -441,6 +475,7 @@ impl SettingsStore {
         let bytes =
             serde_json::to_vec_pretty(&copy).map_err(|error| AppError::io("序列化设置", error))?;
         atomic_write(&self.json_path(), &bytes)?;
+        performance::publish(&copy.performance);
         Ok(self.json_path())
     }
 

@@ -95,8 +95,11 @@ pub struct Capabilities {
 
 impl Capabilities {
     pub fn for_game(game_id: &str, support: SupportLevel) -> Self {
-        let id = game_id.to_ascii_lowercase();
+        let id = crate::steam::canonical_game_id(game_id);
         let full = support == SupportLevel::Full;
+        // Cities: Skylines 1 gets its own native CGSF adapter below, without
+        // promoting the game to Full support or enabling Paradox load files.
+        let cities1 = crate::mods::cities1::is_supported_id(&id);
         let saves = matches!(
             id.as_str(),
             "ck3" | "victoria3" | "stellaris" | "eu5" | "cities_skylines_2"
@@ -104,8 +107,8 @@ impl Capabilities {
         let workshop = crate::workshop::known_workshop_app(&id).is_some();
         Self {
             launch: true,
-            playsets: full,
-            mod_library: full,
+            playsets: full || cities1,
+            mod_library: full || cities1,
             dlc: full,
             saves,
             // Steam achievements are a property of the published Steam
