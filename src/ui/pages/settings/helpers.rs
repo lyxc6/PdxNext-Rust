@@ -247,6 +247,7 @@ pub(super) fn is_executable_file(path: &PathBuf) -> bool {
 }
 
 /// A group heading with the hairline that separates it from the next group.
+#[track_caller]
 pub(super) fn group(label: impl Into<SharedString>) -> Div {
     div()
         .w_full()
@@ -265,6 +266,7 @@ pub(super) fn group(label: impl Into<SharedString>) -> Div {
 ///
 /// Wide rows let the label and description use all the space the control does
 /// not need, so descriptions no longer wrap inside a 200 DIP column.
+#[track_caller]
 pub(super) fn row(
     label: impl Into<SharedString>,
     description: impl Into<SharedString>,
@@ -286,6 +288,7 @@ pub(super) fn row(
 
 /// The one settings row used by every category. Geometry comes from the form
 /// column, so a shorter label never moves the control off the shared axis.
+#[track_caller]
 pub(super) fn row_with_width(
     label: impl Into<SharedString>,
     description: impl Into<SharedString>,
@@ -294,6 +297,7 @@ pub(super) fn row_with_width(
     form_width: f32,
 ) -> Div {
     let description = description.into();
+    let row_id = gpui::ElementId::CodeLocation(*std::panic::Location::caller());
     let (label_width, control_width, gap) = settings_row_columns(form_width);
     let height = if description.is_empty() {
         ROW_HEIGHT
@@ -310,6 +314,7 @@ pub(super) fn row_with_width(
         .when(!narrow, |row| row.items_start())
         .child(
             div()
+                .id(row_id)
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -346,6 +351,7 @@ pub(super) fn row_with_width(
 }
 
 /// One line of the typography preview, drawn in the chosen family.
+#[track_caller]
 pub(super) fn preview_line(
     text: impl Into<SharedString>,
     family: &str,

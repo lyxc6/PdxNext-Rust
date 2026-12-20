@@ -16,6 +16,7 @@ pub(super) fn cache_display_name<'a>(name: &'a str, lang: Lang) -> &'a str {
 
 /// Thin adapter over the shared monospace factory: keeps the shared family
 /// and adds this page's table sizes and status colours.
+#[track_caller]
 pub(super) fn page_mono(
     value: impl Into<SharedString>,
     kind: TextKind,
@@ -41,6 +42,7 @@ pub(super) fn page_mono(
 }
 
 /// Section title with an optional action on the right.
+#[track_caller]
 pub(super) fn section_head(title: &'static str, right: Option<AnyElement>) -> Div {
     let head = div()
         .w_full()
@@ -236,14 +238,16 @@ pub(super) fn compact_metric_cell(label: String, value: String, unit: String) ->
 /// A wrapping grid of uniform-width readouts. A partial final row keeps the
 /// same column width instead of stretching one value across the whole page;
 /// the remaining space is intentionally left empty.
+#[track_caller]
 pub(super) fn compact_metric_grid(
     inner_width: f32,
     entries: Vec<(String, String, String)>,
 ) -> AnyElement {
     let columns = diagnostics_grid_columns(inner_width, theme::typography().scale());
     let cell_width = diagnostics_grid_cell_width(inner_width, columns);
-    let mut rows = div().w_full().min_w(px(0.0)).flex().flex_col().gap_2();
-    let mut entries = entries.into_iter();
+    let grid_id = gpui::ElementId::CodeLocation(*std::panic::Location::caller());
+    let mut rows = div().id(grid_id).w_full().min_w(px(0.0)).flex().flex_col().gap_2();
+    let mut entries = entries.into_iter().enumerate();
     loop {
         let mut row = div()
             .w_full()
@@ -253,9 +257,10 @@ pub(super) fn compact_metric_grid(
             .items_stretch()
             .gap_3();
         let mut in_row = 0;
-        for (label, value, unit) in entries.by_ref().take(columns) {
+        for (index, (label, value, unit)) in entries.by_ref().take(columns) {
             row = row.child(
                 div()
+                    .id(("diagnostic-metric", index))
                     .w(px(cell_width))
                     .min_w(px(0.0))
                     .flex_shrink_0()
@@ -282,7 +287,7 @@ pub(super) fn compact_group_grid(
     let columns = diagnostics_grid_columns(inner_width, theme::typography().scale());
     let cell_width = diagnostics_grid_cell_width(inner_width, columns);
     let mut rows = div().w_full().min_w(px(0.0)).flex().flex_col().gap_2();
-    let mut groups = groups.into_iter();
+    let mut groups = groups.into_iter().enumerate();
     loop {
         let mut row = div()
             .w_full()
@@ -292,8 +297,9 @@ pub(super) fn compact_group_grid(
             .items_stretch()
             .gap_3();
         let mut in_row = 0;
-        for (title, entries) in groups.by_ref().take(columns) {
+        for (group_index, (title, entries)) in groups.by_ref().take(columns) {
             let mut card = div()
+                .id(("diagnostic-group", group_index))
                 .w(px(cell_width))
                 .min_w(px(0.0))
                 .flex_shrink_0()
@@ -308,9 +314,10 @@ pub(super) fn compact_group_grid(
                 .border_color(gpui::rgb(theme::BORDER_SOFT()))
                 .bg(gpui::rgb(theme::SURFACE()))
                 .child(styled_text(title, TextKind::Small, theme::TEXT(), true));
-            for (label, value, unit) in entries {
+            for (index, (label, value, unit)) in entries.into_iter().enumerate() {
                 card = card.child(
                     div()
+                        .id(("diagnostic-reading", index))
                         .w_full()
                         .min_w(px(0.0))
                         .flex()
@@ -420,8 +427,9 @@ pub(super) fn metric_link(
 }
 
 /// One environment row; the label column keeps the values aligned.
-pub(super) fn env_row(label: &'static str, value: String, mono: bool) -> Div {
+pub(super) fn env_row(label: &'static str, value: String, mono: bool) -> impl IntoElement {
     div()
+        .id(label)
         .w_full()
         .flex()
         .flex_row()

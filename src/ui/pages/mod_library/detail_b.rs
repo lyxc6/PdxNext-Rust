@@ -226,9 +226,10 @@ impl AppView {
         if !source_text.is_empty() {
             let mut prose = div().w_full().min_w_0().flex().flex_col().gap_3();
             if let Some(blocks) = description_record.and_then(|record| record.blocks) {
-                for block in blocks.blocks {
+                for (index, block) in blocks.blocks.into_iter().enumerate() {
                     prose = prose.child(
                         div()
+                            .id(("modlib-description-block", index))
                             .w_full()
                             .min_w_0()
                             .flex()
@@ -251,9 +252,10 @@ impl AppView {
                     );
                 }
             } else {
-                for paragraph in source_text.split("\n\n").map(str::trim).filter(|text| !text.is_empty()) {
+                for (index, paragraph) in source_text.split("\n\n").map(str::trim).filter(|text| !text.is_empty()).enumerate() {
                     prose = prose.child(
                         mod_typography_label(paragraph, helper, &ui_font, theme::MUTED(), false)
+                            .id(("modlib-description-paragraph", index))
                             .w_full()
                             .min_w_0()
                             .whitespace_normal(),

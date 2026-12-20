@@ -72,6 +72,8 @@ pub enum TextKind {
     Kicker,
 }
 
+// Preserve each label's call site for GPUI's default accessibility ID.
+#[track_caller]
 pub fn styled_text(
     value: impl Into<SharedString>,
     kind: TextKind,
@@ -114,26 +116,32 @@ pub fn styled_text(
     }
 }
 
+#[track_caller]
 pub fn title(value: impl Into<SharedString>) -> Label {
     styled_text(value, TextKind::Display, theme::TEXT(), true)
 }
 
+#[track_caller]
 pub fn heading(value: impl Into<SharedString>) -> Label {
     styled_text(value, TextKind::H2, theme::TEXT(), true)
 }
 
+#[track_caller]
 pub fn subheading(value: impl Into<SharedString>) -> Label {
     styled_text(value, TextKind::H3, theme::TEXT(), true)
 }
 
+#[track_caller]
 pub fn body(value: impl Into<SharedString>) -> Label {
     styled_text(value, TextKind::Body, theme::TEXT(), false)
 }
 
+#[track_caller]
 pub fn muted(value: impl Into<SharedString>) -> Label {
     styled_text(value, TextKind::Small, theme::MUTED(), false)
 }
 
+#[track_caller]
 pub fn tiny(value: impl Into<SharedString>) -> Label {
     styled_text(value, TextKind::Tiny, theme::MUTED(), false)
 }
@@ -142,6 +150,7 @@ pub fn tiny(value: impl Into<SharedString>) -> Label {
 ///
 /// The family follows the resolved typography, so a user who picks another
 /// monospace font in the settings sees it everywhere.
+#[track_caller]
 pub fn mono_text(value: impl Into<SharedString>) -> Label {
     let typography = theme::typography();
     Label::new(value)
@@ -151,6 +160,7 @@ pub fn mono_text(value: impl Into<SharedString>) -> Label {
 }
 
 /// Monospace secondary text, for units and quiet metadata.
+#[track_caller]
 pub fn mono_muted(value: impl Into<SharedString>) -> Label {
     let typography = theme::typography();
     Label::new(value)
@@ -159,6 +169,7 @@ pub fn mono_muted(value: impl Into<SharedString>) -> Label {
         .text_size(px(typography.body()))
 }
 
+#[track_caller]
 pub fn kicker(value: impl Into<SharedString>) -> Label {
     styled_text(value, TextKind::Kicker, theme::ACCENT(), true)
 }
@@ -581,8 +592,10 @@ pub fn stat_card(
         )
 }
 
-pub fn key_value(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
+pub fn key_value(label: impl Into<SharedString>, value: impl Into<SharedString>) -> impl IntoElement {
+    let label = label.into();
     div()
+        .id(label.clone())
         .w_full()
         .flex()
         .flex_row()

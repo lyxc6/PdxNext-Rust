@@ -154,6 +154,7 @@ pub(crate) fn playset_viewport_height(
 }
 
 /// A label that follows the shared typography instead of the rem presets.
+#[track_caller]
 pub(crate) fn playset_typography_label(
     value: impl Into<SharedString>,
     size: f32,

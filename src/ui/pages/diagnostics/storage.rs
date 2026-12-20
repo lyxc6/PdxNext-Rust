@@ -116,6 +116,7 @@ impl AppView {
             };
             rows = rows.child(
                 div()
+                    .id(("diagnostic-cache", index))
                     .w_full()
                     .flex()
                     .flex_row()

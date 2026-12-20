@@ -441,6 +441,8 @@ pub(crate) fn mod_library_workshop_target(
 }
 
 /// A label that follows the shared typography instead of the rem presets.
+// Label::new uses the caller's location as its default accessibility ID.
+#[track_caller]
 pub(crate) fn mod_typography_label(
     value: impl Into<SharedString>,
     size: f32,

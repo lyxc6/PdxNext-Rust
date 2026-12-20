@@ -82,9 +82,10 @@ impl AppView {
                     ),
             );
         }
-        for warning in self.warning_list() {
+        for (index, warning) in self.warning_list().into_iter().enumerate() {
             notices = notices.child(
                 div()
+                    .id(("diagnostic-warning", index))
                     .flex()
                     .flex_row()
                     .items_start()
