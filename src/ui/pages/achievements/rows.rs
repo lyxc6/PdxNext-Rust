@@ -29,15 +29,20 @@ pub(super) fn achievement_row(
     let description = display_description(&entry, masked, lang, DESCRIPTION_LIMIT);
     let (status_text, status_color, mark_color) = state_label(&entry, unknown, lang);
     let rarity = Rarity::from_global_percent(entry.global_percent);
-    let time_text = unlock_time_text(&entry);
-    // A masked row shows no rate: it would hint at the hidden content.
+    // A masked hidden row must not hint at its real state through time or
+    // rate text either; both stay placeholders until explicit reveal.
+    let time_text = if masked {
+        "…".to_string()
+    } else {
+        unlock_time_text(&entry)
+    };
     let global = if masked {
         "…".to_string()
     } else {
         global_text(&entry)
     };
     let icon = achievement_icon(&entry, masked, icons, metrics.icon);
-    let has_time = entry.unlock_time.is_some();
+    let has_time = !masked && entry.unlock_time.is_some();
 
     ListItem::new(("achievement-row", index))
         .selected(selected)
@@ -163,9 +168,14 @@ pub(super) fn wall_tile(
     let api_name = entry.api_name.clone();
     let title = display_name(&entry, masked, lang);
     let rarity = Rarity::from_global_percent(entry.global_percent);
-    let tooltip = title.clone();
     let icon = achievement_icon(&entry, masked, icons, COLUMN_ICON);
-
+    // Hover/focus text carries the visible name only. Screen readers and the
+    // tooltip must never receive masked hidden text through the raw entry.
+    let tooltip = if masked || entry.name.trim().is_empty() {
+        title.clone()
+    } else {
+        entry.name.clone()
+    };
     div()
         .id(format!("achievement-wall-{index}"))
         .role(gpui_kit::accesskit::Role::Button)

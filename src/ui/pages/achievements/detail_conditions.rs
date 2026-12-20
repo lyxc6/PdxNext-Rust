@@ -145,6 +145,13 @@ fn condition_line(lang: Lang, condition: &crate::achievements::AchievementCondit
                 false,
             ));
     }
+    if let Some(display) = condition.display.as_deref() {
+        return div()
+            .pl(px(indent))
+            .child(styled_text(display.to_string(), TextKind::Tiny, theme::TEXT(), false));
+    }
+    // No explicit game localization: keep the raw trigger visible. Guessing
+    // that an unknown key means a particular rule would mislead the player.
     let text = match condition.value.as_deref() {
         Some(value)
             if value.starts_with('<')

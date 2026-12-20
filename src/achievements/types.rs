@@ -340,8 +340,15 @@ impl AchievementIssue {
 
 #[derive(Clone, Debug)]
 pub(super) struct Definition {
-    pub(super) api_name: String,    pub(super) block_name: String,    pub(super) id: Option<u32>,    pub(super) hidden: bool,    pub(super) name_key: Option<String>,    pub(super) description_key: Option<String>,    /// The achievement block exactly as the game script defines it.
-    pub(super) script: String,}
+    pub(super) api_name: String,
+    pub(super) block_name: String,
+    pub(super) id: Option<u32>,
+    pub(super) hidden: bool,
+    pub(super) name_key: Option<String>,
+    pub(super) description_key: Option<String>,
+    /// The achievement block exactly as the game script defines it.
+    pub(super) script: String,
+}
 
 /// One line of an achievement's `possible` or `happened` condition tree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -358,6 +365,11 @@ pub struct AchievementCondition {
     /// Whether this node opens a group or scope with nested conditions.
     #[serde(default)]
     pub group: bool,
+    /// Localized natural-language sentence for a leaf, when the game
+    /// explicitly maps this trigger (directly or through
+    /// `trigger_localization`). Never guessed; the raw key stays available.
+    #[serde(default)]
+    pub display: Option<String>,
 }
 
 /// The parts of an achievement definition that are not a single localized
@@ -394,5 +406,15 @@ pub struct AchievementEvaluation {
 
 #[derive(Clone, Debug)]
 pub(super) struct CachedAchievement {
-    pub(super) api_name: String,    pub(super) name: String,    pub(super) description: String,    pub(super) unlocked: bool,    /// Whether the snapshot really carried an unlock state for this row.
-    pub(super) state_known: bool,    pub(super) unlock_time: Option<String>,    pub(super) global_percent: Option<f64>,    pub(super) icon_path: Option<PathBuf>,    pub(super) icon_url: Option<String>,    pub(super) hidden: bool,}
+    pub(super) api_name: String,
+    pub(super) name: String,
+    pub(super) description: String,
+    pub(super) unlocked: bool,
+    /// Whether the snapshot really carried an unlock state for this row.
+    pub(super) state_known: bool,
+    pub(super) unlock_time: Option<String>,
+    pub(super) global_percent: Option<f64>,
+    pub(super) icon_path: Option<PathBuf>,
+    pub(super) icon_url: Option<String>,
+    pub(super) hidden: bool,
+}

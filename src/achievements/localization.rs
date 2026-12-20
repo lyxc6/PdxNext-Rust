@@ -1,10 +1,136 @@
 use super::*;
+use super::definitions::assignment_value;
+use super::definitions::parse_top_level_blocks;
 use super::definitions::strip_line_comment;
 use super::language::normalize_language;
 use super::language::localization_bases;
+use super::localization_refs::augment_localization_keys;
 use super::localization_refs::augment_referenced_localization;
 use super::localization_refs::resolve_localization_references;
 use super::localization_refs::resolve_localization_concepts;
+
+/// Key prefixes used to keep `trigger_localization` aliases in the localized
+/// map. Values are the target localization keys written by the game; the
+/// condition renderer resolves them and finalization expands nested
+/// references and concepts inside the target text.
+pub(super) const TRIGGER_HINT_PREFIX: &str = "trigger::";
+pub(super) const TRIGGER_NOT_PREFIX: &str = "trigger_not::";
+
+/// The subset of a `trigger_localization` entry that can describe a
+/// condition. `first`/`third` are player-voice sentences and are not used for
+/// condition leaves.
+#[derive(Clone, Debug, Default)]
+pub(super) struct TriggerHint {
+    pub(super) global: Option<String>,
+    pub(super) global_not: Option<String>,
+}
+
+fn clean_trigger_target(raw: String) -> Option<String> {
+    let value = raw.trim().trim_matches('"').trim_matches('\'').trim();
+    (!value.is_empty()).then(|| value.to_ascii_lowercase())
+}
+
+fn collect_trigger_files(directory: &Path, depth: usize, output: &mut Vec<PathBuf>) {
+    if depth > 3 || output.len() >= 2000 {
+        return;
+    }
+    for entry in read_dir_sorted(directory) {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_file() {
+            if entry
+                .path()
+                .extension()
+                .and_then(|value| value.to_str())
+                .map(|extension| extension.eq_ignore_ascii_case("txt"))
+                .unwrap_or(false)
+            {
+                output.push(entry.path());
+            }
+        } else if kind.is_dir() {
+            collect_trigger_files(&entry.path(), depth + 1, output);
+        }
+    }
+}
+
+/// Read `trigger_localization` files for the installed game. First entry for
+/// a key wins, matching the deterministic sorted file walk.
+fn load_trigger_hints(game: &GameInstallation) -> HashMap<String, TriggerHint> {
+    let root = &game.install_root;
+    let mut directories = Vec::new();
+    for relative in [
+        ["game", "common", "trigger_localization"].as_slice(),
+        ["common", "trigger_localization"].as_slice(),
+        ["game", "main_menu", "common", "trigger_localization"].as_slice(),
+    ] {
+        let mut path = root.to_path_buf();
+        for component in relative.iter().copied() {
+            path.push(component);
+        }
+        if path.is_dir() && !directories.iter().any(|existing| existing == &path) {
+            directories.push(path);
+        }
+    }
+    let mut hints = HashMap::new();
+    for directory in directories {
+        let mut files = Vec::new();
+        collect_trigger_files(&directory, 0, &mut files);
+        files.sort();
+        for path in files {
+            let Ok(metadata) = fs::metadata(&path) else {
+                continue;
+            };
+            if metadata.len() > MAX_SCRIPT_FILE_BYTES {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            let text =
+                String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes));
+            for (key, body) in parse_top_level_blocks(&text) {
+                let global = assignment_value(&body, "global").and_then(clean_trigger_target);
+                let global_not =
+                    assignment_value(&body, "global_not").and_then(clean_trigger_target);
+                if global.is_none() && global_not.is_none() {
+                    continue;
+                }
+                hints
+                    .entry(key.to_ascii_lowercase())
+                    .or_insert(TriggerHint { global, global_not });
+            }
+        }
+    }
+    hints
+}
+
+fn trigger_target_keys(hints: &HashMap<String, TriggerHint>) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    for hint in hints.values() {
+        if let Some(target) = &hint.global {
+            keys.insert(target.clone());
+        }
+        if let Some(target) = &hint.global_not {
+            keys.insert(target.clone());
+        }
+    }
+    keys
+}
+
+fn insert_trigger_hints(merged: &mut HashMap<String, String>, hints: &HashMap<String, TriggerHint>) {
+    for (key, hint) in hints {
+        if let Some(target) = &hint.global {
+            merged.insert(format!("{TRIGGER_HINT_PREFIX}{key}"), target.clone());
+        }
+        if let Some(target) = &hint.global_not {
+            merged.insert(format!("{TRIGGER_NOT_PREFIX}{key}"), target.clone());
+        }
+    }
+}
 
 
 pub(super) fn find_language_directory(base: &Path, language: &str) -> Option<PathBuf> {
@@ -287,8 +413,11 @@ pub(super) fn load_localization_with_fallback(
     // The product is Chinese-first: official Simplified Chinese text wins,
     // then the game's own requested language, then English. The merge is per
     // key, so a partial Chinese file still falls back for the missing keys.
+    let trigger_hints = load_trigger_hints(game);
+    let trigger_targets = trigger_target_keys(&trigger_hints);
     let mut english_map = load_language_localization(game, ENGLISH_LANGUAGE);
     augment_referenced_localization(game, ENGLISH_LANGUAGE, &mut english_map);
+    augment_localization_keys(game, ENGLISH_LANGUAGE, &mut english_map, &trigger_targets);
     let mut requested_map = if requested == ENGLISH_LANGUAGE {
         english_map.clone()
     } else {
@@ -296,6 +425,7 @@ pub(super) fn load_localization_with_fallback(
     };
     if requested != ENGLISH_LANGUAGE {
         augment_referenced_localization(game, &requested, &mut requested_map);
+        augment_localization_keys(game, &requested, &mut requested_map, &trigger_targets);
     }
     let (mut chinese_map, chinese_language) = {
         let map = load_language_localization(game, "simp_chinese");
@@ -306,12 +436,14 @@ pub(super) fn load_localization_with_fallback(
         }
     };
     augment_referenced_localization(game, chinese_language, &mut chinese_map);
+    augment_localization_keys(game, chinese_language, &mut chinese_map, &trigger_targets);
     let chinese_has = has_achievement_keys(&chinese_map);
     let requested_has = has_achievement_keys(&requested_map);
     let english_has = has_achievement_keys(&english_map);
     let mut merged = english_map;
     merged.extend(requested_map);
     merged.extend(chinese_map);
+    insert_trigger_hints(&mut merged, &trigger_hints);
     let used = if chinese_has {
         "simp_chinese".to_string()
     } else if requested_has {

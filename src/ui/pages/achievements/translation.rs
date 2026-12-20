@@ -1,7 +1,26 @@
 use super::*;
 use super::state::TranslationState;
+use super::text::text_has_cjk;
 use super::state::AchievementsPage;
 
+
+/// Whether a translation request is warranted at all.
+///
+/// Chinese text is never sent: the Chinese interface already shows it, and
+/// an English interface must not round-trip Chinese through a translator.
+/// A masked hidden achievement is never sent either.
+pub(super) fn translation_request_wanted(
+    lang: Lang,
+    masked: bool,
+    description: &str,
+    preferences_enabled: bool,
+) -> bool {
+    !masked
+        && !description.trim().is_empty()
+        && lang != Lang::Zh
+        && !text_has_cjk(description)
+        && preferences_enabled
+}
 
 /// Start the shared bilingual translation when the setting asks for it and
 /// the selected achievement is safe to show.
@@ -16,14 +35,12 @@ pub(super) fn maybe_auto_translate(
     masked: bool,
     cx: &mut Context<AppView>,
 ) {
-    if masked || description.trim().is_empty() {
-        return;
-    }
-    // The official text is already Chinese; never run it through translation.
-    if app.lang == Lang::Zh {
-        return;
-    }
-    if !TranslationPreferences::from_settings(&app.settings).wants_translation() {
+    if !translation_request_wanted(
+        app.lang,
+        masked,
+        description,
+        TranslationPreferences::from_settings(&app.settings).wants_translation(),
+    ) {
         return;
     }
     let already = cx
@@ -52,7 +69,9 @@ pub(super) fn translate_achievement(
     cx: &mut Context<AppView>,
 ) {
     let lang = app.lang;
-    if lang == Lang::Zh {
+    // Same gate as the automatic path: Chinese source text is never sent,
+    // even when the interface itself is English.
+    if !translation_request_wanted(lang, false, &text, true) {
         return;
     }
     let settings = app.settings.clone();

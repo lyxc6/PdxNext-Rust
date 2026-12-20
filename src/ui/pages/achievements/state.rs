@@ -42,27 +42,63 @@ pub(crate) enum RefreshPolicy {
 /// One on-demand translation of an achievement description.
 #[derive(Clone, Debug, Default)]
 pub(super) struct TranslationState {
-    pub(super) api_name: String,    pub(super) text: Option<BilingualText>,    pub(super) error: Option<String>,    pub(super) loading: bool,}
+    pub(super) api_name: String,
+    pub(super) text: Option<BilingualText>,
+    pub(super) error: Option<String>,
+    pub(super) loading: bool,
+}
 
 /// Page state that survives navigation. It lives in a GPUI global, the same
 /// shape the accounts and updates pages use, so the shell needs no new fields
 /// for sorting, view mode or the detail panel.
 pub(super) struct AchievementsPage {
-    pub(super) view: AchievementView,    pub(super) wall_scope: WallScope,    pub(super) sort: AchievementSort,    pub(super) rarity: RarityFilter,    pub(super) detail_open: bool,    /// Still rendered while the exit motion runs after `detail_open` is off.
-    pub(super) detail_shown: bool,    /// Hidden achievements the user explicitly revealed this session.
-    pub(super) revealed: HashSet<String>,    /// Achievements the user pinned for the tracked filter.
-    pub(super) tracked: HashSet<String>,    /// Secondary list filters kept beside the main state filter.
-    pub(super) only_tracked: bool,    pub(super) only_hidden: bool,    /// Whether the detail panel shows the original achievement script.
-    pub(super) raw_open: bool,    /// Achievement the technical fold belongs to, so switching rows closes it.
-    pub(super) detail_api: Option<String>,    /// The hidden achievement waiting for the reveal confirmation.
-    pub(super) pending_reveal: Option<String>,    pub(super) translation: Option<TranslationState>,    pub(super) translation_epoch: u64,    pub(super) prefs_path: Option<PathBuf>,    /// Data root the store-backed preferences belong to.
-    pub(super) data_root: Option<PathBuf>,    /// Keeps the collection wall's scroll position across view switches.
-    pub(super) wall_scroll: ScrollHandle,    /// The game the transient state below belongs to.
-    pub(super) game_id: Option<String>,    pub(super) view_motion: motion::MotionSlot,    pub(super) view_motion_key: u64,    pub(super) detail_motion: motion::MotionSlot,    pub(super) detail_motion_key: u64,    /// Cancels a pending post-exit unmount when the panel reopens or the game
+    pub(super) view: AchievementView,
+    pub(super) wall_scope: WallScope,
+    pub(super) sort: AchievementSort,
+    pub(super) rarity: RarityFilter,
+    pub(super) detail_open: bool,
+    /// Still rendered while the exit motion runs after `detail_open` is off.
+    pub(super) detail_shown: bool,
+    /// Hidden achievements the user explicitly revealed this session.
+    pub(super) revealed: HashSet<String>,
+    /// Achievements the user pinned for the tracked filter.
+    pub(super) tracked: HashSet<String>,
+    /// Secondary list filters kept beside the main state filter.
+    pub(super) only_tracked: bool,
+    pub(super) only_hidden: bool,
+    /// Whether the detail panel shows the original achievement script.
+    pub(super) raw_open: bool,
+    /// Achievement the technical fold belongs to, so switching rows closes it.
+    pub(super) detail_api: Option<String>,
+    /// The hidden achievement waiting for the reveal confirmation.
+    pub(super) pending_reveal: Option<String>,
+    pub(super) translation: Option<TranslationState>,
+    pub(super) translation_epoch: u64,
+    pub(super) prefs_path: Option<PathBuf>,
+    /// Data root the store-backed preferences belong to.
+    pub(super) data_root: Option<PathBuf>,
+    /// Keeps the collection wall's scroll position across view switches.
+    pub(super) wall_scroll: ScrollHandle,
+    /// The game the transient state below belongs to.
+    pub(super) game_id: Option<String>,
+    /// Whether the detail was rendered in overlay-drawer mode last frame.
+    /// Crossing the 1040 DIP boundary either way restarts the detail motion
+    /// so a horizontal offset can never stick to a wide panel.
+    pub(super) detail_drawer_mode: Option<bool>,
+    pub(super) view_motion: motion::MotionSlot,
+    pub(super) view_motion_key: u64,
+    pub(super) detail_motion: motion::MotionSlot,
+    pub(super) detail_motion_key: u64,
+    /// Cancels a pending post-exit unmount when the panel reopens or the game
     /// changes before the exit motion has finished.
-    pub(super) detail_epoch: u64,    /// Warm every icon of the active game by default.
-    pub(super) icon_prewarm: bool,    pub(super) refresh_policy: RefreshPolicy,    pub(super) refresh_minutes: u32,    /// Cancels icon downloads started under an older prewarm choice.
-    pub(super) icon_warm_epoch: u64,}
+    pub(super) detail_epoch: u64,
+    /// Warm every icon of the active game by default.
+    pub(super) icon_prewarm: bool,
+    pub(super) refresh_policy: RefreshPolicy,
+    pub(super) refresh_minutes: u32,
+    /// Cancels icon downloads started under an older prewarm choice.
+    pub(super) icon_warm_epoch: u64,
+}
 
 impl Default for AchievementsPage {
     fn default() -> Self {
@@ -86,6 +122,7 @@ impl Default for AchievementsPage {
             data_root: None,
             wall_scroll: ScrollHandle::new(),
             game_id: None,
+            detail_drawer_mode: None,
             view_motion: motion::MotionSlot::new("achievement-view"),
             view_motion_key: 0,
             detail_motion: motion::MotionSlot::new("achievement-detail"),
@@ -105,17 +142,33 @@ impl Global for AchievementsPage {}
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(super) struct PagePreferences {
-    pub(super) view: AchievementView,    pub(super) wall_scope: WallScope,    pub(super) sort: AchievementSort,    pub(super) rarity: RarityFilter,    pub(super) filter: Option<crate::achievements::AchievementFilter>,    #[serde(default)]
-    pub(super) tracked: Vec<String>,    #[serde(default)]
-    pub(super) only_tracked: bool,    #[serde(default)]
-    pub(super) only_hidden: bool,    #[serde(default = "default_icon_prewarm")]
-    pub(super) icon_prewarm: bool,    #[serde(default)]
-    pub(super) refresh_policy: RefreshPolicy,    #[serde(default = "default_refresh_minutes")]
-    pub(super) refresh_minutes: u32,}
+    pub(super) view: AchievementView,
+    pub(super) wall_scope: WallScope,
+    pub(super) sort: AchievementSort,
+    pub(super) rarity: RarityFilter,
+    pub(super) filter: Option<crate::achievements::AchievementFilter>,
+    #[serde(default)]
+    pub(super) tracked: Vec<String>,
+    #[serde(default)]
+    pub(super) only_tracked: bool,
+    #[serde(default)]
+    pub(super) only_hidden: bool,
+    #[serde(default = "default_icon_prewarm")]
+    pub(super) icon_prewarm: bool,
+    #[serde(default)]
+    pub(super) refresh_policy: RefreshPolicy,
+    #[serde(default = "default_refresh_minutes")]
+    pub(super) refresh_minutes: u32,
+}
 
 /// The list geometry.
 pub(super) struct Metrics {
-    pub(super) icon: f32,    pub(super) time: f32,    pub(super) global: f32,    pub(super) height: f32,    pub(super) mark: f32,}
+    pub(super) icon: f32,
+    pub(super) time: f32,
+    pub(super) global: f32,
+    pub(super) height: f32,
+    pub(super) mark: f32,
+}
 
 pub(crate) fn ensure_page_state(app: &mut AppView, cx: &mut Context<AppView>) {
     if cx.try_global::<AchievementsPage>().is_some() {

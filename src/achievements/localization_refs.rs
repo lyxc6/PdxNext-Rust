@@ -116,6 +116,50 @@ fn is_simple_identifier(value: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
 }
 
+/// Load explicitly requested keys from the rest of a language folder.
+///
+/// Used for `trigger_localization` targets: those keys live in ordinary game
+/// localization files, not in the achievement YAML. Nested `$KEY$` references
+/// are followed for a few passes, and the scan is bounded like the other
+/// lookups.
+pub(super) fn augment_localization_keys(
+    game: &GameInstallation,
+    language: &str,
+    map: &mut HashMap<String, String>,
+    wanted_keys: &HashSet<String>,
+) {
+    if wanted_keys.is_empty() {
+        return;
+    }
+    let mut wanted = wanted_keys.clone();
+    let mut files = None;
+    for _ in 0..8 {
+        wanted.retain(|key| !map.contains_key(&key.to_ascii_lowercase()));
+        if wanted.is_empty() {
+            return;
+        }
+        let paths = files.get_or_insert_with(|| {
+            let mut files = Vec::new();
+            for base in localization_bases(game) {
+                if let Some(directory) = find_language_directory(&base, language) {
+                    collect_yml_files(&directory, 0, 4000, &mut files);
+                }
+            }
+            files
+        });
+        let before = map.len();
+        for path in paths.iter() {
+            merge_wanted_localization_file(path, map, &mut wanted);
+            if wanted.is_empty() {
+                break;
+            }
+        }
+        if map.len() == before {
+            return;
+        }
+    }
+}
+
 /// Insert only the wanted keys of one localization file.
 fn merge_wanted_localization_file(
     path: &Path,

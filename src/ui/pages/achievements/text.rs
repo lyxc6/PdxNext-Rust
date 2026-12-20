@@ -134,3 +134,38 @@ pub(super) fn global_text(entry: &AchievementEntry) -> String {
         None => "…".to_string(),
     }
 }
+
+/// Source and game shown in the detail panel whether or not the technical
+/// fold is open. An empty source label still names the game.
+pub(super) fn detail_source_text(source: &str, game_name: &str) -> String {
+    if source.is_empty() {
+        game_name.to_string()
+    } else {
+        format!("{source} · {game_name}")
+    }
+}
+
+/// Whether the localized text fell back away from the Chinese-first choice.
+pub(super) fn detail_language_is_fallback(
+    lang: Lang,
+    language: &str,
+    has_chinese_text: bool,
+) -> bool {
+    lang == Lang::Zh && !is_chinese_language(language) && !has_chinese_text
+}
+
+/// Language line for the detail panel, explicitly marking the no-Chinese
+/// fallback instead of pretending the text is Simplified Chinese.
+pub(super) fn detail_language_text(lang: Lang, language: &str, has_chinese_text: bool) -> String {
+    if language.is_empty() {
+        pick(lang, "来源语言未知", "Source language unknown").to_string()
+    } else if detail_language_is_fallback(lang, language, has_chinese_text) {
+        format!(
+            "{} · {}",
+            pick(lang, "暂无中文", "No Chinese localization"),
+            language_label(lang, language)
+        )
+    } else {
+        language_label(lang, language)
+    }
+}

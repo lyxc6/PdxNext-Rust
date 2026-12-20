@@ -8,6 +8,7 @@ use super::definitions::parse_top_level_blocks;
 use super::definitions::assignment_value;
 use super::localization::parse_localization_line;
 use super::localization::finalize_localization;
+use super::localization::load_localization_with_fallback;
 use super::localization_refs::resolve_localization_references;
 use super::state::persist_steam_snapshot;
 use super::state::achievement_icon_url;
@@ -79,6 +80,312 @@ second = {
         );
         finalize_localization(&mut map);
         assert_eq!(map["achievement_plague"], "获得 合法性 并遭遇 腺鼠疫");
+    }
+
+    #[test]
+    fn trigger_localization_aliases_are_loaded_and_followed_into_localized_text() {
+        let root = std::env::temp_dir().join(format!(
+            "pdxnext-achievements-trigger-hints-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let game = temp_game(&root);
+        let hints = game
+            .install_root
+            .join("game")
+            .join("common")
+            .join("trigger_localization");
+        let zh = game
+            .install_root
+            .join("game")
+            .join("localization")
+            .join("simp_chinese");
+        fs::create_dir_all(&hints).unwrap();
+        fs::create_dir_all(&zh).unwrap();
+        fs::write(
+            hints.join("00_achievement_triggers.txt"),
+            "realm_trigger = {\n    global = ACHIEVEMENT_TRIGGER_REALM\n    global_not = ACHIEVEMENT_TRIGGER_REALM_NOT\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            zh.join("trigger_l_simp_chinese.yml"),
+            "l_simp_chinese:\n ACHIEVEMENT_TRIGGER_REALM:0 \"拥有 $NUM$ 个$realm_noun$\"\n ACHIEVEMENT_TRIGGER_REALM_NOT:0 \"没有$realm_noun$\"\n realm_noun:0 \"伯爵领\"\n",
+        )
+        .unwrap();
+        let (localization, language, _) = load_localization_with_fallback(&game, "english");
+        assert_eq!(language, "simp_chinese");
+        assert_eq!(
+            localization.get("trigger::realm_trigger").map(String::as_str),
+            Some("achievement_trigger_realm")
+        );
+        let definition = Definition {
+            api_name: "hinted".to_string(),
+            block_name: "hinted".to_string(),
+            id: None,
+            hidden: false,
+            name_key: None,
+            description_key: None,
+            script: "happened = { realm_trigger = 2 not = { realm_trigger = 1 } }".into(),
+        };
+        let detail = achievement_detail(&definition, &localization);
+        let positive = detail
+            .happened
+            .iter()
+            .find(|c| c.key == "realm_trigger" && !c.negated)
+            .unwrap();
+        assert_eq!(positive.display.as_deref(), Some("拥有 2 个伯爵领"));
+        let negative = detail
+            .happened
+            .iter()
+            .find(|c| c.key == "realm_trigger" && c.negated)
+            .unwrap();
+        assert_eq!(negative.display.as_deref(), Some("没有伯爵领"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn detail_turns_only_explicit_localization_into_natural_language() {
+        let mut localization = HashMap::new();
+        localization.insert(
+            "trigger::realm_size".to_string(),
+            "realm_size_trigger".to_string(),
+        );
+        localization.insert(
+            "realm_size_trigger".to_string(),
+            "你的领地至少有 $NUM$ 个伯爵领".to_string(),
+        );
+        localization.insert(
+            "trigger::has_gdp_dlc_trigger".to_string(),
+            "gdp_dlc_trigger".to_string(),
+        );
+        localization.insert(
+            "gdp_dlc_trigger".to_string(),
+            "启用了经济 DLC，且你的[faith|E]拥有[strong_hook|E]".to_string(),
+        );
+        localization.insert("game_concept_faith".to_string(), "信仰".to_string());
+        localization.insert(
+            "game_concept_strong_hook".to_string(),
+            "强牵制".to_string(),
+        );
+        localization.insert("tier".to_string(), "必须是伯国".to_string());
+        let definition = Definition {
+            api_name: "localized".to_string(),
+            block_name: "localized".to_string(),
+            id: None,
+            hidden: false,
+            name_key: None,
+            description_key: None,
+            script: r#"
+possible = {
+    has_gdp_dlc_trigger = yes
+}
+happened = {
+    OR = {
+        realm_size >= 3
+        AND = {
+            not = { tier = baron }
+            mystery_trigger = yes
+        }
+    }
+}
+"#
+            .to_string(),
+        };
+        let detail = achievement_detail(&definition, &localization);
+        let dlc = detail
+            .possible
+            .iter()
+            .find(|condition| condition.key == "has_gdp_dlc_trigger")
+            .expect("DLC trigger");
+        assert_eq!(
+            dlc.display.as_deref(),
+            Some("启用了经济 DLC，且你的信仰拥有强牵制")
+        );
+        let realm = detail
+            .happened
+            .iter()
+            .find(|condition| condition.key == "realm_size")
+            .expect("comparison");
+        assert_eq!(
+            realm.display.as_deref(),
+            Some("你的领地至少有 3 个伯爵领")
+        );
+        let negated = detail
+            .happened
+            .iter()
+            .find(|condition| condition.key == "tier")
+            .expect("negated leaf");
+        // There is no explicit negative wording for this trigger, so it must
+        // stay raw instead of dropping NOT or reusing the positive sentence.
+        assert!(negated.negated);
+        assert_eq!(negated.display, None);
+        let unknown = detail
+            .happened
+            .iter()
+            .find(|condition| condition.key == "mystery_trigger")
+            .expect("unmapped trigger");
+        assert_eq!(unknown.display, None);
+        assert!(detail.happened_summary.unwrap().contains("全部满足"));
+        assert!(detail.raw_script.contains("realm_size >= 3"));
+    }
+
+    #[derive(Default)]
+    struct ConditionFacts {
+        values: HashMap<String, String>,
+        dlcs: HashSet<String>,
+        triggers: HashMap<String, Vec<crate::conditions::Node>>,
+    }
+
+    impl crate::conditions::ConditionContext for ConditionFacts {
+        fn lookup(&self, key: &str) -> Option<String> {
+            self.values.get(key).cloned()
+        }
+        fn has_dlc(&self, dlc: &str) -> bool {
+            self.dlcs.contains(dlc)
+        }
+        fn rule(&self, _rule: &str) -> Option<String> {
+            None
+        }
+        fn scripted_trigger(&self, name: &str) -> Option<Vec<crate::conditions::Node>> {
+            self.triggers.get(name).cloned()
+        }
+    }
+
+    #[test]
+    fn real_condition_sample_covers_nested_logic_scopes_and_unknown() {
+        // Shape taken from CK3 achievement scripts: a wrapper, a scope with
+        // nested OR/NOT, a scripted trigger, a rule the context lacks and a
+        // game-localized leaf. This exercises the same nested shape the
+        // old baseline's above-god achievement sample uses.
+        let mut localization = HashMap::new();
+        localization.insert(
+            "achievement_desc_title".to_string(),
+            "拥有一个王国级头衔".to_string(),
+        );
+        localization.insert(
+            "trigger::tier".to_string(),
+            "tier_trigger".to_string(),
+        );
+        localization.insert(
+            "tier_trigger".to_string(),
+            "你的头衔等级为$NUM$级".to_string(),
+        );
+        let definition = Definition {
+            api_name: "nested_real".to_string(),
+            block_name: "nested_real".to_string(),
+            id: None,
+            hidden: false,
+            name_key: None,
+            description_key: None,
+            script: r#"
+possible = {
+    is_ironman = yes
+}
+happened = {
+    custom_description = {
+        text = achievement_desc_title
+        and = {
+            primary_title = {
+                tier = kingdom
+            }
+            or = {
+                has_dlc = royal_court
+                not = { has_country_flag = tutorial }
+            }
+            completed_scripted_goal = yes
+            has_game_rule = { difficulty = hard }
+            tier = kingdom
+        }
+    }
+}
+"#
+            .to_string(),
+        };
+        let detail = achievement_detail(&definition, &localization);
+        assert_eq!(detail.guide, vec!["拥有一个王国级头衔"]);
+        let keys: Vec<&str> = detail.happened.iter().map(|c| c.key.as_str()).collect();
+        assert!(keys.contains(&"and"), "{keys:?}");
+        assert!(keys.contains(&"primary_title"), "{keys:?}");
+        assert!(keys.contains(&"or"), "{keys:?}");
+        assert!(keys.contains(&"not"), "{keys:?}");
+        assert!(keys.contains(&"tier"), "{keys:?}");
+        assert!(keys.contains(&"has_dlc"), "{keys:?}");
+        let tier_rows: Vec<_> = detail
+            .happened
+            .iter()
+            .filter(|c| c.key == "tier")
+            .collect();
+        assert_eq!(tier_rows.len(), 2);
+        let localized_tier = tier_rows
+            .iter()
+            .find(|c| c.depth > 1 && c.display.is_some())
+            .expect("explicit trigger_localization leaf");
+        let localized = localized_tier.display.as_deref().unwrap();
+        assert!(!localized.contains('$'), "{localized}");
+        let tier = detail.happened.iter().find(|c| c.key == "tier").unwrap();
+        // The shared convention keeps the comparison operator in `value`\n        // (`">= 3"` elsewhere in this test); an equality leaf is `"= kingdom"`.\n        assert_eq!(tier.value.as_deref(), Some("= kingdom"));
+        assert!(tier.depth > 1);
+        let summary = detail.happened_summary.as_deref().unwrap();
+        assert!(summary.contains("全部满足"), "{summary}");
+        assert!(summary.contains("任一满足"), "{summary}");
+        assert!(summary.contains("不满足"), "{summary}");
+        assert!(summary.contains("已安装 DLC「royal_court」"), "{summary}");
+        assert!(summary.contains("无法判断"), "{summary}");
+
+        let mut facts = ConditionFacts::default();
+        facts.values.insert("is_ironman".into(), "yes".into());
+        facts.values.insert("tier".into(), "kingdom".into());
+        facts.values.insert("has_country_flag".into(), "none".into());
+        facts.dlcs.insert("royal_court".into());
+        facts.values.insert("completed_scripted_goal".into(), "yes".into());
+        facts.triggers.insert(
+            "completed_scripted_goal".into(),
+            crate::conditions::parse_script("has_completed_goal = yes").unwrap(),
+        );
+        facts.values.insert("has_completed_goal".into(), "yes".into());
+        let evaluation = evaluate_achievement(&detail, &facts);
+        assert_eq!(
+            evaluation.possible.outcome,
+            crate::conditions::Tristate::Satisfied
+        );
+        // has_game_rule has no context value: the whole AND must stay
+        // Unknown rather than being reported as satisfied.
+        assert_eq!(
+            evaluation.happened.outcome,
+            crate::conditions::Tristate::Unknown
+        );
+        // The shared engine reports Unknown for an unreadable rule; the
+        // achievement layer must not turn that into a percentage or failure.
+
+
+        // A missing save value for an otherwise decidable branch is Unknown,
+        // never false.
+        facts.values.remove("tier");
+        facts.values.remove("has_completed_goal");
+        let evaluation = evaluate_achievement(&detail, &facts);
+        assert_eq!(
+            evaluation.happened.outcome,
+            crate::conditions::Tristate::Unknown
+        );
+        // And a definitely false DLC-only branch in OR is known false.
+        let only_or = Definition {
+            api_name: "or_only".to_string(),
+            block_name: "or_only".to_string(),
+            id: None,
+            hidden: false,
+            name_key: None,
+            description_key: None,
+            script: "happened = { or = { has_dlc = missing_dlc has_country_flag = absent } }".to_string(),
+        };
+        let detail = achievement_detail(&only_or, &HashMap::new());
+        let mut facts = ConditionFacts::default();
+        facts.dlcs.insert("installed".into());
+        facts.values.insert("has_country_flag".into(), "other".into());
+        let evaluation = evaluate_achievement(&detail, &facts);
+        assert_eq!(
+            evaluation.happened.outcome,
+            crate::conditions::Tristate::Unsatisfied
+        );
     }
 
     #[test]
@@ -681,6 +988,92 @@ happened = {
             &empty,
         );
         assert_eq!(indices, vec![2, 0, 1]);
+    }
+
+    #[test]
+    fn masked_hidden_rows_have_no_rarity_filter_or_sort_oracle() {
+        let entries = vec![
+            sample_entry("secret_legend", "Secret", "", false, Some(0.4), true, Some("2030-01-01T00:00:00Z")),
+            sample_entry("public_rare", "Public", "", false, Some(12.0), false, Some("2024-01-01T00:00:00Z")),
+            sample_entry("public_common", "Common", "", false, Some(64.0), false, Some("2025-01-01T00:00:00Z")),
+        ];
+        let empty = HashSet::new();
+        let revealed: HashSet<String> = ["secret_legend".to_string()].into_iter().collect();
+        for filter in [
+            RarityFilter::Common,
+            RarityFilter::Uncommon,
+            RarityFilter::Rare,
+            RarityFilter::VeryRare,
+            RarityFilter::Legendary,
+            RarityFilter::Unknown,
+        ] {
+            let listed = matching_indices_with_options(
+                &entries,
+                AchievementFilter::All,
+                filter,
+                "",
+                &empty,
+                &empty,
+                AchievementSort::Default,
+            );
+            assert!(!listed.contains(&0), "masked hidden leaked {filter:?}");
+            let shown = matching_indices_with_options(
+                &entries,
+                AchievementFilter::All,
+                filter,
+                "",
+                &empty,
+                &revealed,
+                AchievementSort::Default,
+            );
+            if filter == RarityFilter::Legendary {
+                assert!(shown.contains(&0), "revealed hidden row should match");
+            }
+        }
+        let rarest = matching_indices_with_options(
+            &entries,
+            AchievementFilter::All,
+            RarityFilter::All,
+            "",
+            &empty,
+            &empty,
+            AchievementSort::RarityRarest,
+        );
+        // The masked hidden row is treated like an unknown rate (last), not
+        // like a 0.4% achievement that would reveal its rarity by position.
+        assert_eq!(rarest, vec![1, 2, 0]);
+        let commonest = matching_indices_with_options(
+            &entries,
+            AchievementFilter::All,
+            RarityFilter::All,
+            "",
+            &empty,
+            &empty,
+            AchievementSort::RarityCommonest,
+        );
+        assert_eq!(commonest, vec![2, 1, 0]);
+        let newest = matching_indices_with_options(
+            &entries,
+            AchievementFilter::All,
+            RarityFilter::All,
+            "",
+            &empty,
+            &empty,
+            AchievementSort::UnlockNewest,
+        );
+        // Masked rows sort with undated rows (last); among equal missing
+        // values they keep their order, independent of their real date.
+        assert_eq!(newest, vec![2, 1, 0]);
+        let revealed_rarest = matching_indices_with_options(
+            &entries,
+            AchievementFilter::All,
+            RarityFilter::All,
+            "",
+            &empty,
+            &revealed,
+            AchievementSort::RarityRarest,
+        );
+        assert_eq!(revealed_rarest, vec![0, 1, 2]);
     }
 
     #[test]

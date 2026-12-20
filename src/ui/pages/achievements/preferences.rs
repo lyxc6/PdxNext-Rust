@@ -131,6 +131,7 @@ pub(super) fn sync_game_context(cx: &mut Context<AppView>, game_id: &str) {
         page.detail_open = false;
         page.detail_shown = false;
         page.detail_epoch = page.detail_epoch.wrapping_add(1);
+        page.detail_drawer_mode = None;
         page.pending_reveal = None;
         page.raw_open = false;
         page.detail_api = None;

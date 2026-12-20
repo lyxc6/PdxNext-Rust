@@ -91,12 +91,12 @@ pub(super) fn achievement_detail(
     let (possible, possible_summary) = if possible_script.trim().is_empty() {
         (Vec::new(), None)
     } else {
-        parse_engine_conditions(&possible_script)
+        parse_engine_conditions(&possible_script, localization)
     };
     let (happened, happened_summary) = if happened_script.trim().is_empty() {
         (Vec::new(), None)
     } else {
-        parse_engine_conditions(&happened_script)
+        parse_engine_conditions(&happened_script, localization)
     };
     let mut dlc = Vec::new();
     for condition in possible.iter().chain(happened.iter()) {
@@ -202,12 +202,15 @@ fn assignment_block(block: &str, key: &str) -> Option<String> {
 /// Parse a trigger block with the shared condition engine and flatten it for
 /// display. The engine keeps `>`, `<`, `>=` and `!=`, which a plain `=` split
 /// would lose.
-fn parse_engine_conditions(block: &str) -> (Vec<AchievementCondition>, Option<String>) {
+fn parse_engine_conditions(
+    block: &str,
+    localization: &HashMap<String, String>,
+) -> (Vec<AchievementCondition>, Option<String>) {
     match crate::conditions::parse_script(block) {
         Ok(nodes) => {
             let mut conditions = Vec::new();
-            flatten_condition_nodes(&nodes, 0, false, &mut conditions);
-            (conditions, Some(crate::conditions::describe(&nodes)))
+            flatten_condition_nodes(&nodes, 0, false, &mut conditions, localization);
+            (conditions, Some(describe_condition_nodes(&nodes)))
         }
         Err(error) => (
             Vec::new(),
@@ -216,11 +219,47 @@ fn parse_engine_conditions(block: &str) -> (Vec<AchievementCondition>, Option<St
     }
 }
 
+/// Describe the condition tree the way the game packs it. CK3 uses
+/// `custom_description = { text = ... and = { ... } }`; passing that outer
+/// wrapper to the shared engine would hide every nested rule behind one
+/// "cannot determine" line. Unwrap those metadata wrappers, drop their
+/// `text`/`tooltip` metadata, then describe the real conditions. Unknown
+/// leaves still come through as unknown; nothing is guessed.
+fn describe_condition_nodes(nodes: &[crate::conditions::Node]) -> String {
+    use crate::conditions::Node;
+    fn collect(nodes: &[Node], output: &mut Vec<Node>) {
+        for node in nodes {
+            match node {
+                Node::Key { name, values, .. } => {
+                    let lower = name.to_ascii_lowercase();
+                    if matches!(
+                        lower.as_str(),
+                        "custom_description" | "custom_tooltip" | "custom_trigger_tooltip"
+                    ) {
+                        collect(values, output);
+                    } else if !matches!(lower.as_str(), "text" | "tooltip") {
+                        output.push(node.clone());
+                    }
+                }
+                Node::Atom(_) => output.push(node.clone()),
+            }
+        }
+    }
+    let mut display = Vec::new();
+    collect(nodes, &mut display);
+    if display.is_empty() {
+        crate::conditions::describe(nodes)
+    } else {
+        crate::conditions::describe(&display)
+    }
+}
+
 fn flatten_condition_nodes(
     nodes: &[crate::conditions::Node],
     depth: usize,
     negated: bool,
     output: &mut Vec<AchievementCondition>,
+    localization: &HashMap<String, String>,
 ) {
     use crate::conditions::Node;
     for node in nodes {
@@ -231,6 +270,7 @@ fn flatten_condition_nodes(
                 depth,
                 negated,
                 group: false,
+                display: None,
             }),
             Node::Key {
                 name,
@@ -246,27 +286,229 @@ fn flatten_condition_nodes(
                     })
                     .collect();
                 let joined = atoms.join(" ");
+                let group = values
+                    .iter()
+                    .any(|value| matches!(value, Node::Key { .. }));
                 let value = if joined.is_empty() {
                     None
                 } else {
                     Some(match operator.as_deref() {
                         Some(operator) => format!("{operator} {joined}"),
-                        None => joined,
+                        None => joined.clone(),
                     })
+                };
+                let display = if group {
+                    None
+                } else {
+                    localize_condition_leaf(
+                        name,
+                        operator.as_deref(),
+                        &joined,
+                        negated,
+                        localization,
+                    )
                 };
                 output.push(AchievementCondition {
                     key: name.clone(),
                     value,
                     depth,
                     negated,
-                    group: values
-                        .iter()
-                        .any(|value| matches!(value, Node::Key { .. })),
+                    group,
+                    display,
                 });
                 let child_negated = negated
                     || matches!(name.to_ascii_lowercase().as_str(), "not" | "none");
-                flatten_condition_nodes(values, depth + 1, child_negated, output);
+                flatten_condition_nodes(
+                    values,
+                    depth + 1,
+                    child_negated,
+                    output,
+                    localization,
+                );
             }
+        }
+    }
+}
+
+/// Turn one leaf trigger into a natural-language sentence only when the
+/// installed game explicitly localizes it. An absent mapping stays `None`
+/// so the raw trigger remains the fallback instead of guessed prose.
+fn localize_condition_leaf(
+    key: &str,
+    operator: Option<&str>,
+    raw_value: &str,
+    negated: bool,
+    localization: &HashMap<String, String>,
+) -> Option<String> {
+    let key_lower = key.to_ascii_lowercase();
+    if matches!(
+        key_lower.as_str(),
+        "text"
+            | "tooltip"
+            | "custom_description"
+            | "custom_tooltip"
+            | "custom_trigger_tooltip"
+            | "exists"
+    ) {
+        return None;
+    }
+    let value = raw_value.trim().trim_matches('"').trim_matches('\'').trim();
+    if value.is_empty() {
+        return None;
+    }
+    let arg = if matches!(value.to_ascii_lowercase().as_str(), "yes" | "no" | "1") {
+        String::new()
+    } else {
+        value.to_string()
+    };
+    // A negated leaf uses the game's dedicated negative wording. Without one
+    // it falls back to the raw trigger instead of dropping the negation.
+    let hint_name = if negated {
+        format!("trigger_not::{key_lower}")
+    } else {
+        format!("trigger::{key_lower}")
+    };
+    let (template_key, from_hint) = if let Some(target) = loc_lookup(localization, &hint_name) {
+        (target.trim().to_ascii_lowercase(), true)
+    } else if !negated && loc_lookup(localization, &key_lower).is_some() {
+        (key_lower.clone(), false)
+    } else {
+        return None;
+    };
+    let raw_template = loc_lookup(localization, &template_key)?;
+    let template = if from_hint {
+        // trigger_localization target strings are localization keys, not
+        // display text. A direct value may still be a literal alias.
+        loc_lookup(localization, raw_template.trim()).unwrap_or(raw_template)
+    } else {
+        raw_template
+    };
+    if template.trim().is_empty() || template.trim_start().starts_with(&format!("{key_lower} ")) {
+        return None;
+    }
+    let rendered = fill_condition_placeholders(
+        template,
+        &arg,
+        operator,
+        &key_lower,
+        localization,
+    )?;
+    let rendered = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+    if rendered.is_empty() {
+        return None;
+    }
+    if negated && !from_hint {
+        return None;
+    }
+    Some(rendered)
+}
+
+/// Fill the placeholder vocabulary used by CK3 condition descriptions. If a
+/// placeholder cannot be resolved from the game's own text or the leaf
+/// value, the whole sentence is withheld rather than showing a half sentence.
+fn fill_condition_placeholders(
+    template: &str,
+    value: &str,
+    operator: Option<&str>,
+    key: &str,
+    localization: &HashMap<String, String>,
+) -> Option<String> {
+    if !template.contains('$') && !template.contains('[') {
+        return Some(template.to_string());
+    }
+    let chars: Vec<char> = template.chars().collect();
+    let mut output = String::with_capacity(template.len());
+    let mut index = 0usize;
+    while index < chars.len() {
+        match chars[index] {
+            '$' => {
+                let mut end = index + 1;
+                while end < chars.len() && chars[end] != '$' && chars[end] != '\n' {
+                    end += 1;
+                }
+                if end >= chars.len() || chars[end] != '$' {
+                    return None;
+                }
+                let token: String = chars[index + 1..end].iter().collect();
+                output.push_str(&resolve_condition_placeholder(
+                    token.trim(),
+                    value,
+                    operator,
+                    key,
+                    localization,
+                )?);
+                index = end + 1;
+            }
+            '[' => {
+                let mut end = index + 1;
+                while end < chars.len() && chars[end] != ']' {
+                    end += 1;
+                }
+                if end >= chars.len() {
+                    return None;
+                }
+                let content: String = chars[index + 1..end].iter().collect();
+                let base = content
+                    .split('|')
+                    .next()
+                    .unwrap_or(&content)
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or(&content)
+                    .trim()
+                    .to_ascii_lowercase();
+                let noun = loc_lookup(localization, &format!("game_concept_{base}"))
+                    .or_else(|| loc_lookup(localization, &base))?;
+                output.push_str(noun);
+                index = end + 1;
+            }
+            other => {
+                output.push(other);
+                index += 1;
+            }
+        }
+    }
+    if output.contains('$') || output.contains('[') || output.contains(']') {
+        return None;
+    }
+    Some(output)
+}
+
+fn resolve_condition_placeholder(
+    token: &str,
+    value: &str,
+    operator: Option<&str>,
+    key: &str,
+    localization: &HashMap<String, String>,
+) -> Option<String> {
+    let base = token
+        .split('|')
+        .next()
+        .unwrap_or(token)
+        .trim()
+        .to_ascii_lowercase();
+    match base.as_str() {
+        "num" => Some(if value.is_empty() { "1" } else { value }.to_string()),
+        "value" => Some(if value.is_empty() { "yes" } else { value }.to_string()),
+        "comparator" => Some(match operator {
+            Some(">=") => "at least",
+            Some("<=") => "at most",
+            Some(">") => "more than",
+            Some("<") => "less than",
+            Some("!=") => "not",
+            _ => "",
+        }.to_string()),
+        "flag" => Some(super::localization_refs::humanize_identifier(value)),
+        _ => {
+            if let Some(found) = loc_lookup(localization, &base) {
+                if !found.contains('$') && !found.contains('[') {
+                    return Some(found.to_string());
+                }
+            }
+            let prefixed = format!("{key}_{base}");
+            loc_lookup(localization, &prefixed)
+                .filter(|text| !text.contains('$') && !text.contains('['))
+                .map(str::to_string)
         }
     }
 }

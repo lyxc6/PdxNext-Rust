@@ -6,8 +6,6 @@ use super::navigation::close_achievement_detail;
 use super::preferences::queue_page_preferences;
 use super::state::TranslationState;
 use super::state::AchievementsPage;
-use super::text::language_label;
-use super::text::is_chinese_language;
 use super::text::text_has_cjk;
 use super::text::rarity_color;
 use super::text::rarity_label;
@@ -16,6 +14,9 @@ use super::text::display_description;
 use super::text::state_label;
 use super::text::unlock_time_text;
 use super::text::global_text;
+use super::text::detail_source_text;
+use super::text::detail_language_text;
+use super::text::detail_language_is_fallback;
 use super::translation::translate_achievement;
 
 
@@ -70,30 +71,24 @@ pub(super) fn detail_panel(
         )
     };
     let has_chinese_text = text_has_cjk(&entry.name) || text_has_cjk(&entry.description);
-    let language_line = if language.is_empty() {
-        pick(lang, "来源语言未知", "Source language unknown").to_string()
-    } else if lang == Lang::Zh && !is_chinese_language(language) && !has_chinese_text {
-        format!("暂无中文 · {}", language_label(lang, language))
-    } else {
-        language_label(lang, language)
-    };
+    let language_line = detail_language_text(lang, language, has_chinese_text);
+    let language_is_fallback = detail_language_is_fallback(lang, language, has_chinese_text);
+    let source_line = detail_source_text(source, game_name);
 
-    let mut panel = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_3()
-        .rounded_md()
-        .bg(gpui::rgb(theme::SURFACE()))
-        .border_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()));
+    let mut panel = div().flex().flex_col().gap_3().p_3();
     panel = if narrow {
+        // The drawer shell owns the surface, border and slide; the panel
+        // keeps the remaining space so its own body scrolls.
         panel.w_full().flex_1().min_h_0()
     } else {
         panel
             .w(px(detail_width))
             .flex_shrink_0()
             .max_h(px(640.0))
+            .rounded_md()
+            .bg(gpui::rgb(theme::SURFACE()))
+            .border_1()
+            .border_color(gpui::rgb(theme::BORDER_SOFT()))
     };
 
     panel
@@ -371,26 +366,22 @@ pub(super) fn detail_panel(
                 rarity_color(rarity)
             },
         ))
+        .child(detail_line(
+            pick(lang, "来源", "Source"),
+            source_line,
+            theme::MUTED(),
+        ))
+        .child(detail_line(
+            pick(lang, "语言", "Language"),
+            language_line,
+            if language_is_fallback {
+                theme::GOLD()
+            } else {
+                theme::MUTED()
+            },
+        ))
         .when(raw_open, |this| {
-            this.child(detail_line(
-                pick(lang, "来源", "Source"),
-                if source.is_empty() {
-                    game_name.to_string()
-                } else {
-                    format!("{source} · {game_name}")
-                },
-                theme::MUTED(),
-            ))
-            .child(detail_line(
-                pick(lang, "语言", "Language"),
-                language_line,
-                if lang == Lang::Zh && !is_chinese_language(language) && !has_chinese_text {
-                    theme::GOLD()
-                } else {
-                    theme::MUTED()
-                },
-            ))
-            .when(!masked, |this| {
+            this.when(!masked, |this| {
                 this.child(detail_line("API", entry.api_name.clone(), theme::MUTED()))
             })
         })

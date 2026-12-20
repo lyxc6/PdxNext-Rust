@@ -107,6 +107,14 @@ pub fn matching_indices_with_options(
             }
         })
         .filter(|(_, entry)| {
+            if matches!(rarity_filter, RarityFilter::All) {
+                return true;
+            }
+            // A masked hidden achievement must not answer rarity filters:
+            // matching a band would confirm something about its real rate.
+            if achievement_masked(entry, revealed) {
+                return false;
+            }
             rarity_filter.matches(Rarity::from_global_percent(entry.global_percent))
         })
         .filter(|(_, entry)| {
@@ -150,8 +158,8 @@ pub fn sort_achievement_indices(
         AchievementSort::RarityRarest => {
             indices.sort_by(|left, right| {
                 compare_rarity(
-                    entries[*left].global_percent,
-                    entries[*right].global_percent,
+                    sortable_percent(&entries[*left], revealed),
+                    sortable_percent(&entries[*right], revealed),
                     true,
                 )
             });
@@ -159,8 +167,8 @@ pub fn sort_achievement_indices(
         AchievementSort::RarityCommonest => {
             indices.sort_by(|left, right| {
                 compare_rarity(
-                    entries[*left].global_percent,
-                    entries[*right].global_percent,
+                    sortable_percent(&entries[*left], revealed),
+                    sortable_percent(&entries[*right], revealed),
                     false,
                 )
             });
@@ -168,8 +176,8 @@ pub fn sort_achievement_indices(
         AchievementSort::UnlockNewest => {
             indices.sort_by(|left, right| {
                 compare_unlock_time(
-                    entries[*left].unlock_time.as_deref(),
-                    entries[*right].unlock_time.as_deref(),
+                    sortable_unlock_time(&entries[*left], revealed),
+                    sortable_unlock_time(&entries[*right], revealed),
                     true,
                 )
             });
@@ -177,8 +185,8 @@ pub fn sort_achievement_indices(
         AchievementSort::UnlockOldest => {
             indices.sort_by(|left, right| {
                 compare_unlock_time(
-                    entries[*left].unlock_time.as_deref(),
-                    entries[*right].unlock_time.as_deref(),
+                    sortable_unlock_time(&entries[*left], revealed),
+                    sortable_unlock_time(&entries[*right], revealed),
                     false,
                 )
             });
@@ -197,6 +205,28 @@ pub fn sort_achievement_indices(
                 }
             });
         }
+    }
+}
+
+/// A masked hidden achievement has no sortable rate: using the real value
+/// would leak it through row order. `None` places it with unknown rates.
+fn sortable_percent(entry: &AchievementEntry, revealed: &HashSet<String>) -> Option<f64> {
+    if achievement_masked(entry, revealed) {
+        None
+    } else {
+        entry.global_percent
+    }
+}
+
+/// Same protection for dates: a masked hidden row sorts with undated rows.
+fn sortable_unlock_time<'a>(
+    entry: &'a AchievementEntry,
+    revealed: &HashSet<String>,
+) -> Option<&'a str> {
+    if achievement_masked(entry, revealed) {
+        None
+    } else {
+        entry.unlock_time.as_deref()
     }
 }
 

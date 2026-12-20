@@ -17,6 +17,37 @@ use super::state::Metrics;
 use super::text::language_label;
 
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct DetailLayout {
+    pub(super) side_by_side: bool,
+    pub(super) detail_width: f32,
+    pub(super) drawer_width: f32,
+}
+
+/// Resolve wide side-column vs. narrow right-side overlay drawer.
+/// The boundary is the app's 1040 DIP narrow threshold; an unknown viewport
+/// width keeps the legacy side-by-side default when the shell is not narrow.
+pub(super) fn detail_layout(narrow: bool, viewport_width: f32, content_width: f32) -> DetailLayout {
+    let side_by_side = !narrow && (viewport_width <= 0.0 || viewport_width >= 1040.0);
+    let detail_width = if viewport_width > 0.0 {
+        (viewport_width * 0.28).clamp(300.0, 380.0)
+    } else {
+        340.0
+    };
+    let drawer_width = if content_width > 0.0 {
+        // Never wider than the content area: an overlay that sticks out of
+        // the window would hide its own close control.
+        (content_width - 24.0).clamp(1.0, 380.0)
+    } else {
+        detail_width
+    };
+    DetailLayout {
+        side_by_side,
+        detail_width,
+        drawer_width,
+    }
+}
+
 /// Render the achievements page.
 pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
     ensure_page_state(app, cx);
@@ -66,16 +97,14 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
     }
     let narrow = app.narrow;
     let viewport_width = app.home_news.viewport_width;
-    // The detail panel gets a share of the real window width and only sits
-    // beside the list when that still leaves the list usable. Otherwise it
-    // becomes an overlay drawer, so it can never push the close button or
-    // its values past the window edge.
-    let side_by_side = !narrow && (viewport_width <= 0.0 || viewport_width >= 1120.0);
-    let detail_width = if viewport_width > 0.0 {
-        (viewport_width * 0.28).clamp(300.0, 380.0)
-    } else {
-        340.0
-    };
+    // Below 1040 DIP the detail is a right-side overlay drawer that leaves
+    // the list at its normal full width. Above it, the detail is a genuine
+    // side column. The drawer's width is bounded by the content area so it
+    // never pushes its close button off the right edge.
+    let layout = detail_layout(narrow, viewport_width, app.content_width);
+    let side_by_side = layout.side_by_side;
+    let detail_width = layout.detail_width;
+    let drawer_width = layout.drawer_width;
     let icons = app.achievement_icons.clone();
     let compact = app.settings.compact_lists;
     let typography = theme::typography();
@@ -84,7 +113,10 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
         time: COLUMN_TIME,
         global: COLUMN_GLOBAL,
         height: {
-            let base: f32 = if compact { 80.0 } else { 84.0 };
+            // The design range is 88–96 DIP. Compact density uses the lower
+            // bound, standard the middle; very large fonts may grow past the
+            // range so a row never clips its three text lines.
+            let base: f32 = if compact { 88.0 } else { 92.0 };
             // Title + one description line + the state line, the two gaps
             // and the vertical padding. Rows stay uniform, which
             // `uniform_list` requires, and grow with the font scale so the
@@ -96,7 +128,7 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
             // The list header is item 0 of the uniform list, so its two
             // control rows must fit in the same height as an achievement row.
             let header = typography.control_height() * 2.0 + 4.0 + 8.0;
-            base.max(text).max(header).min(160.0).ceil()
+            base.max(text).max(header).ceil()
         },
         mark: 6.0,
     };
@@ -653,53 +685,93 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
                 cx,
             );
             let run = {
+                let drawer_mode = !side_by_side;
+                let layout_changed = cx
+                    .global::<AchievementsPage>()
+                    .detail_drawer_mode
+                    .is_some_and(|previous| previous != drawer_mode);
                 let key = motion::MotionSlot::key(
                     "achievement-detail",
-                    (entry.api_name.as_str(), game_id.as_str()),
+                    (entry.api_name.as_str(), game_id.as_str(), drawer_mode),
                 );
                 let target = if detail_open { 1.0 } else { 0.0 };
                 let page = cx.global_mut::<AchievementsPage>();
-                if page.detail_motion_key != key {
+                if page.detail_motion_key != key || layout_changed {
                     page.detail_motion = motion::MotionSlot::new("achievement-detail");
                     page.detail_motion_key = key;
+                    if target > 0.0 {
+                        // Re-enter from the off-screen/transparent edge when
+                        // the layout mode changes, never from a stale offset.
+                        page.detail_motion.advance(key, 0.0);
+                    }
                 }
+                page.detail_drawer_mode = Some(drawer_mode);
                 let run = page.detail_motion.advance(key, target);
                 // The exit has painted its last frame at zero: drop the
                 // panel on the next render.
-                if target == 0.0 && page.detail_motion.painted() <= 0.001 {
+                let snapped = motion_resolution == motion::MotionResolution::Snap;
+                if target == 0.0 && (snapped || page.detail_motion.painted() <= 0.001) {
+                    // Motion off has no exit frames: drop the panel on this
+                    // render instead of leaving hidden controls in the tree.
                     page.detail_shown = false;
                 }
                 run
             };
+            let narrow_drawer = !side_by_side;
+            let shell = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .id("achievement-detail-drawer")
+                .when(narrow_drawer, |this| {
+                    this.absolute()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(drawer_width))
+                        .h_full()
+                        .min_h_0()
+                        .bg(gpui::rgb(theme::SURFACE()))
+                        .border_l_1()
+                        .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                })
+                .child(
+                    div().w_full().flex().flex_row().justify_end().child(
+                        Button::new("achievement-detail-close")
+                            .ghost()
+                            .tab_stop(true)
+                            .h(px(theme::typography().control_height()))
+                            .label(pick(lang, "关闭", "Close"))
+                            .tooltip(pick(lang, "关闭详情（Esc）", "Close detail (Esc)"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                close_achievement_detail(cx);
+                                this.focus_achievement_list(window, cx);
+                            })),
+                    ),
+                )
+                .child(panel);
+            let slide_width = drawer_width + 8.0;
+            let slides = motion_resolution == motion::MotionResolution::Animate;
+            // Wide details enter upward 6 DIP and fade. Narrow details slide
+            // in horizontally from the right edge and fade. Reduced motion
+            // keeps only the short fade (no offset); motion off snaps.
             run.animate(
                 motion::MotionSpec::preset(DETAIL_MOTION).easing(motion::Easing::EaseInOut),
                 motion_resolution,
-                // The close control stays outside the panel's scroll area so
-                // it is always reachable.
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    // The drawer is anchored to the content box, so its
-                    // column takes the full height and the panel keeps the
-                    // remaining space for its own scroll.
-                    .when(!side_by_side, |this| this.h_full().min_h_0())
-                    .child(
-                        div().w_full().flex().flex_row().justify_end().child(
-                            Button::new("achievement-detail-close")
-                                .ghost()
-                                .tab_stop(true)
-                                .h(px(theme::typography().control_height()))
-                                .label(pick(lang, "关闭", "Close"))
-                                .tooltip(pick(lang, "关闭详情（Esc）", "Close detail (Esc)"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    close_achievement_detail(cx);
-                                    this.focus_achievement_list(window, cx);
-                                })),
-                        ),
-                    )
-                    .child(panel),
-                |content, value| content.opacity(value).mt(px(6.0 * (1.0 - value))),
+                shell,
+                move |content, value| {
+                    if narrow_drawer {
+                        let offset = if slides {
+                            -slide_width * (1.0 - value)
+                        } else {
+                            0.0
+                        };
+                        let fade = if slides { 0.4 + 0.6 * value } else { value };
+                        content.right(px(offset)).opacity(fade)
+                    } else {
+                        let offset = if slides { 6.0 * (1.0 - value) } else { 0.0 };
+                        content.mt(px(offset)).opacity(value)
+                    }
+                },
             )
         })
     } else {
@@ -707,24 +779,19 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
     };
 
     let list_and_detail = if !side_by_side {
-        div()
+        // The list keeps its full layout width beneath the drawer; opening
+        // or closing the drawer never squeezes or reflows it.
+        let drawer_host = div()
             .relative()
             .w_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .gap_3()
-            .child(body)
-            .when_some(detail, |this, detail| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .child(detail),
-                )
-            })
+            .child(body);
+        drawer_host
+            .when_some(detail, |this, detail| this.child(detail))
             .into_any_element()
     } else {
         div()
@@ -750,6 +817,9 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
             .flex()
             .flex_col()
             .gap_3()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             // One Escape path for focus that is not inside the list or the
             // detail panel itself: the search field, the close button and
             // any toolbar control. The list and panel stop propagation when
