@@ -111,7 +111,7 @@ impl AppView {
                     text_block = text_block.child(
                         Label::new(card.title.clone())
                             .font_family(self.typography.font_family.clone())
-                            .text_color(gpui::rgb(ink.primary))
+                            .text_color(gpui::rgb(home_painted(ink.primary)))
                             .text_size(px(body_size))
                             .font_semibold()
                             .whitespace_nowrap()
@@ -122,7 +122,7 @@ impl AppView {
                     text_block = text_block.child(
                         Label::new(card.body.clone())
                             .font_family(self.typography.font_family.clone())
-                            .text_color(gpui::rgb(ink.secondary))
+                            .text_color(gpui::rgb(home_painted(ink.secondary)))
                             .text_size(px(self.typography.helper()))
                             .whitespace_nowrap()
                             .text_ellipsis(),
@@ -148,7 +148,7 @@ impl AppView {
                                     .map(|i| if i == card_index { "●" } else { "○" })
                                     .collect::<String>(),
                             )
-                            .text_color(gpui::rgb(ink.secondary))
+                            .text_color(gpui::rgb(home_painted(ink.secondary)))
                             .text_size(px(10.0)),
                         ),
                 );
@@ -213,7 +213,7 @@ impl AppView {
                         }))
                         .child(
                             Label::new("‹")
-                                .text_color(gpui::rgb(ink.primary))
+                                .text_color(gpui::rgb(home_painted(ink.primary)))
                                 .text_size(px(18.0)),
                         ),
                 );
@@ -253,7 +253,7 @@ impl AppView {
                         }))
                         .child(
                             Label::new("›")
-                                .text_color(gpui::rgb(ink.primary))
+                                .text_color(gpui::rgb(home_painted(ink.primary)))
                                 .text_size(px(18.0)),
                         ),
                 );

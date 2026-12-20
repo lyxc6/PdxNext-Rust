@@ -301,7 +301,7 @@ impl AppView {
             .child(
                 Label::new(pick(lang, "播放集", "Playset"))
                     .font_family(font.clone())
-                    .text_color(gpui::rgb(ink.primary))
+                    .text_color(gpui::rgb(home_painted(ink.primary)))
                     .text_size(px(helper))
                     .font_semibold(),
             )

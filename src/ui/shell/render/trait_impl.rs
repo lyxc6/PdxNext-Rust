@@ -40,10 +40,9 @@ impl Render for AppView {
         self.home_news.viewport_width = available_width;
         self.home_news.viewport_height = viewport.height.as_f32();
         let home = self.route == Route::Home;
-        // Context default: Home 56 DIP, management 192 DIP. A manual choice
-        // persisted in settings overrides it on every route and at startup.
-        let collapsed = self.settings.sidebar_collapsed.unwrap_or(home);
-        self.sidebar_collapsed = collapsed;
+        // Sidebar state is user/session state, initialized once at startup
+        // (default expanded). Route changes must not rewrite it.
+        let collapsed = self.sidebar_collapsed;
         let sidebar_width = if collapsed { 56.0 } else { 192.0 };
         // A changed target restarts the 160 ms width animation from whatever
         // width is currently painted, so rapid toggles interrupt smoothly.

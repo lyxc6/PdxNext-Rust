@@ -108,7 +108,10 @@ impl AppView {
         // action row and the nearby ellipsis in normal flow so they share the
         // measured content width and cannot collide with the playset control
         // or the news row when the window is short.
-        let launch_group = div()
+        // The launch actions keep the wordmark axis. The ellipsis sits in a
+        // symmetric slot only when the row is wide enough; in narrow/wrapped
+        // layouts it moves to its own row so it never shifts the primary pair.
+        let launch_row = div()
             .w_full()
             .relative()
             .flex()
@@ -117,12 +120,32 @@ impl AppView {
             .justify_center()
             .gap(px(action_layout.gap))
             .when_some(continue_button, |this, button| this.child(button))
-            .child(launch_button)
-            .child(more_button);
-        let launch_group = if action_layout.wrap {
-            launch_group.flex_col()
+            .child(launch_button);
+        let launch_row = if action_layout.wrap {
+            launch_row.flex_col()
         } else {
-            launch_group.flex_row()
+            launch_row.flex_row().px(px(action_layout.more_size + action_layout.gap))
+        };
+        let launch_group = if action_layout.wrap {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .child(launch_row)
+                .child(more_button)
+        } else {
+            div().w_full().relative().child(launch_row).child(
+                div()
+                    .absolute()
+                    .right(px(0.0))
+                    .top_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .child(more_button),
+            )
         };
 
         let version_text = crate::ui::home::home_version_line(lang, &game);
@@ -236,7 +259,7 @@ impl AppView {
                     .child(
                         Label::new(version_corner)
                             .font_family(action_font)
-                            .text_color(gpui::rgb(ink.secondary))
+                            .text_color(gpui::rgb(home_painted(ink.secondary)))
                             .text_size(px(self.typography.helper()))
                             .font_semibold(),
                     ),

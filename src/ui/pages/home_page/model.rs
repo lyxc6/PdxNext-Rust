@@ -472,11 +472,11 @@ pub(super) fn home_action_layout(available_width: f32, scale_percent: u32) -> Ho
     let scale = (scale_percent as f32 / 100.0).clamp(1.0, 2.0);
     let gap = HOME_ACTION_GAP * scale;
     let more_size = HOME_MORE_SIZE * scale;
-    let reserve = more_size + gap;
+    let reserve = more_size * 2.0;
     let available = available_width.max(0.0);
     let min_width = HOME_ACTION_MIN_WIDTH * scale;
     let preferred = HOME_ACTION_WIDTH * scale;
-    let shared = ((available - reserve - gap) / 2.0).max(0.0);
+    let shared = ((available - reserve - gap * 3.0) / 2.0).max(0.0);
     if shared >= min_width {
         HomeActionLayout {
             button_width: shared.min(preferred),
@@ -486,7 +486,7 @@ pub(super) fn home_action_layout(available_width: f32, scale_percent: u32) -> Ho
         }
     } else {
         HomeActionLayout {
-            button_width: (available - reserve).max(1.0).min(preferred),
+            button_width: (available - more_size - gap).max(1.0).min(preferred),
             more_size,
             gap,
             wrap: true,
@@ -526,7 +526,7 @@ mod home_responsive_tests {
         // 560 window, 56 sidebar -> 504 content, 472 after page insets.
         let layout = home_action_layout(472.0, 100);
         assert!(!layout.wrap);
-        assert_eq!(layout.button_width, 200.0);
+        assert_eq!(layout.button_width, 182.0);
         // 1100 window, 192 sidebar -> 908 content, 876 after narrow insets.
         let roomy = home_action_layout(876.0, 100);
         assert!(!roomy.wrap);
@@ -534,8 +534,8 @@ mod home_responsive_tests {
         // A tighter row takes the available share (both buttons use it).
         let shared = home_action_layout(456.0, 100);
         assert!(!shared.wrap);
-        assert_eq!(shared.button_width, 198.0);
-        assert!(2.0 * shared.button_width + 2.0 * shared.gap + shared.more_size <= 456.0);
+        assert_eq!(shared.button_width, 174.0);
+        assert!(2.0 * shared.button_width + 3.0 * shared.gap + 2.0 * shared.more_size <= 456.0);
     }
 
     #[test]
@@ -543,7 +543,7 @@ mod home_responsive_tests {
         for (available, expected_width, expected_wrap) in [
             (336.0_f32, 240.0_f32, true),
             (496.0, 400.0, true),
-            (876.0, 378.0, false),
+            (876.0, 330.0, false),
         ] {
             let layout = home_action_layout(available, 200);
             assert_eq!(layout.wrap, expected_wrap);
@@ -552,7 +552,7 @@ mod home_responsive_tests {
             let width = if layout.wrap {
                 layout.button_width + layout.gap + layout.more_size
             } else {
-                2.0 * layout.button_width + 2.0 * layout.gap + layout.more_size
+                2.0 * layout.button_width + 3.0 * layout.gap + 2.0 * layout.more_size
             };
             assert!(width <= available + 0.001);
         }
@@ -578,6 +578,16 @@ const HOME_INK_DARK: u32 = 0x14151AFF;
 
 /// Bright artwork takes a dark pair; darker artwork takes a light pair. Both
 /// pairs keep main text >= 4.5:1 and secondary text >= 3:1 on their backdrop.
+
+/// Convert an RRGGBBAA readout to the opaque RGB value expected by
+/// `gpui::rgb`. Home ink tokens are compared as RRGGBBAA in contrast tests;
+/// passing them straight to `gpui::rgb` would keep only the low 24 bits and
+/// turn dark neutral ink into saturated blue. This one conversion is the
+/// only path from Home ink to a painted colour.
+pub(super) fn home_painted(ink: u32) -> u32 {
+    (ink >> 8) & 0x00FF_FFFF
+}
+
 pub(super) fn home_ink_for(light_backdrop: bool) -> HomeInk {
     let (primary, secondary) = if light_backdrop {
         (HOME_INK_DARK, 0x3A3C45FF)
@@ -604,6 +614,20 @@ mod home_ink_tests {
             assert!(contrast_ratio(ink.action_fg, HOME_PRIMARY_BG) >= 4.5);
             assert_eq!(ink.action_fg, HOME_INK_DARK);
         }
+    }
+
+    #[test]
+    #[test]
+    fn painted_home_ink_keeps_every_rgb_channel_and_is_not_blue() {
+        for ink in [HOME_INK_DARK, HOME_INK_LIGHT, 0x3A3C45FF, 0xD9DCE4FF] {
+            let rgb = super::home_painted(ink);
+            assert_eq!(rgb, (ink >> 8) & 0x00FF_FFFF);
+            assert_eq!((rgb >> 16) & 0xFF, (ink >> 24) & 0xFF);
+            assert_eq!((rgb >> 8) & 0xFF, (ink >> 16) & 0xFF);
+            assert_eq!(rgb & 0xFF, (ink >> 8) & 0xFF);
+        }
+        assert_eq!(super::home_painted(HOME_INK_DARK), 0x14151A);
+        assert_eq!(super::home_painted(HOME_INK_LIGHT), 0xF4F5F7);
     }
 
     #[test]

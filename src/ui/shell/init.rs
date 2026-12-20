@@ -200,7 +200,7 @@ impl AppView {
         );
         crate::ui::theme::set_typography(typography.clone());
         let sidebar_pref = settings.sidebar_collapsed;
-        let initial_sidebar_width = if sidebar_pref.unwrap_or(true) {
+        let initial_sidebar_width = if sidebar_pref.unwrap_or(false) {
             56.0
         } else {
             192.0
@@ -325,7 +325,7 @@ impl AppView {
             library_list_focus: cx.focus_handle(),
             library_scroll: UniformListScrollHandle::new(),
 
-            sidebar_collapsed: sidebar_pref.unwrap_or(true),
+            sidebar_collapsed: sidebar_pref.unwrap_or(false),
             sidebar_anim_epoch: 0,
             sidebar_anim_from: initial_sidebar_width,
             sidebar_anim_target: initial_sidebar_width,

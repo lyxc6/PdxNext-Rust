@@ -16,7 +16,7 @@ impl AppView {
         // custom palette can set `text` to a pure blue token, so use the
         // neutral Home ink chosen for the actual backdrop instead.
         let ink = home_ink_for(theme.light_backdrop);
-        let text_color = ink.wordmark;
+        let text_color = home_painted(ink.wordmark);
         let Some(path) = theme.logo.clone() else {
             return div()
                 .w(px(logo.width))

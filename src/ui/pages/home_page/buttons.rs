@@ -23,7 +23,7 @@ impl AppView {
     {
         if use_native_button_art() {
             if let (Some(art), Some(image)) = (theme.button_art.clone(), theme.button_art_size) {
-                let text_color = gpui::rgb(ink.action_fg);
+                let text_color = gpui::rgb(home_painted(ink.action_fg));
                 let mut button = KitButton::new(id)
                     .custom(
                         ButtonCustomVariant::new(app)
@@ -32,19 +32,17 @@ impl AppView {
                             .active(gpui::rgba(0xFFFFFF1E).into()),
                     )
                     .accessibility_id(id)
-                    .icon(IconName::Play)
                     .accessibility_label(label)
                     .child(
                         div().min_w_0().truncate().child(
                             Label::new(label)
-                                .text_color(gpui::rgb(ink.action_fg))
+                                .text_color(gpui::rgb(home_painted(ink.action_fg)))
                                 .font_family(self.typography.font_family.clone())
                                 .text_size(px(self.typography.button()))
                                 .font_bold()
                                 .text_center(),
                         ),
                     )
-                    .child(div().w(px(16.0)).flex_shrink_0())
                     .absolute()
                     .left_0()
                     .top_0()
@@ -68,28 +66,25 @@ impl AppView {
                     .into_any_element();
             }
         }
-        // The play icon occupies the row before the label, so an equal
-        // invisible spacer after it re-centres the text itself instead of the
-        // icon+label pair (which reads ~12 DIP right of centre).
+        // The official Kit button centres the label itself; no decorative icon or
+        // fake spacer may shift the text axis.
         KitButton::new(id)
             .custom(
                 ButtonCustomVariant::new(app)
-                    .foreground(gpui::rgb(ink.action_fg).into())
+                    .foreground(gpui::rgb(home_painted(ink.action_fg)).into())
                     .hover(gpui::rgb(0xE7E9ED).into())
                     .active(gpui::rgb(0xD7DBE1).into())
                     .shadow(true),
             )
             .accessibility_id(id)
-            .icon(IconName::Play)
             .accessibility_label(label)
-            .child(div().w(px(16.0)).flex_shrink_0())
             .child(
                 div()
                     .min_w_0()
                     .truncate()
                     .child(
                         Label::new(label)
-                            .text_color(gpui::rgb(ink.action_fg))
+                            .text_color(gpui::rgb(home_painted(ink.action_fg)))
                             .font_family(self.typography.font_family.clone())
                             .text_size(px(self.typography.button()))
                             .font_bold()
@@ -103,7 +98,7 @@ impl AppView {
             .text_size(px(self.typography.button()))
             .rounded(px(8.0))
             .bg(gpui::rgb(0xF6F7F9))
-            .text_color(gpui::rgb(ink.action_fg))
+            .text_color(gpui::rgb(home_painted(ink.action_fg)))
             .font_family(self.typography.font_family.clone())
             .on_click(on_click)
             .into_any_element()
@@ -129,7 +124,7 @@ impl AppView {
         let mut button = KitButton::new(id)
             .custom(
                 ButtonCustomVariant::new(app)
-                    .foreground(gpui::rgb(ink.primary).into())
+                    .foreground(gpui::rgb(home_painted(ink.primary)).into())
                     .hover(gpui::rgba(0x2A2D36E6).into())
                     .active(gpui::rgba(0x22242CE6).into()),
             )
@@ -138,7 +133,7 @@ impl AppView {
             .child(
                 div().min_w_0().truncate().child(
                     Label::new(label)
-                        .text_color(gpui::rgb(ink.primary))
+                        .text_color(gpui::rgb(home_painted(ink.primary)))
                         .font_family(self.typography.font_family.clone())
                         .text_size(px(self.typography.button()))
                         .font_semibold()
