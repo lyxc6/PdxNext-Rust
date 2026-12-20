@@ -1,4 +1,5 @@
-use super::render_browse::gallery_text_height;
+use super::render_browse::{compact_page_numbers, gallery_layout, gallery_text_height, paging_state};
+use gpui_kit::px;
 use super::render_shared::{changelog_page_targets, compact_count, subscription_state_summary, workshop_state_label};
 use crate::contracts::WorkshopItem;
 use crate::ui::theme;
@@ -128,4 +129,60 @@ fn changelog_paging_offers_a_next_page_only_after_a_full_page() {
     assert_eq!(changelog_page_targets(3, 10, false), (Some(2), Some(4)));
     assert_eq!(changelog_page_targets(2, 3, false), (Some(1), None));
     assert_eq!(changelog_page_targets(2, 10, true), (None, None));
+}
+
+#[test]
+fn the_footer_keeps_page_context_but_drops_numbers_when_narrow() {
+    assert!(compact_page_numbers(5, 20, true).is_empty());
+    assert!(compact_page_numbers(1, 1, false).is_empty());
+    let wide = compact_page_numbers(5, 20, false);
+    assert_eq!(wide, [1, 4, 5, 6, 20]);
+    let edge = compact_page_numbers(20, 20, false);
+    assert_eq!(edge, [1, 19, 20]);
+}
+
+#[test]
+fn a_pending_page_keeps_the_previous_caption_instead_of_2_over_1() {
+    // The result on screen is page 1 of 1 while page 2 is still loading.
+    let loading = paging_state(Some((1, 1)), true);
+    assert_eq!(loading.page, 1);
+    assert_eq!(loading.total, Some(1));
+    assert_eq!((loading.prev, loading.next), (None, None));
+    // A response that reports page 3 of 1 is clamped, never "3 / 1".
+    let clamped = paging_state(Some((3, 1)), false);
+    assert_eq!(clamped.page, 1);
+    assert_eq!(clamped.total, Some(1));
+    // Without any result the total stays unknown instead of being invented.
+    let unknown = paging_state(None, true);
+    assert_eq!(unknown.total, None);
+    assert_eq!((unknown.prev, unknown.next), (None, None));
+    // A known multi-page result enables both boundaries in the middle.
+    let middle = paging_state(Some((2, 3)), false);
+    assert_eq!(
+        (middle.page, middle.total, middle.prev, middle.next),
+        (2, Some(3), Some(1), Some(3))
+    );
+}
+
+#[test]
+fn page_shortcuts_never_leave_the_known_range() {
+    assert_eq!(compact_page_numbers(0, 5, false), [1, 2, 5]);
+    assert_eq!(compact_page_numbers(3, 1, false), Vec::<u32>::new());
+    assert_eq!(compact_page_numbers(9, 5, false), [1, 4, 5]);
+    assert_eq!(compact_page_numbers(5, 5, false), [1, 4, 5]);
+}
+#[test]
+fn the_gallery_uses_the_available_width_without_exceeding_five_columns() {
+    for width in [560.0, 720.0, 1100.0, 1920.0] {
+        let (columns, cell) = gallery_layout(px(width), 192.0);
+        assert!((1..=5).contains(&columns), "{width}: {columns}");
+        assert!(cell >= 160.0, "{width}: {cell}");
+    }
+    let (narrow, _) = gallery_layout(px(560.0), 192.0);
+    let (wide, _) = gallery_layout(px(1920.0), 192.0);
+    assert!(narrow <= wide);
+    assert_eq!(wide, 5);
+    // Collapsing the sidebar gains columns instead of losing them.
+    let (collapsed, _) = gallery_layout(px(560.0), 56.0);
+    assert!(collapsed >= narrow);
 }

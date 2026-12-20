@@ -7,6 +7,7 @@ use crate::workshop::online::{DescriptionKind, RelatedItem};
 use crate::ui::pages::shared_page::ellipsize;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::base::Disableable as _;
+use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::skeleton::Skeleton;
 
@@ -340,3 +341,116 @@ fn render_translation_node(
     node
 }
 
+
+/// A full-screen in-app gallery for the real Steam media strip. It is only
+/// built when `images` is non-empty; closing returns to the same detail tab
+/// and scroll state without opening an external browser.
+pub(super) fn workshop_media_overlay(
+    detail: &ItemDetail,
+    images: &[String],
+    lang: Lang,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
+    if images.is_empty() {
+        return div().into_any_element();
+    }
+    let grid = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(styled_text(
+                    format!("{} · {}", pick(lang, "相册", "Gallery"), images.len()),
+                    TextKind::H3,
+                    theme::TEXT(),
+                    true,
+                ))
+                .child(
+                    Button::new("workshop-media-close")
+                        .ghost()
+                        .tab_stop(true)
+                        .h(px(workshop_control_height()))
+                        .label(pick(lang, "关闭", "Close"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.workshop_ui.media_open = false;
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(
+            div().flex().flex_wrap().gap_2().children(images.iter().enumerate().map(
+                |(index, url)| {
+                    let target = url.clone();
+                    let image = detail.gallery.get(url);
+                    div().w(px(280.0)).flex().flex_col().gap_1().child(
+                        Button::new(("workshop-media-image", index))
+                            .ghost()
+                            .p_0()
+                            .w_full()
+                            .tab_stop(true)
+                            .accessibility_label(pick(lang, "打开原图", "Open full image"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_workshop_url(&target, cx);
+                            }))
+                            .child(match image {
+                                Some(path) => {
+                                    cover(Some(path), 280.0, 158.0, ObjectFit::Contain)
+                                        .into_any_element()
+                                }
+                                None if detail.gallery_failures.contains(url) => div()
+                                    .w_full()
+                                    .h(px(158.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(styled_text(
+                                        pick(lang, "图片加载失败", "Image failed to load"),
+                                        TextKind::Tiny,
+                                        theme::MUTED(),
+                                        false,
+                                    ))
+                                    .into_any_element(),
+                                None => div()
+                                    .w_full()
+                                    .h(px(158.0))
+                                    .rounded_md()
+                                    .overflow_hidden()
+                                    .child(Skeleton::new().size_full())
+                                    .into_any_element(),
+                            }),
+                    )
+                },
+            )),
+        );
+    div()
+        .id("workshop-media-overlay")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .occlude()
+        .bg(gpui::rgba(0x000000C0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id("workshop-media-panel")
+                .w_full()
+                .max_w(px(920.0))
+                .max_h(px(620.0))
+                .overflow_y_scroll()
+                .rounded_lg()
+                .border_1()
+                .border_color(rgb(theme::BORDER_SOFT()))
+                .bg(rgb(theme::SURFACE()))
+                .p_4()
+                .child(grid),
+        )
+        .into_any_element()
+}

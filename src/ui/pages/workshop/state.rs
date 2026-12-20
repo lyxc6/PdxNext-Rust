@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 
+use crate::workshop::catalog::FilterDraft;
 use crate::workshop::online::{FilterGroup, OnlineResult, WorkshopChange, WorkshopComments, WorkshopDetail};
 use crate::workshop::subscription::SubscriptionState;
 use crate::workshop::{WorkshopPage, WorkshopSort};
@@ -17,6 +18,8 @@ use super::super::*;
 
 pub(super) const REQUEST_TIMEOUT: u64 = 12;
 pub(super) const LOCAL_PAGE_SIZE: usize = 30;
+pub(super) const PAGE_SIZE_OPTIONS: [u32; 3] = crate::workshop::online::STEAM_PAGE_SIZES;
+pub(super) const DEFAULT_PAGE_SIZE: u32 = crate::workshop::online::STEAM_PAGE_SIZE_DEFAULT;
 pub(super) const COMMENTS_PAGE_SIZE: u32 = 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -59,12 +62,14 @@ pub(super) struct BrowseRequest {
     pub(super) excluded_tags: Vec<String>,
     pub(super) included_app_ids: Vec<u32>,
     pub(super) excluded_app_ids: Vec<u32>,
+    pub(super) required_app_ids: Vec<u32>,
     pub(super) show_incompatible: bool,
     pub(super) days: Option<i32>,
     pub(super) sort: WorkshopSort,
     pub(super) scope: Scope,
     pub(super) installed_filter: InstalledFilter,
     pub(super) page: u32,
+    pub(super) per_page: u32,
 }
 
 pub(crate) struct WorkshopUi {
@@ -72,21 +77,26 @@ pub(crate) struct WorkshopUi {
     pub(super) tags: Entity<InputState>,
     pub(super) scope: Scope,
     pub(super) installed_filter: InstalledFilter,
+    pub(super) per_page: u32,
     pub(super) sort: WorkshopSort,
     pub(super) sort_open: bool,
     pub(super) sort_motion: MotionSlot,
     pub(super) filters_open: bool,
     pub(super) filter_motion: MotionSlot,
     pub(super) filter_game_id: Option<String>,
+    pub(super) filter_zh: bool,
     pub(super) filter_groups: Option<Vec<FilterGroup>>,
     pub(super) filter_loading: bool,
     pub(super) filter_error: Option<String>,
     pub(super) filter_epoch: u64,
     pub(super) selected_tags: Vec<String>,
+    /// Pending edits inside the filter panel; Apply commits them.
+    pub(super) filter_draft: FilterDraft,
     pub(super) excluded_tags: Vec<String>,
     pub(super) included_app_ids: Vec<u32>,
     pub(super) excluded_app_ids: Vec<u32>,
     pub(super) required_app_ids: Vec<u32>,
+    pub(super) show_incompatible: bool,
     pub(super) days: Option<i32>,
     pub(super) view_mode: ViewMode,
     pub(super) prefs_loaded: bool,
@@ -113,8 +123,10 @@ pub(crate) struct WorkshopUi {
     pub(super) detail_closing: bool,
     /// Route to return to when a detail was opened from outside the Workshop.
     pub(super) detail_return: Option<crate::contracts::Route>,
+    pub(super) media_open: bool,
     pub(super) detail_epoch: Arc<AtomicU64>,
     pub(super) detail_scroll: ScrollHandle,
+    pub(super) detail_tab_swap: crate::ui::shared::TabSwap,
     pub(super) detail_motion: MotionSlot,
     pub(super) detail_motion_key: u64,
     pub(super) subscription_motion: MotionSlot,
@@ -185,6 +197,17 @@ pub(super) enum DetailTab {
     Updates,
 }
 
+impl DetailTab {
+    pub(super) fn index(self) -> usize {
+        match self {
+            Self::Description => 0,
+            Self::Related => 1,
+            Self::Comments => 2,
+            Self::Updates => 3,
+        }
+    }
+}
+
 impl WorkshopUi {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
@@ -204,21 +227,25 @@ impl WorkshopUi {
             tags,
             scope: Scope::default(),
             installed_filter: InstalledFilter::default(),
+            per_page: DEFAULT_PAGE_SIZE,
             sort: WorkshopSort::Trending,
             sort_open: false,
             sort_motion: MotionSlot::new("workshop-sort-panel"),
             filters_open: false,
             filter_motion: MotionSlot::new("workshop-filter-panel-motion"),
             filter_game_id: None,
+            filter_zh: false,
             filter_groups: None,
             filter_loading: false,
             filter_error: None,
             filter_epoch: 0,
             selected_tags: Vec::new(),
+            filter_draft: FilterDraft::default(),
             excluded_tags: Vec::new(),
             included_app_ids: Vec::new(),
             excluded_app_ids: Vec::new(),
             required_app_ids: Vec::new(),
+            show_incompatible: false,
             days: None,
             view_mode: ViewMode::default(),
             prefs_loaded: false,
@@ -242,8 +269,10 @@ impl WorkshopUi {
             detail_history: Vec::new(),
             detail_closing: false,
             detail_return: None,
+            media_open: false,
             detail_epoch: Arc::new(AtomicU64::new(0)),
             detail_scroll: ScrollHandle::new(),
+            detail_tab_swap: crate::ui::shared::TabSwap::new(),
             detail_motion: MotionSlot::new("workshop-detail"),
             detail_motion_key: 0,
             subscription_motion: MotionSlot::new("workshop-subscription"),

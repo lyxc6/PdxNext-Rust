@@ -1,6 +1,7 @@
 use super::super::super::*;
 use super::super::state::*;
 use super::render_shared::*;
+use super::render_media::workshop_media_overlay;
 use super::render_browse::workshop_control_height;
 use crate::ui::motion::{self, MotionResolution, MotionRun};
 use crate::ui::theme;
@@ -18,12 +19,16 @@ impl AppView {
         detail_run: MotionRun,
         subscription_run: MotionRun,
         motion_resolution: MotionResolution,
-        viewport: Size<Pixels>,
+        _viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.lang;
         let fetched = detail.online.as_ref().map(|result| &result.value);
         let item = fetched.map_or(&detail.item, |online| &online.item);
+        // Only a real Steam media strip fills the gallery. The preview is
+        // still shown in the summary, but item details remain reachable when
+        // Steam returned no separate gallery media.
+        let media = fetched.map(|online| online.images.as_slice()).unwrap_or(&[]);
         let cover_path = detail
             .item
             .preview_path
@@ -248,12 +253,28 @@ impl AppView {
                             }),
                     ),
             );
+        let media_button = (!media.is_empty()).then(|| {
+            Button::new("workshop-detail-media")
+                .ghost()
+                .tab_stop(true)
+                .h(px(workshop_control_height()))
+                .label(format!(
+                    "{} {}",
+                    pick(lang, "相册", "Gallery"),
+                    media.len()
+                ))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.workshop_ui.media_open = true;
+                    cx.notify();
+                }))
+        });
         let item_alert = detail.detail_error.as_ref().or_else(|| {
             detail
                 .online
                 .as_ref()
                 .and_then(|online| online.warning.as_ref())
         });
+        let media_overlay = self.workshop_ui.media_open.then(|| workshop_media_overlay(detail, media, lang, cx));
         let tabs = [
             DetailTab::Description,
             DetailTab::Related,
@@ -264,33 +285,30 @@ impl AppView {
             .iter()
             .position(|tab| *tab == detail.tab)
             .unwrap_or(0);
-        let detail_tabs = TabBar::new("workshop-detail-tabs")
-            .underline()
-            .selected_index(tab_index)
-            .children(
-                tabs.iter()
-                    .map(|tab| Tab::new().label(detail_tab_label(*tab, lang))),
-            )
-            .on_click(cx.listener(move |this, index: &usize, _, cx| {
+        self.workshop_ui.detail_tab_swap.sync(tab_index);
+        let detail_tabs = crate::ui::shared::tab_bar(
+            "workshop-detail-tabs",
+            tabs.iter().map(|tab| detail_tab_label(*tab, lang).into()),
+            tab_index,
+            cx.listener(move |this, index, _, cx| {
                 if let Some(tab) = tabs.get(*index).copied() {
                     this.select_workshop_tab(tab, cx);
                 }
-            }));
+            }),
+        );
+        let swap = self.workshop_ui.detail_tab_swap.clone();
         let body = match detail.tab {
-            DetailTab::Description => self.workshop_description(detail, item, cx),
-            DetailTab::Related => self.workshop_related(detail, cx),
-            DetailTab::Comments => self.workshop_comments(detail, cx),
-            DetailTab::Updates => self.workshop_updates(detail, cx),
+            DetailTab::Description => self.workshop_description(detail, item, cx).into_any_element(),
+            DetailTab::Related => self.workshop_related(detail, cx).into_any_element(),
+            DetailTab::Comments => self.workshop_comments(detail, cx).into_any_element(),
+            DetailTab::Updates => self.workshop_updates(detail, cx).into_any_element(),
         };
-        let summary_height = if self.narrow { 270.0 } else { 292.0 };
-        let warning_height = if item_alert.is_some() { 44.0 } else { 0.0 }
-            + if detail.account_error.is_some() {
-                28.0
-            } else {
-                0.0
-            };
+        let body = swap.render("workshop-detail-swap", motion_resolution, body);
         let content = div()
             .w_full()
+            .h_full()
+            .min_h_0()
+            .overflow_hidden()
             .py_3()
             .flex()
             .flex_col()
@@ -335,16 +353,22 @@ impl AppView {
                 )
             })
             .child(detail_tabs)
+            .when_some(media_button, |this, button| this.child(div().flex().child(button)))
             .child(
+                // The summary above is content-sized; the tab body takes the
+                // remaining height and scrolls on its own, so a short window
+                // never cuts the last rows off behind a guessed fixed height.
                 div()
                     .id("workshop-detail-content")
-                    .h((viewport.height - px(summary_height + warning_height)).max(px(150.0)))
+                    .flex_1()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.workshop_ui.detail_scroll)
                     .border_t_1()
                     .border_color(gpui::rgb(theme::BORDER_SOFT()))
                     .child(div().max_w(px(920.0)).py_3().pr_3().child(body)),
             )
+            .when_some(media_overlay, |this, overlay| this.child(overlay))
             .when(self.workshop_ui.detail_closing, |this| {
                 // The old detail is still painted while it slides out; the
                 // overlay keeps its controls from receiving clicks.

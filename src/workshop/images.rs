@@ -61,19 +61,30 @@ pub fn cached_workshop_image(cache_root: &Path, url: &str) -> Option<PathBuf> {
 }
 
 /// Fetch a Steam-hosted preview or screenshot on a background worker.
-/// Return a cached, square, blurred backdrop made from the same source image.
+/// Return the original cached image plus a cached square blurred backdrop
+/// made from the same source image.
 ///
 /// The original is kept intact for the foreground `ObjectFit::Contain` layer;
-/// this derivative only fills the uncovered edges of a 1:1 tile.
+/// the derivative only fills the uncovered edges of a 1:1 tile. Decoding is
+/// isolated per image: a bad source never blocks other tiles.
+pub fn load_workshop_cover(cache_root: &Path, url: &str) -> AppResult<(PathBuf, Option<PathBuf>)> {
+    let root = workshop_root(cache_root);
+    let source = load_workshop_image(&root, url)?;
+    let backdrop = build_workshop_backdrop(&root, url, &source).ok();
+    Ok((source, backdrop))
+}
+
 pub fn load_workshop_backdrop(cache_root: &Path, url: &str) -> AppResult<PathBuf> {
     let root = workshop_root(cache_root);
     let source = load_workshop_image(&root, url)?;
-    let Some(digest) = image_key(url, STEAM_IMAGE_HOSTS) else {
-        return Ok(source);
-    };
+    build_workshop_backdrop(&root, url, &source)
+}
+
+fn build_workshop_backdrop(root: &Path, url: &str, source: &Path) -> AppResult<PathBuf> {
+    let digest = image_key(url, STEAM_IMAGE_HOSTS)
+        .ok_or_else(|| AppError::new(ErrorKind::InvalidData, "Invalid image URL"))?;
     let directory = root.join("workshop-backdrops");
-    let key = format!("{digest:x}");
-    let target = directory.join(format!("{key}.png"));
+    let target = directory.join(format!("{digest:x}.png"));
     if target.is_file() {
         return Ok(target);
     }
@@ -83,22 +94,19 @@ pub fn load_workshop_backdrop(cache_root: &Path, url: &str) -> AppResult<PathBuf
     if target.is_file() {
         return Ok(target);
     }
-    let image = match image::open(&source) {
-        Ok(image) => image,
-        Err(_) => return Ok(source),
-    };
+    let image = image::open(source)
+        .map_err(|error| AppError::new(ErrorKind::InvalidData, error.to_string()))?;
     let backdrop = image
         .resize_to_fill(64, 64, image::imageops::FilterType::Triangle)
         .blur(8.0)
         .resize_exact(192, 192, image::imageops::FilterType::Triangle);
     let mut encoded = Cursor::new(Vec::new());
-    if backdrop.write_to(&mut encoded, image::ImageFormat::Png).is_err() {
-        return Ok(source);
-    }
+    backdrop
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .map_err(|error| AppError::new(ErrorKind::InvalidData, error.to_string()))?;
     atomic_write(&target, encoded.get_ref())?;
     Ok(target)
 }
-
 pub fn load_workshop_image(cache_root: &Path, url: &str) -> AppResult<PathBuf> {
     load_remote_image(
         &workshop_root(cache_root),

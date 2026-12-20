@@ -1,6 +1,8 @@
 use super::super::*;
 use super::state::*;
-use super::service::{browse, split_workshop_tags, workshop_error_message};
+use super::service::{
+    begin_browse_request, browse, browse_response_is_current, workshop_error_message,
+};
 use crate::workshop;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +16,7 @@ impl AppView {
     pub(crate) fn ensure_workshop(&mut self, cx: &mut Context<Self>) {
         let Some((game, app_id)) = self.workshop_game() else {
             let ui = &mut self.workshop_ui;
-            ui.browse_epoch = ui.browse_epoch.wrapping_add(1);
+            begin_browse_request(&mut ui.browse_epoch);
             ui.browse_task = None;
             ui.request = None;
             ui.cover_tasks.clear();
@@ -34,10 +36,12 @@ impl AppView {
         {
             self.load_workshop_page(1, false, false, cx);
         }
-        if self.workshop_ui.filter_game_id.as_deref() != Some(game.id.as_str()) {
+        let zh = self.lang == Lang::Zh;
+        if self.workshop_ui.filter_game_id.as_deref() != Some(game.id.as_str())
+            || self.workshop_ui.filter_zh != zh
+        {
             self.workshop_ui.filter_game_id = Some(game.id.clone());
-            self.workshop_ui.filter_groups = None;
-            self.workshop_ui.selected_tags.clear();
+            self.workshop_ui.filter_zh = zh;
             self.load_workshop_filters(app_id, cx);
         }
     }
@@ -54,16 +58,17 @@ impl AppView {
         };
         let lang = self.lang;
         let ui = &mut self.workshop_ui;
-        let mut tags = split_workshop_tags(ui.tags.read(cx).value().as_ref());
-        for tag in &ui.selected_tags {
-            if !tags.iter().any(|existing| existing.eq_ignore_ascii_case(tag)) {
-                tags.push(tag.clone());
-            }
-        }
+        let tags = ui.selected_tags.clone();
         let excluded_tags = ui.excluded_tags.clone();
         let included_app_ids = ui.included_app_ids.clone();
         let excluded_app_ids = ui.excluded_app_ids.clone();
-        let show_incompatible = false;
+        let mut required_app_ids = ui.required_app_ids.clone();
+        // The selected DLC rows are the `appids_required_for_use[]` filter;
+        // keep them in the browse request so every page and cache key uses the
+        // same complete parameter set.
+        required_app_ids.sort_unstable();
+        required_app_ids.dedup();
+        let show_incompatible = ui.show_incompatible;
         let days = ui.days;
         let request = BrowseRequest {
             game_id: game.id.clone(),
@@ -73,12 +78,14 @@ impl AppView {
             excluded_tags,
             included_app_ids,
             excluded_app_ids,
+            required_app_ids,
             show_incompatible,
             days,
             sort: ui.sort,
             scope: ui.scope,
             installed_filter: ui.installed_filter,
             page,
+            per_page: ui.per_page,
         };
         let same_request = ui.request.as_ref() == Some(&request);
         if !force && same_request {
@@ -86,8 +93,7 @@ impl AppView {
         }
         let cached_page = ui.pages.get(&request).cloned();
 
-        ui.browse_epoch = ui.browse_epoch.wrapping_add(1);
-        let epoch = ui.browse_epoch;
+        let epoch = begin_browse_request(&mut ui.browse_epoch);
         ui.cover_tasks.clear();
         ui.loading = true;
         ui.error = None;
@@ -124,17 +130,20 @@ impl AppView {
                 .spawn(async move { browse(&game, &worker_request, &fetch_cache) })
                 .await;
             let _ = view.update(cx, |this, cx| {
-                if this.workshop_ui.browse_epoch != epoch
-                    || !this.is_current_workshop(&request.game_id, request.app_id)
-                {
+                if !browse_response_is_current(
+                    this.workshop_ui.browse_epoch,
+                    epoch,
+                    this.is_current_workshop(&request.game_id, request.app_id),
+                    this.workshop_ui.request.as_ref() == Some(&request),
+                ) {
                     return;
                 }
                 let ui = &mut this.workshop_ui;
                 ui.loading = false;
                 match result {
                     Ok(mut page) => {
-                        if page.page > page.total_pages {
-                            this.load_workshop_page(page.total_pages, false, false, cx);
+                        if page.page > page.total_pages.max(1) {
+                            this.load_workshop_page(page.total_pages.max(1), false, false, cx);
                             return;
                         }
                         ui.pages.insert(request.clone(), page.clone());
@@ -148,6 +157,10 @@ impl AppView {
                         ui.result = Some(page);
                         this.load_workshop_covers(rows, epoch, cx);
                     }
+                    // A failed refresh keeps the same-query page already on
+                    // screen (the UI shows the error and a retry action above
+                    // it). A changed query cleared it when the request began,
+                    // and an online timeout never receives local rows.
                     Err(error) => ui.error = Some(workshop_error_message(&error, lang)),
                 }
                 cx.notify();
@@ -168,6 +181,9 @@ impl AppView {
                 _ => ViewMode::Grid,
             };
             self.workshop_ui.days = preferences.days;
+            self.workshop_ui.show_incompatible = preferences.show_incompatible;
+            self.workshop_ui.per_page =
+                crate::workshop::online::normalized_page_size(preferences.per_page);
             cx.notify();
         }
     }
@@ -181,7 +197,8 @@ impl AppView {
                 ViewMode::List => "list".into(),
             },
             days: self.workshop_ui.days,
-            show_incompatible: false,
+            show_incompatible: self.workshop_ui.show_incompatible,
+            per_page: self.workshop_ui.per_page,
         };
         cx.background_executor()
             .spawn(async move { crate::workshop::save_workshop_preferences(&cache, &preferences) })

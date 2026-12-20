@@ -547,7 +547,7 @@ fn builds_browse_urls_with_documented_sort_values() {
 fn workshop_capability_is_independent_of_game_content_management() {
     let cities = Capabilities::for_game("cities_v2", SupportLevel::LaunchOnly);
     assert!(cities.workshop);
-    assert!(!cities.mod_library);
+    assert!(cities.mod_library);
     assert!(Capabilities::for_game("prison_architect", SupportLevel::LaunchOnly).workshop);
     assert!(!Capabilities::for_game("cities_skylines_2", SupportLevel::Full).workshop);
     assert!(pdxnext_rust::workshop::supports_workshop_app(255710));

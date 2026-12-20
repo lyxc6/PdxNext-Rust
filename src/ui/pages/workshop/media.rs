@@ -30,17 +30,12 @@ impl AppView {
                 .push(cx.spawn(async move |view, cx| {
                     let executor = cx.background_executor().clone();
                     for url in urls {
-                        let (result, backdrop) = {
+                        let result = {
                             let url = url.clone();
                             let cache = cache.clone();
                             executor
                                 .spawn(async move {
-                                    let image = workshop::load_workshop_image(&cache, &url);
-                                    let backdrop = image
-                                        .as_ref()
-                                        .ok()
-                                        .and_then(|_| workshop::load_workshop_backdrop(&cache, &url).ok());
-                                    (image, backdrop)
+                                    workshop::load_workshop_cover(&cache, &url).map(|(image, backdrop)| (image, backdrop))
                                 })
                                 .await
                         };
@@ -50,19 +45,22 @@ impl AppView {
                                 return false;
                             }
                             match result {
-                                Ok(path) => {
+                                Ok((path, backdrop)) => {
                                     ui.covers.insert(url.clone(), path);
+                                    ui.cover_failures.remove(&url);
                                     match backdrop {
                                         Some(path) => {
                                             ui.backdrop_failures.remove(&url);
                                             ui.backdrops.insert(url, path);
                                         }
                                         None => {
+                                            ui.backdrops.remove(&url);
                                             ui.backdrop_failures.insert(url);
                                         }
                                     }
                                 }
                                 Err(_) => {
+                                    ui.backdrops.remove(&url);
                                     // A failed cover settles to the plain surface
                                     // instead of pulsing forever.
                                     ui.cover_failures.insert(url);

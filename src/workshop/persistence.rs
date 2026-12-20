@@ -49,6 +49,14 @@ pub struct WorkshopPreferences {
     pub view_mode: String,
     pub days: Option<i32>,
     pub show_incompatible: bool,
+    /// One of Steam's honoured page sizes (15, 30, 50). Missing in older
+    /// documents, so serde's default keeps the old 30-row layout on upgrade.
+    #[serde(default = "default_page_size")]
+    pub per_page: u32,
+}
+
+fn default_page_size() -> u32 {
+    super::online::STEAM_PAGE_SIZE_DEFAULT
 }
 
 const PREFERENCES_KEY: &str = "workshop/page-preferences";
@@ -87,5 +95,26 @@ mod tests {
     fn the_workshop_cache_resolves_to_its_data_root() {
         let root = Path::new("G:/data");
         assert_eq!(data_root_for(&root.join("workshop-cache")), root);
+    }
+    #[test]
+    fn page_size_survives_the_preferences_round_trip_and_defaults_when_missing() {
+        let preferences = WorkshopPreferences {
+            view_mode: "grid".into(),
+            days: Some(30),
+            show_incompatible: true,
+            per_page: 50,
+        };
+        let json = serde_json::to_string(&preferences).unwrap();
+        let restored: WorkshopPreferences = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.per_page, 50);
+        assert_eq!(restored.view_mode, "grid");
+        // Documents saved before the page-size selector have no field; they
+        // keep the old 30-row layout instead of failing to load.
+        let legacy: WorkshopPreferences = serde_json::from_str(
+            r#"{"view_mode":"list","days":null,"show_incompatible":false}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.per_page, 30);
+        assert_eq!(legacy.view_mode, "list");
     }
 }

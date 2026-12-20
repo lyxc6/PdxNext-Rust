@@ -32,6 +32,7 @@ impl AppView {
             .fetch_add(1, Ordering::Relaxed)
             .wrapping_add(1);
         ui.detail_closing = false;
+        ui.media_open = false;
         ui.detail_scroll = ScrollHandle::new();
         let id = item.id.clone();
         ui.detail = Some(ItemDetail {
@@ -94,13 +95,14 @@ impl AppView {
                     }
                     match result {
                         Ok(online) => {
-                            let urls: Vec<String> =
-                                std::iter::once(&online.value.item.preview_url)
-                                    .chain(&online.value.images)
-                                    .filter(|url| !url.is_empty())
-                                    .take(12)
-                                    .cloned()
-                                    .collect();
+                            // Prefetch the summary preview plus every real
+                            // Steam gallery image. The gallery renders exactly
+                            // `online.value.images`, so truncating here would
+                            // leave later tiles as skeletons forever.
+                            let urls = workshop_gallery_urls(
+                                &online.value.item.preview_url,
+                                &online.value.images,
+                            );
                             detail.online = Some(online);
                             let start_comments = should_load_comments(
                                 detail.tab,
@@ -143,6 +145,12 @@ impl AppView {
         if let Some(route) = self.workshop_ui.detail_return.take() {
             self.workshop_ui.close_detail();
             self.goto(route, window, cx);
+            // The browse request, page, list scroll and selected row are kept
+            // untouched by a direct open. `goto` focuses the page search box,
+            // so put keyboard focus back on the Mod list the detail came from.
+            if route == crate::contracts::Route::ModLibrary {
+                self.list_focus.focus(window, cx);
+            }
             cx.notify();
             return;
         }
@@ -207,6 +215,9 @@ impl AppView {
     }
 
     pub(super) fn load_workshop_gallery(&mut self, urls: Vec<String>, epoch: u64, cx: &mut Context<Self>) {
+        if let Some(detail) = self.workshop_ui.detail.as_mut() {
+            finalize_gallery_retry(detail, &urls);
+        }
         let cache = self.data_root.join("workshop-cache");
         cx.spawn(async move |view, cx| {
             let executor = cx.background_executor().clone();
@@ -249,6 +260,11 @@ impl AppView {
             return;
         };
         if detail.tab != tab {
+            let from = detail.tab.index();
+            let to = tab.index();
+            self.workshop_ui
+                .detail_tab_swap
+                .select(to, (to as f32 - from as f32).signum());
             self.workshop_ui.detail_scroll = ScrollHandle::new();
             detail.tab = tab;
         }
@@ -366,6 +382,23 @@ impl AppView {
     }
 }
 
+/// URLs to prefetch for the detail view: the summary preview once, then every
+/// gallery image in order. Empty entries are skipped. Every non-empty entry of
+/// `images` is kept (including repeats) so the prefetched set is exactly what
+/// the gallery renders; the loader deduplicates concurrent work by URL.
+fn workshop_gallery_urls(preview_url: &str, images: &[String]) -> Vec<String> {
+    let mut urls = Vec::new();
+    if !preview_url.is_empty() {
+        urls.push(preview_url.to_owned());
+    }
+    for url in images {
+        if !url.is_empty() {
+            urls.push(url.clone());
+        }
+    }
+    urls
+}
+
 fn open_external_target(target: &str) -> std::io::Result<()> {
     if target.starts_with("https://") || target.starts_with("http://") {
         std::process::Command::new("rundll32.exe")
@@ -377,5 +410,49 @@ fn open_external_target(target: &str) -> std::io::Result<()> {
             .arg(target)
             .spawn()
             .map(|_| ())
+    }
+}
+
+fn finalize_gallery_retry(detail: &mut ItemDetail, urls: &[String]) {
+    for url in urls {
+        detail.gallery_failures.remove(url);
+    }
+}
+#[cfg(test)]
+mod gallery_prefetch_tests {
+    // Narrow import: a parent glob would bring in GPUI's `test` macro.
+    use super::workshop_gallery_urls;
+
+    #[test]
+    fn gallery_prefetch_covers_every_steam_image_without_losing_the_preview() {
+        let images: Vec<String> = (0..21)
+            .map(|index| format!("https://images.steamusercontent.com/ugc/{index}/shot"))
+            .collect();
+        let urls = workshop_gallery_urls("https://images.steamusercontent.com/ugc/cover", &images);
+        assert_eq!(urls.len(), 22);
+        assert_eq!(urls[0], "https://images.steamusercontent.com/ugc/cover");
+        for (index, image) in images.iter().enumerate() {
+            assert_eq!(&urls[index + 1], image, "image {index}");
+        }
+        // The last gallery image is prefetched, so the overlay cannot leave it
+        // on a skeleton forever.
+        assert_eq!(urls.last(), images.last());
+    }
+
+    #[test]
+    fn gallery_prefetch_skips_empty_entries_and_uses_the_same_order() {
+        let images = vec![
+            String::new(),
+            "https://images.steamusercontent.com/ugc/1/a".into(),
+            "https://images.steamusercontent.com/ugc/1/b".into(),
+        ];
+        let urls = workshop_gallery_urls("", &images);
+        assert_eq!(
+            urls,
+            [
+                "https://images.steamusercontent.com/ugc/1/a",
+                "https://images.steamusercontent.com/ugc/1/b"
+            ]
+        );
     }
 }

@@ -43,6 +43,14 @@ pub(crate) fn translate_workshop_text_while(
         &settings.language,
     )
     .endpoint_code();
+    // Same-language text is already the result. Only skip on an unambiguous
+    // signal: a pure Han body for a Chinese target, or text with positive
+    // English word evidence for English. Mixed Steam descriptions and other
+    // pure-Latin languages still go to the engine so nothing is skipped by
+    // letter shape alone.
+    if source_is_target_language(text, language) {
+        return Ok(text.to_owned());
+    }
     let (excerpt, truncated) = translation_excerpt(text);
     let engine_key = if translator.is_some() {
         "openai"
@@ -172,6 +180,59 @@ fn split_affixes(part: &str) -> (&str, &str, &str) {
     )
 }
 
+/// Whether `text` is already written in the endpoint target language.
+///
+/// For a Chinese target, Han text without kana/hangul or Latin words is
+/// already Chinese; mixed text is still sent. For English, ASCII letters
+/// alone prove nothing: French "Bonjour le monde" and German "Guten Tag" are
+/// also pure Latin. Only text containing a clear English function word is
+/// treated as English. Anything uncertain goes to the engine, where an
+/// English-to-English round trip returns the source and is dropped as
+/// unchanged, so the cost of uncertainty is one request, never a skipped
+/// translation of another language.
+fn source_is_target_language(text: &str, target: &str) -> bool {
+    let has_han = text.chars().any(|ch| {
+        matches!(ch as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)
+    });
+    let has_kana_or_hangul = text
+        .chars()
+        .any(|ch| matches!(ch as u32, 0x3040..=0x30FF | 0xAC00..=0xD7AF));
+    match target {
+        // Han text without kana/hangul or Latin words is already Chinese.
+        "zh-CN" | "zh-TW" => {
+            has_han && !has_kana_or_hangul && !text.chars().any(|ch| ch.is_ascii_alphabetic())
+        }
+        "en" => !has_han && !has_kana_or_hangul && looks_english(text),
+        _ => false,
+    }
+}
+
+/// Positive evidence for English: every letter is ASCII and at least one
+/// distinctive English function word appears. A pure-Latin French, German or
+/// Italian sentence without such a word returns false and is translated.
+fn looks_english(text: &str) -> bool {
+    if !text
+        .chars()
+        .filter(|ch| ch.is_alphabetic())
+        .all(|ch| ch.is_ascii())
+        || !text.chars().any(|ch| ch.is_ascii_alphabetic())
+    {
+        return false;
+    }
+    // Deliberately excludes words that are also common in other European
+    // languages (a, an, but, her, in, on, or, was, will, the, this, that...).
+    // A missed English sentence is only a redundant round-trip request; a
+    // false positive silently skips a real translation.
+    const ENGLISH_WORDS: &[&str] = &[
+        "about", "are", "because", "been", "could", "does", "from", "into", "should",
+        "than", "their", "them", "there", "these", "those", "through", "were", "which",
+        "would",
+    ];
+    text.split(|ch: char| !ch.is_ascii_alphabetic())
+        .map(str::to_ascii_lowercase)
+        .any(|word| ENGLISH_WORDS.contains(&word.as_str()))
+}
+
 fn translation_excerpt(text: &str) -> (&str, bool) {
     let end: usize = split_text(text).take(MAX_BATCHES).map(str::len).sum();
     (&text[..end], end < text.len())
@@ -263,6 +324,35 @@ mod tests {
         let error = translate_workshop_text_while(Path::new(""), "description", || false)
             .expect_err("stale detail");
         assert_eq!(error.kind, ErrorKind::Conflict);
+    }
+
+    #[test]
+    fn same_language_text_is_skipped_without_losing_mixed_content() {
+        assert!(source_is_target_language("城市工坊描述。", "zh-CN"));
+        assert!(!source_is_target_language("都市伝説の物語", "zh-CN"));
+        assert!(!source_is_target_language("Workshop", "zh-CN"));
+        assert!(!source_is_target_language("工坊 Workshop 说明", "zh-CN"));
+        assert!(source_is_target_language("These descriptions were updated.", "en"));
+        assert!(source_is_target_language("These events were updated with the new version.", "en"));
+        // Pure Latin letters do not identify English: French and German
+        // sentences without English function words must still be sent.
+        assert!(!source_is_target_language("Workshop description", "en"));
+        assert!(!source_is_target_language("Bonjour le monde", "en"));
+        assert!(!source_is_target_language("Le atelier est ouvert", "en"));
+        assert!(!source_is_target_language("Guten Tag", "en"));
+        assert!(!source_is_target_language("Das ist gut", "en"));
+        assert!(!source_is_target_language("Das war was", "en"));
+        assert!(!source_is_target_language("Il a un an", "en"));
+        assert!(!source_is_target_language("Le but ordinaire", "en"));
+        // English sentences still pass when they contain a distinctive word.
+        assert!(source_is_target_language("These mods add provinces.", "en"));
+        // A title without distinctive words is sent (safe), not skipped.
+        assert!(!source_is_target_language("Princes of Darkness", "en"));
+        assert!(!source_is_target_language("Déscription", "en"));
+        assert!(!source_is_target_language("Описание", "en"));
+        assert!(!source_is_target_language("工坊 Workshop", "en"));
+        assert!(!source_is_target_language("工坊", "en"));
+        assert!(!source_is_target_language("anything", "fr"));
     }
 
     #[test]

@@ -19,12 +19,25 @@ const COMMUNITY: &str = "https://steamcommunity.com";
 const ONLINE_CACHE_VERSION: u32 = 2;
 const GALLERY_THUMB_WIDTH: u32 = 320;
 const GALLERY_THUMB_HEIGHT: u32 = 180;
+/// Page sizes Steam actually honours. 60 and 100 silently fall back to 30;
+/// 15 and 50 were confirmed from the echoed `serverQuery` and `total_pages`.
+pub const STEAM_PAGE_SIZES: [u32; 3] = [15, 30, 50];
+pub const STEAM_PAGE_SIZE_DEFAULT: u32 = 30;
+
+pub fn normalized_page_size(value: u32) -> u32 {
+    if STEAM_PAGE_SIZES.contains(&value) {
+        value
+    } else {
+        STEAM_PAGE_SIZE_DEFAULT
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowseQuery {
     pub text: String,
     pub sort: WorkshopSort,
     pub page: u32,
+    pub per_page: u32,
     pub required_tags: Vec<String>,
     pub excluded_tags: Vec<String>,
     pub collections: bool,
@@ -41,6 +54,7 @@ impl Default for BrowseQuery {
             text: String::new(),
             sort: WorkshopSort::Relevance,
             page: 1,
+            per_page: STEAM_PAGE_SIZE_DEFAULT,
             required_tags: Vec::new(),
             excluded_tags: Vec::new(),
             collections: false,
@@ -191,7 +205,12 @@ pub fn detail(
     let id = validate_id(id)?;
     let language = request_language(cache_root);
     let url = format!("{COMMUNITY}/sharedfiles/filedetails/?id={id}&l={language}");
-    let mut result = cached_detail(app_id, &id, cache_root, || {
+    // The detail payload is rendered in the request language: a title,
+    // description or comment from an English response must never be shown
+    // after switching to Chinese (or the reverse). Include the language in
+    // the persisted key so an old language can only be a last resort offline.
+    let detail_key = format!("{app_id}:{id}:{language}");
+    let mut result = cached_detail(&detail_key, cache_root, || {
         parse_detail(&fetch(&url, cache_root, timeout_secs)?, app_id, &id)
     })?;
     if result.source == "cache" {
@@ -383,7 +402,8 @@ fn browse_url(app_id: u32, query: &BrowseQuery, language: &str) -> String {
         "readytouseitems"
     };
     let page = query.page.max(1);
-    let mut url = format!("{COMMUNITY}/workshop/browse/?appid={app_id}&section={section}&browsesort={sort}&num_per_page=30&p={page}&l={language}");
+    let per_page = normalized_page_size(query.per_page);
+    let mut url = format!("{COMMUNITY}/workshop/browse/?appid={app_id}&section={section}&browsesort={sort}&num_per_page={per_page}&p={page}&l={language}");
     if !text.is_empty() {
         append_param(&mut url, "searchtext", text);
     }
@@ -474,6 +494,12 @@ fn parse_detail(html: &str, app_id: u32, id: &str) -> AppResult<WorkshopDetail> 
         .map(plain_text)
         .and_then(|text| text.lines().next().map(str::to_owned))
         .unwrap_or_default();
+    // The friend block can expose only a numeric SteamID. Resolve the public
+    // persona name from the same page payload; an unknown id keeps the value.
+    let creator = detail_creator_names(html)
+        .get(&creator)
+        .cloned()
+        .unwrap_or(creator);
     let creator_url = by_class(html, "creatorsBlock").and_then(|block| {
         tags(block)
             .filter_map(|tag| safe_url(tag.attr("href")?))
@@ -622,6 +648,54 @@ fn parse_detail(html: &str, app_id: u32, id: &str) -> AppResult<WorkshopDetail> 
         url: format!("{COMMUNITY}/sharedfiles/filedetails/?id={id}"),
         blocks,
     })
+}
+
+/// Public persona names keyed by SteamID from the detail page's SSR JSON.
+fn detail_creator_names(html: &str) -> BTreeMap<String, String> {
+    let Some(ssr) = detail_ssr_json(html) else {
+        return BTreeMap::new();
+    };
+    let mut names = BTreeMap::new();
+    collect_creator_names(&ssr, &mut names);
+    names
+}
+
+fn detail_ssr_json(html: &str) -> Option<Value> {
+    let marker = html
+        .find("id=\"valve-ssr-data\"")
+        .or_else(|| html.find("id='valve-ssr-data'"))?;
+    let open_end = html[marker..].find('>')? + marker;
+    let close_start = html[open_end..].find("</script>")? + open_end;
+    serde_json::from_str::<Value>(html[open_end + 1..close_start].trim()).ok()
+}
+
+fn collect_creator_names(value: &Value, names: &mut BTreeMap<String, String>) {
+    match value {
+        Value::Object(object) => {
+            if let (Some(id), Some(name)) = (
+                object
+                    .get("steamid")
+                    .or_else(|| object.get("creator"))
+                    .and_then(Value::as_str),
+                object
+                    .get("persona_name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty()),
+            ) {
+                names.insert(id.to_owned(), name.to_owned());
+            }
+            for child in object.values() {
+                collect_creator_names(child, names);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                collect_creator_names(child, names);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn request_language(cache_root: &Path) -> String {
@@ -1237,11 +1311,11 @@ fn cached_request<T: Serialize + DeserializeOwned>(
     }
 }
 
-/// Detail pages are cached by published file id in `workshop_pages` so a
-/// dependency or collection opened later can be resolved without the URL.
+/// Detail pages are cached by published file id and language in
+/// `workshop_pages` so a dependency or collection opened later can be
+/// resolved without the URL, and a language switch never reuses stale text.
 fn cached_detail<T: Serialize + DeserializeOwned>(
-    app_id: u32,
-    id: &str,
+    key: &str,
     cache_root: &Path,
     load: impl FnOnce() -> AppResult<T>,
 ) -> AppResult<OnlineResult<T>> {
@@ -1253,7 +1327,7 @@ fn cached_detail<T: Serialize + DeserializeOwned>(
             let warning = serde_json::to_string(&value)
                 .map_err(|error| AppError::new(ErrorKind::InvalidData, error.to_string()))
                 .and_then(|json| match &repo {
-                    Some(repo) => repo.set_page(&format!("{app_id}:{id}"), now_ms(), &json),
+                    Some(repo) => repo.set_page(key, now_ms(), &json),
                     None => Ok(()),
                 })
                 .err()
@@ -1267,7 +1341,7 @@ fn cached_detail<T: Serialize + DeserializeOwned>(
         Err(error) if matches!(error.kind, ErrorKind::Network | ErrorKind::InvalidData) => {
             let cached = repo
                 .as_ref()
-                .and_then(|repo| repo.get_page(&format!("{app_id}:{id}")).ok().flatten())
+                .and_then(|repo| repo.get_page(key).ok().flatten())
                 .and_then(|(_, payload)| serde_json::from_str(&payload).ok());
             match cached {
                 Some(value) => Ok(OnlineResult {
@@ -1490,6 +1564,13 @@ mod tests {
 }
 
 
+/// Test-only access to the exact browse URL so page-level tests can assert
+/// which parameters reach Steam without making the builder public API.
+#[cfg(test)]
+pub(crate) fn browse_url_for_test(app_id: u32, query: &BrowseQuery, language: &str) -> String {
+    browse_url(app_id, query, language)
+}
+
 #[cfg(test)]
 mod b1_regression_tests {
     use super::*;
@@ -1500,6 +1581,7 @@ mod b1_regression_tests {
             text: "Princes of Darkness".into(),
             sort: WorkshopSort::Trending,
             page: 3,
+            per_page: 50,
             required_tags: vec!["Overhaul".into(), "Total Conversion".into()],
             excluded_tags: vec!["Fixes".into()],
             collections: false,
@@ -1510,7 +1592,7 @@ mod b1_regression_tests {
             days: Some(30),
         };
         let url = browse_url(1158310, &query, "schinese");
-        assert!(url.contains("num_per_page=30&p=3&l=schinese"));
+        assert!(url.contains("num_per_page=50&p=3&l=schinese"));
         assert!(url.contains("browsesort=trend"));
         assert!(url.contains("days=30"));
         assert!(url.contains("requiredtags%5B%5D=Overhaul"));
@@ -1521,6 +1603,56 @@ mod b1_regression_tests {
         assert!(url.contains("excluded_appids_required_for_use%5B%5D=222"));
         assert!(url.contains("requiredflags%5B%5D=incompatible"));
         assert!(url.contains("searchtext=Princes%20of%20Darkness"));
+    }
+
+    #[test]
+    fn every_browse_parameter_changes_the_cache_key() {
+        let base = BrowseQuery {
+            text: "Princes".into(),
+            sort: WorkshopSort::Trending,
+            ..BrowseQuery::default()
+        };
+        let url = browse_url(1158310, &base, "english");
+        let variants = [
+            BrowseQuery { text: "Other".into(), ..base.clone() },
+            BrowseQuery { per_page: 15, ..base.clone() },
+            BrowseQuery { per_page: 50, ..base.clone() },
+            BrowseQuery { page: 2, ..base.clone() },
+            BrowseQuery { sort: WorkshopSort::TopRated, ..base.clone() },
+            BrowseQuery { required_tags: vec!["Tag".into()], ..base.clone() },
+            BrowseQuery { excluded_tags: vec!["Tag".into()], ..base.clone() },
+            BrowseQuery { collections: true, ..base.clone() },
+            BrowseQuery { required_app_ids: vec![3315550], ..base.clone() },
+            BrowseQuery { included_app_ids: vec![1158310], ..base.clone() },
+            BrowseQuery { excluded_app_ids: vec![222], ..base.clone() },
+            BrowseQuery { show_incompatible: true, ..base.clone() },
+            BrowseQuery { days: Some(7), ..base.clone() },
+        ];
+        for variant in variants {
+            assert_ne!(url, browse_url(1158310, &variant, "english"), "{variant:?}");
+        }
+        assert_ne!(url, browse_url(1158310, &base, "schinese"));
+    }
+
+    #[test]
+    fn detail_cache_is_isolated_by_language_key() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "pdx-workshop-detail-{}-{stamp}",
+            std::process::id()
+        ));
+        let offline = || AppError::new(ErrorKind::Network, "offline");
+        let english_key = "1158310:3344414337:english";
+        let chinese_key = "1158310:3344414337:schinese";
+        cached_detail(english_key, &directory, || Ok("English title".to_string())).unwrap();
+        assert!(cached_detail::<String>(chinese_key, &directory, || Err(offline())).is_err());
+        let cached = cached_detail::<String>(english_key, &directory, || Err(offline())).unwrap();
+        assert_eq!(cached.value, "English title");
+        assert_eq!(cached.source, "cache");
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
@@ -1538,6 +1670,28 @@ mod b1_regression_tests {
             .expect("inline image");
         assert_eq!(image + 2, blocks.len());
         assert_eq!(blocks.last().unwrap().text, "After");
+    }
+
+    #[test]
+    fn creator_persona_names_are_resolved_from_the_same_detail_payload() {
+        let html = r##"<script id="valve-ssr-data">{"props":{"creator_player_link_details":[{"public_data":{"steamid":"76561198000000001","persona_name":"Princes of Darkness Team"}}]}}</script><div class="friendBlockContent">76561198000000001</div>"##;
+        let names = detail_creator_names(html);
+        assert_eq!(
+            names.get("76561198000000001").map(String::as_str),
+            Some("Princes of Darkness Team")
+        );
+        assert!(detail_creator_names("<div>plain</div>").is_empty());
+    }
+
+    #[test]
+    fn only_the_three_steam_page_sizes_are_accepted() {
+        assert_eq!(STEAM_PAGE_SIZES, [15, 30, 50]);
+        for size in STEAM_PAGE_SIZES {
+            assert_eq!(normalized_page_size(size), size);
+        }
+        assert_eq!(normalized_page_size(0), 30);
+        assert_eq!(normalized_page_size(60), 30);
+        assert_eq!(normalized_page_size(100), 30);
     }
 
     #[test]
