@@ -434,18 +434,18 @@ impl AppView {
                         true,
                     ),
                 )
-                .child(dense_button(
+                .child(playset_text_button(
                     "playset-sort-undo",
                     pick(lang, "撤销", "Undo"),
                     pick(lang, "撤销自动排序", "Undo automatic sort"),
-                    ButtonKind::Secondary,
+                    PlaysetButtonTone::Secondary,
                     cx.listener(|this, _, _, cx| this.undo_playset_sort_preview(cx)),
                 ))
-                .child(dense_button(
+                .child(playset_text_button(
                     "playset-sort-close",
                     pick(lang, "完成", "Done"),
                     pick(lang, "关闭排序预览", "Close sort preview"),
-                    ButtonKind::Ghost,
+                    PlaysetButtonTone::Ghost,
                     cx.listener(|this, _, _, cx| {
                         this.close_playset_sort_preview();
                         cx.notify();
@@ -453,21 +453,21 @@ impl AppView {
                 ));
         } else {
             actions = actions
-                .child(dense_button(
+                .child(playset_text_button(
                     "playset-sort-cancel",
                     pick(lang, "取消", "Cancel"),
                     pick(lang, "取消排序预览", "Cancel sort preview"),
-                    ButtonKind::Ghost,
+                    PlaysetButtonTone::Ghost,
                     cx.listener(|this, _, _, cx| {
                         this.close_playset_sort_preview();
                         cx.notify();
                     }),
                 ))
-                .child(dense_button(
+                .child(playset_text_button(
                     "playset-sort-apply",
                     pick(lang, "应用排序", "Apply order"),
                     pick(lang, "应用此排序", "Apply this order"),
-                    ButtonKind::Primary,
+                    PlaysetButtonTone::Primary,
                     cx.listener(|this, _, _, cx| this.apply_playset_sort_preview(cx)),
                 ));
         }
@@ -768,11 +768,11 @@ impl AppView {
                                         ))
                                     }),
                             )
-                            .child(dense_button(
+                            .child(playset_text_button(
                                 ("ps-add-mod", index),
                                 pick(lang, "添加", "Add"),
                                 pick(lang, "添加此 Mod 到播放集", "Add this mod to the playset"),
-                                ButtonKind::Secondary,
+                                PlaysetButtonTone::Secondary,
                                 cx.listener(move |this, _, _, cx| {
                                     let id = ps_id_add.clone();
                                     let mod_id = mod_id_add.clone();

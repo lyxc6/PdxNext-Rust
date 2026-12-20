@@ -4,8 +4,11 @@
 
 
 use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
+use gpui_kit::component::Sizable as _;
 
 
 use crate::ui::shared::*;
@@ -248,6 +251,203 @@ pub(crate) fn playset_load_order_header(
 
 
 
+/// Shared visual specification for every button on the playset page.
+/// All tones use the same compact height, padding and six-DIP rounding so the
+/// top toolbar, row actions and subpage footer cannot drift apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlaysetButtonTone {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlaysetButtonSpec {
+    pub(crate) height: u32,
+    pub(crate) radius: u32,
+    pub(crate) compact: bool,
+}
+
+impl PlaysetButtonSpec {
+    pub(crate) fn for_typography(typography: &theme::Typography) -> Self {
+        Self::for_scale(typography.scale())
+    }
+
+    pub(crate) fn for_scale(scale: f32) -> Self {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale.clamp(0.75, 2.0)
+        } else {
+            1.0
+        };
+        Self {
+            height: (32.0 * scale).round() as u32,
+            radius: 6,
+            compact: true,
+        }
+    }
+
+    pub(crate) fn control_height(self) -> f32 {
+        self.height as f32
+    }
+}
+
+pub(crate) fn playset_button_spec() -> PlaysetButtonSpec {
+    PlaysetButtonSpec::for_typography(&theme::typography())
+}
+
+/// The single style entry point for every visible playset action button.
+/// Keeping tone selection here means the toolbar, row actions, forms and
+/// subpage footers cannot diverge in height, rounding, border or states.
+fn playset_button_base(
+    id: impl Into<ElementId>,
+    tone: PlaysetButtonTone,
+) -> KitButton {
+    let spec = playset_button_spec();
+    match tone {
+        PlaysetButtonTone::Primary => KitButton::new(id).primary(),
+        PlaysetButtonTone::Secondary => KitButton::new(id).secondary(),
+        PlaysetButtonTone::Ghost => KitButton::new(id).ghost(),
+        PlaysetButtonTone::Danger => KitButton::new(id).danger(),
+    }
+    .small()
+    .compact()
+    .outline()
+    .h(px(spec.control_height()))
+    .px_2()
+    .rounded(px(spec.radius as f32))
+    .gap_1()
+    .whitespace_nowrap()
+}
+
+pub(crate) fn playset_kit_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tone: PlaysetButtonTone,
+) -> KitButton {
+    playset_button_base(id, tone).label(label)
+}
+
+pub(crate) fn playset_text_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    aria: impl Into<SharedString>,
+    tone: PlaysetButtonTone,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    playset_kit_button(id, label, tone)
+        .accessibility_label(aria)
+        .on_click(on_click)
+        .into_any_element()
+}
+
+/// Plus glyph from the bundled Kit icon set, sized like the other row icons.
+pub(crate) fn playset_add_icon() -> Icon {
+    Icon::default().path("icons/plus.svg")
+}
+
+pub(crate) fn playset_icon_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+    tone: PlaysetButtonTone,
+) -> KitButton {
+    let label: SharedString = label.into();
+    playset_button_base(id, tone)
+        .icon(icon)
+        .accessibility_label(label.clone())
+        .tooltip(label)
+}
+
+#[cfg(test)]
+mod playset_button_style_tests {
+    /// The three toolbar action ids, the row action ids and the subpage footer
+    /// ids must all be created through the same helper so their Kit styling
+    /// cannot diverge again.
+    #[test]
+    fn toolbar_row_and_subpage_actions_share_the_kit_button_factory() {
+        let chrome = include_str!("chrome.rs");
+        let render = include_str!("render.rs");
+        for needle in [
+            "playset_kit_button(\"playsets-selector\"",
+            "playsets-add-mods",
+            "playsets-more",
+            "playset-add-confirm",
+        ] {
+            assert!(
+                chrome.contains(needle) || render.contains(needle),
+                "missing unified action {needle}"
+            );
+        }
+        assert!(!chrome.contains("action_button("));
+        assert!(!chrome.contains("dense_button("));
+        assert!(!render.contains("action_button("));
+        assert!(!render.contains("dense_button("));
+        assert!(chrome.contains("playset_kit_button("));
+        assert!(render.contains("playset_kit_button("));
+    }
+
+    #[test]
+    fn split_divider_uses_an_empty_drag_preview_and_pointer_delta() {
+        let render = include_str!("render.rs");
+        assert!(render.contains("cx.new(|_| Empty)"));
+        assert!(!render.contains("label: \"↔\".to_string()"));
+        assert!(!render.contains('↔'));
+        assert!(render.contains("split_ratio_after_drag("));
+        assert!(render.contains("split_drag_origin_x"));
+        assert!(render.contains(".set_split_ratio(ratio)"));
+        assert!(render.contains("this.finish_playset_split_drag(cx)"));
+    }
+
+    #[test]
+    fn top_bar_actions_reuse_add_mods_kit_secondary_configuration() {
+        let chrome = include_str!("chrome.rs");
+        let compact: String = chrome.split_whitespace().collect();
+        let add_start = compact
+            .find("playset_kit_button(\"playsets-add-mods\",")
+            .expect("add mods button");
+        let add_tail = &compact[add_start..];
+        let add_end = add_tail.find(".icon(").expect("add mods icon");
+        let add_call = &add_tail[..add_end];
+        assert!(add_call.contains("PlaysetButtonTone::Secondary"));
+        assert!(!add_call.contains("PlaysetButtonTone::Ghost"));
+
+        let layout_start = compact
+            .find("playset_kit_button(layout_id,layout_text,")
+            .expect("layout button");
+        let layout_tail = &compact[layout_start..];
+        let layout_end = layout_tail.find(".icon(").expect("layout icon");
+        let layout_call = &layout_tail[..layout_end];
+        assert!(layout_call.contains("PlaysetButtonTone::Secondary"));
+        assert!(!layout_call.contains("PlaysetButtonTone::Ghost"));
+
+        let more_start = compact
+            .find("playset_kit_button(\"playsets-more\",")
+            .expect("more button");
+        let more_tail = &compact[more_start..];
+        let more_end = more_tail.find(".icon(").expect("more icon");
+        let more_call = &more_tail[..more_end];
+        assert!(more_call.contains("PlaysetButtonTone::Secondary"));
+        assert!(!more_call.contains("PlaysetButtonTone::Ghost"));
+
+        let branch_start = add_tail.find("ifadd_two_column{").expect("two-column branch");
+        let branch_tail = &add_tail[branch_start..];
+        let branch_end = branch_tail.find("}else{").expect("single-column branch");
+        let two_column_branch = &branch_tail[..branch_end];
+        assert!(two_column_branch.contains(
+            "this.playset_page.left_scroll.scroll_to_item(0,ScrollStrategy::Top)"
+        ));
+        assert!(two_column_branch
+            .contains("this.playset_candidate_input.update(cx,|state,cx|state.focus(window,cx))"));
+        assert!(branch_tail.contains("}else{this.enter_add_mods_subpage(window,cx);}"));
+    }
+
+    #[test]
+    fn right_pane_empty_state_points_to_the_left_pane() {
+        let layout = include_str!("layout.rs");
+        assert!(layout.contains("add from the left pane"));
+    }
+}
 #[cfg(test)]
 mod playset_preview_tests {
     use super::{
@@ -269,6 +469,24 @@ mod playset_preview_tests {
             applied: false,
             name_draft: "My set".to_string(),
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn playset_buttons_share_one_style_baseline() {
+        let baseline = super::PlaysetButtonSpec::for_scale(1.0);
+        assert_eq!(baseline.height, 32);
+        assert_eq!(baseline.radius, 6);
+        assert!(baseline.compact);
+        for scale in [0.75, 1.0, 1.25, 1.5, 2.0] {
+            assert_eq!(
+                super::PlaysetButtonSpec::for_scale(scale).height,
+                (32.0 * scale).round() as u32,
+            );
+            assert_eq!(super::PlaysetButtonSpec::for_scale(scale).radius, 6);
+        }
+        assert_eq!(super::PlaysetButtonSpec::for_scale(f32::NAN).height, 32);
+        assert_eq!(super::PlaysetButtonSpec::for_scale(f32::INFINITY).height, 32);
+        assert_eq!(super::PlaysetButtonSpec::for_scale(0.0).height, 32);
     }
 
     #[test]
