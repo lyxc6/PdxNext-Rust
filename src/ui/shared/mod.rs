@@ -255,6 +255,7 @@ pub enum ButtonKind {
 /// Shared visual base for every standard `gpui_kit::component::button::Button`
 /// across pages so height, rounding, border, typography and interaction states
 /// stay consistent everywhere.
+#[track_caller]
 pub fn kit_button(id: impl Into<ElementId>, kind: ButtonKind) -> KitButton {
     let typography = theme::typography();
     let button = KitButton::new(id)
@@ -282,6 +283,7 @@ pub fn kit_button(id: impl Into<ElementId>, kind: ButtonKind) -> KitButton {
     }
 }
 
+#[track_caller]
 pub fn action_button<F>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -364,6 +366,7 @@ pub fn filter_chip(
 }
 
 /// Shared square icon button using [`kit_button`] height, border and tooltip.
+#[track_caller]
 pub fn kit_icon_button(
     id: impl Into<ElementId>,
     icon: IconName,
@@ -384,6 +387,7 @@ pub fn kit_icon_button(
 
 /// Shared boolean switch over the official `gpui_kit::component::switch::Switch`
 /// with accent color and accessibility label.
+#[track_caller]
 pub fn kit_switch<F>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -405,6 +409,7 @@ where
 ///
 /// The handler receives the requested value, so the owner writes it and
 /// notifies; no second click binding is layered on top of the control.
+#[track_caller]
 pub fn switch<F>(id: impl Into<ElementId>, checked: bool, on_change: F) -> AnyElement
 where
     F: Fn(&bool, &mut Window, &mut App) + 'static,

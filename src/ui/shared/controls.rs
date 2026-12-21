@@ -13,6 +13,7 @@ use crate::ui::shell::AppView;
 use crate::ui::theme;
 
 /// Shared compact button with explicit accessibility label.
+#[track_caller]
 pub(crate) fn dense_button<F>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -32,6 +33,7 @@ where
 }
 
 /// Keep native single selection and focus while sharing the frame across pages.
+#[track_caller]
 pub(crate) fn segmented_group(id: impl Into<ElementId>) -> KitToggleGroup {
     KitToggleGroup::new(id)
         .segmented()
@@ -46,6 +48,7 @@ pub(crate) fn segmented_group(id: impl Into<ElementId>) -> KitToggleGroup {
 }
 
 /// One segment inside [`segmented_group`].
+#[track_caller]
 pub(crate) fn segment_item(id: impl Into<ElementId>, checked: bool) -> KitToggle {
     let height = (theme::typography().control_height() - 6.0).max(20.0);
     let toggle = KitToggle::new(id)
