@@ -1,7 +1,7 @@
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::WindowExt as _;
 
-use super::super::shared::*;
+use super::super::prelude::*;
 use super::super::AppView;
 
 struct AppToastNotificationId;

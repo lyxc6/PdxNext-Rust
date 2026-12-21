@@ -1,7 +1,7 @@
 use super::super::super::*;
 use super::super::state::*;
-use super::render_shared::*;
-use super::render_browse::workshop_control_height;
+use super::shared::*;
+use super::browse::workshop_control_height;
 use crate::ui::theme;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::base::Disableable as _;
@@ -16,8 +16,7 @@ impl AppView {
             body = body
                 .child(workshop_notice(error, theme::RED()))
                 .child(div().flex().child(
-                    Button::new("workshop-comments-retry")
-                        .secondary()
+                    crate::ui::shared::kit_button("workshop-comments-retry", crate::ui::shared::ButtonKind::Secondary)
                         .tab_stop(true)
                         .h(px(workshop_control_height()))
                         .label(pick(lang, "重试评论", "Retry comments"))
@@ -50,8 +49,7 @@ impl AppView {
         })
         .child(
             div().flex().child(
-                Button::new("workshop-translate-comments")
-                    .secondary()
+                crate::ui::shared::kit_button("workshop-translate-comments", crate::ui::shared::ButtonKind::Secondary)
                     .tab_stop(true)
                     .disabled(detail.translation_busy)
                     .h(px(workshop_control_height()))
@@ -152,8 +150,7 @@ impl AppView {
             .gap_3()
             .when(!detail.changelog_loading, |this| {
                 this.child(div().flex().child(
-                    Button::new("workshop-translate-updates")
-                        .secondary()
+                    crate::ui::shared::kit_button("workshop-translate-updates", crate::ui::shared::ButtonKind::Secondary)
                         .tab_stop(true)
                         .disabled(detail.translation_busy)
                         .h(px(workshop_control_height()))
@@ -174,8 +171,7 @@ impl AppView {
             .when_some(detail.changelog_error.as_ref(), |this, error| {
                 this.child(workshop_notice(error, theme::RED()))
                     .child(div().flex().child(
-                        Button::new("workshop-changelog-retry")
-                            .secondary()
+                        crate::ui::shared::kit_button("workshop-changelog-retry", crate::ui::shared::ButtonKind::Secondary)
                             .tab_stop(true)
                             .h(px(workshop_control_height()))
                             .label(pick(lang, "重试更新日志", "Retry changelog"))

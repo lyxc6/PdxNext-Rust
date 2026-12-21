@@ -3,11 +3,9 @@
 pub(super) use std::collections::HashSet;
 pub(super) use std::path::{Path, PathBuf};
 
-pub(super) use gpui_kit::component::button::{Button, ButtonVariants as _};
 pub(super) use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 pub(super) use gpui_kit::component::label::Label;
 pub(super) use gpui_kit::component::list::ListItem;
-pub(super) use gpui_kit::component::tab::{Tab, TabBar};
 pub(super) use gpui_kit::component::tooltip::Tooltip;
 pub(super) use gpui_kit::component::IconName;
 pub(super) use gpui_kit::prelude::FluentBuilder as _;

@@ -11,7 +11,6 @@ pub(super) use gpui_kit::component::input::{Input, InputEvent, InputState, Numbe
 pub(super) use gpui_kit::component::label::Label;
 pub(super) use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 pub(super) use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-pub(super) use gpui_kit::component::switch::Switch;
 pub(super) use gpui_kit::prelude::FluentBuilder as _;
 pub(super) use gpui_kit::*;
 

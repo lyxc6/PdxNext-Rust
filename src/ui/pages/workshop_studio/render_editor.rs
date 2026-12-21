@@ -124,8 +124,7 @@ impl AppView {
                         .description(EmptyDescription::new().child(prompt)),
                 )
                 .child(
-                    Button::new("studio-empty-create")
-                        .primary()
+                    crate::ui::shared::kit_button("studio-empty-create", crate::ui::shared::ButtonKind::Primary)
                         .tab_stop(true)
                         .label(pick(lang, "新建 Mod", "New Mod"))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -319,8 +318,7 @@ impl AppView {
                             .flex_col()
                             .gap_1()
                             .child(
-                                Button::new("studio-create-advanced-toggle")
-                                    .ghost()
+                                crate::ui::shared::kit_button("studio-create-advanced-toggle", crate::ui::shared::ButtonKind::Ghost)
                                     .xsmall()
                                     .tab_stop(true)
                                     .icon(Icon::new(IconName::ChevronDown))
@@ -373,8 +371,7 @@ impl AppView {
                         .justify_end()
                         .gap_2()
                         .child(
-                            Button::new("studio-create-cancel")
-                                .outline()
+                            crate::ui::shared::kit_button("studio-create-cancel", crate::ui::shared::ButtonKind::Secondary)
                                 .tab_stop(true)
                                 .label(pick(lang, "取消", "Cancel"))
                                 .on_click(|_, window, cx| {
@@ -382,8 +379,7 @@ impl AppView {
                                 }),
                         )
                         .child(
-                            Button::new("studio-create")
-                                .primary()
+                            crate::ui::shared::kit_button("studio-create", crate::ui::shared::ButtonKind::Primary)
                                 .disabled(!folder_valid)
                                 .tab_stop(true)
                                 .label(pick(lang, "创建草稿", "Create draft"))
@@ -617,8 +613,7 @@ impl AppView {
                             .items_center()
                             .gap_1()
                             .child(
-                                Button::new("studio-refresh")
-                                    .ghost()
+                                crate::ui::shared::kit_button("studio-refresh", crate::ui::shared::ButtonKind::Ghost)
                                     .xsmall()
                                     .tab_stop(true)
                                     .label(pick(lang, "刷新", "Refresh"))
@@ -630,8 +625,7 @@ impl AppView {
                                     })),
                             )
                             .child(
-                                Button::new("studio-open-create")
-                                    .primary()
+                                crate::ui::shared::kit_button("studio-open-create", crate::ui::shared::ButtonKind::Primary)
                                     .xsmall()
                                     .tab_stop(true)
                                     .label(pick(lang, "新建", "New"))
@@ -721,8 +715,7 @@ impl AppView {
             );
         let studio = &self.studio_ui;
 
-        let cover_button = Button::new("studio-cover-pick")
-            .ghost()
+        let cover_button = crate::ui::shared::kit_button("studio-cover-pick", crate::ui::shared::ButtonKind::Ghost)
             .tab_stop(true)
             .tooltip(pick(
                 lang,
@@ -808,8 +801,7 @@ impl AppView {
                     .gap_2()
                     .when_some(bound_id.clone(), |row, id| {
                         row.child(
-                            Button::new("studio-open-workshop")
-                                .outline()
+                            crate::ui::shared::kit_button("studio-open-workshop", crate::ui::shared::ButtonKind::Secondary)
                                 .small()
                                 .tab_stop(true)
                                 .icon(Icon::new(IconName::Globe))
@@ -820,8 +812,7 @@ impl AppView {
                         )
                     })
                     .child(
-                        Button::new("studio-open-directory")
-                            .outline()
+                        crate::ui::shared::kit_button("studio-open-directory", crate::ui::shared::ButtonKind::Secondary)
                             .small()
                             .tab_stop(true)
                             .label(pick(lang, "打开目录", "Open folder"))
@@ -867,8 +858,7 @@ impl AppView {
                     .gap_2()
                     .pt_1()
                     .child(
-                        Button::new("studio-save")
-                            .outline()
+                        crate::ui::shared::kit_button("studio-save", crate::ui::shared::ButtonKind::Secondary)
                             .tab_stop(true)
                             .label(pick(lang, "保存草稿", "Save draft"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -876,8 +866,7 @@ impl AppView {
                             })),
                     )
                     .child(
-                        Button::new("studio-package")
-                            .outline()
+                        crate::ui::shared::kit_button("studio-package", crate::ui::shared::ButtonKind::Secondary)
                             .tab_stop(true)
                             .label(pick(lang, "打包 ZIP", "Package ZIP"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -885,8 +874,7 @@ impl AppView {
                             })),
                     )
                     .child(
-                        Button::new("studio-preview")
-                            .outline()
+                        crate::ui::shared::kit_button("studio-preview", crate::ui::shared::ButtonKind::Secondary)
                             .tab_stop(true)
                             .label(pick(lang, "预览发布参数", "Preview publish"))
                             .on_click(cx.listener(|this, _, _, cx| this.preview_studio_draft(cx))),
@@ -901,8 +889,7 @@ impl AppView {
                     })
                     .child(div().flex_1().min_w(px(8.0)))
                     .child(
-                        Button::new("studio-publish")
-                            .primary()
+                        crate::ui::shared::kit_button("studio-publish", crate::ui::shared::ButtonKind::Primary)
                             .disabled(update_blocked)
                             .tab_stop(true)
                             .label(if bound {
@@ -935,8 +922,7 @@ impl AppView {
                             ),
                         )
                         .child(
-                            Button::new("studio-publish-confirm")
-                                .primary()
+                            crate::ui::shared::kit_button("studio-publish-confirm", crate::ui::shared::ButtonKind::Primary)
                                 .small()
                                 .tab_stop(true)
                                 .label(pick(lang, "确认上传", "Upload now"))
@@ -945,8 +931,7 @@ impl AppView {
                                 })),
                         )
                         .child(
-                            Button::new("studio-publish-cancel")
-                                .outline()
+                            crate::ui::shared::kit_button("studio-publish-cancel", crate::ui::shared::ButtonKind::Secondary)
                                 .small()
                                 .tab_stop(true)
                                 .label(pick(lang, "取消", "Cancel"))
@@ -1124,8 +1109,7 @@ impl AppView {
                                         cx,
                                     ))
                                     .child(
-                                        Button::new("studio-bind")
-                                            .outline()
+                                        crate::ui::shared::kit_button("studio-bind", crate::ui::shared::ButtonKind::Secondary)
                                             .tab_stop(true)
                                             .label(pick(lang, "核验并绑定", "Verify and bind"))
                                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1208,8 +1192,7 @@ impl AppView {
                         }),
                 )
                 .child(
-                    Button::new("studio-recovery-refresh")
-                        .outline()
+                    crate::ui::shared::kit_button("studio-recovery-refresh", crate::ui::shared::ButtonKind::Secondary)
                         .small()
                         .disabled(self.studio_ui.studio_recovery_busy)
                         .tab_stop(true)
@@ -1326,8 +1309,7 @@ impl AppView {
                         ),
                     )
                     .child(
-                        Button::new("studio-restore-confirm")
-                            .primary()
+                        crate::ui::shared::kit_button("studio-restore-confirm", crate::ui::shared::ButtonKind::Primary)
                             .small()
                             .tab_stop(true)
                             .label(pick(lang, "确认恢复", "Confirm restore"))
@@ -1336,8 +1318,7 @@ impl AppView {
                             })),
                     )
                     .child(
-                        Button::new("studio-restore-cancel")
-                            .outline()
+                        crate::ui::shared::kit_button("studio-restore-cancel", crate::ui::shared::ButtonKind::Secondary)
                             .small()
                             .tab_stop(true)
                             .label(pick(lang, "取消", "Cancel"))
@@ -1371,8 +1352,7 @@ impl AppView {
                     )
                     .when_some(last, |row, project_id| {
                         row.child(
-                            Button::new("studio-restore-retry")
-                                .outline()
+                            crate::ui::shared::kit_button("studio-restore-retry", crate::ui::shared::ButtonKind::Secondary)
                                 .small()
                                 .tab_stop(true)
                                 .label(pick(lang, "重试恢复", "Retry restore"))
@@ -1562,8 +1542,7 @@ impl AppView {
                 ),
             )
             .child(
-                Button::new("studio-add-custom-tag")
-                    .outline()
+                crate::ui::shared::kit_button("studio-add-custom-tag", crate::ui::shared::ButtonKind::Secondary)
                     .tab_stop(true)
                     .label(pick(lang, "添加标签", "Add tag"))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1724,8 +1703,7 @@ impl AppView {
                 studio_row()
                     .items_center()
                     .child(
-                        Button::new("studio-media-pick")
-                            .outline()
+                        crate::ui::shared::kit_button("studio-media-pick", crate::ui::shared::ButtonKind::Secondary)
                             .tab_stop(true)
                             .label(pick(lang, "添加媒体文件", "Add media files"))
                             .on_click(cx.listener(|this, _, window, cx| {

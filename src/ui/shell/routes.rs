@@ -1,6 +1,6 @@
 //! Navigation route metadata.
 
-use super::shared::*;
+use super::prelude::*;
 
 /// Every route reachable from the navigation, used for keyboard cycling.
 pub(super) const ALL_NAV_ROUTES: [Route; 11] = [

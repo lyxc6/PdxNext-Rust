@@ -1,6 +1,5 @@
 //! Saves row preview panel using GPUI Kit DescriptionList & Button components.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::description_list::{DescriptionItem, DescriptionList};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{IconName, Sizable as _};
@@ -106,8 +105,7 @@ pub(super) fn preview_header(
                     .text_ellipsis(),
                 )
                 .child(
-                    Button::new("saves-preview-close")
-                        .ghost()
+                    crate::ui::shared::kit_button("saves-preview-close", crate::ui::shared::ButtonKind::Ghost)
                         .compact()
                         .tab_stop(true)
                         .h(px(24.0))

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -20,12 +20,12 @@ use crate::ui::shell::AppView;
 use crate::ui::theme;
 
 use super::super::shared_page::*;
-use super::cover_b::{
+use super::cover::{
     cover_lookup_pending, cover_meta_for, description_from_text, description_lookup_pending,
     description_record_for, ensure_description_translated,
 };
 use super::helpers::*;
-use super::plan_b::*;
+use super::plan::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Cities1Package {
@@ -179,7 +179,7 @@ impl AppView {
             .get(&entry.name)
             .map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty());
-        let meta = cover_meta_for(&super::cover_b::cover_key(&entry));
+        let meta = cover_meta_for(&super::cover::cover_key(&entry));
         let source_label = mod_source_label(entry.source, lang);
         let mismatch = mod_supported_mismatch(&entry.supported_version, &game.version);
         let supported = entry.supported_version.trim().to_string();
@@ -194,7 +194,7 @@ impl AppView {
             entry.workshop_id.as_deref(),
             workshop_app_id,
         );
-        let source_key = super::cover_b::cover_key(&entry);
+        let source_key = super::cover::cover_key(&entry);
         let cities1 = Cities1Package::from_entry(&entry, lang);
         let subtitle = selected_translation.filter(|text| text != &selected_name);
         let primary = selected_name;
@@ -787,8 +787,7 @@ impl AppView {
 }
 
 fn detail_button(id: &'static str) -> KitButton {
-    let typography = theme::typography();
-    KitButton::new(id).small().text_size(px(typography.table())).font_family(typography.font_family.clone())
+    kit_button(id, ButtonKind::Ghost)
 }
 
 /// A warning callout with the classic yellow exclamation-triangle badge.

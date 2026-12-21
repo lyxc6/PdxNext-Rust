@@ -241,10 +241,5 @@ pub(super) fn toggle<F>(id: impl Into<ElementId>, label: &'static str, on: bool,
 where
     F: Fn(&bool, &mut Window, &mut App) + 'static,
 {
-    Switch::new(id)
-        .accessibility_label(label)
-        .checked(on)
-        .color(gpui::rgb(theme::ACCENT()))
-        .on_change(on_change)
-        .into_any_element()
+    kit_switch(id, label, on, on_change)
 }

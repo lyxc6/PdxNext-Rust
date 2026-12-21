@@ -1,8 +1,8 @@
 use super::super::super::*;
 use super::super::state::*;
-use super::render_browse::workshop_control_height;
-use super::render_detail::clamped_media_index;
-use super::render_shared::*;
+use super::browse::workshop_control_height;
+use super::detail::clamped_media_index;
+use super::shared::*;
 use crate::ui::pages::shared_page::ellipsize;
 use crate::ui::theme;
 use crate::workshop::online::{DescriptionKind, RelatedItem};
@@ -70,8 +70,7 @@ impl AppView {
             };
             column = column.child(
                 div().flex().child(
-                    Button::new("workshop-translate-detail")
-                        .secondary()
+                    crate::ui::shared::kit_button("workshop-translate-detail", crate::ui::shared::ButtonKind::Secondary)
                         .tab_stop(true)
                         .disabled(detail.translation_busy)
                         .h(px(workshop_control_height()))
@@ -482,8 +481,7 @@ pub(super) fn workshop_media_overlay(
                     false,
                 ))
                 .child(
-                    Button::new("workshop-media-retry")
-                        .secondary()
+                    crate::ui::shared::kit_button("workshop-media-retry", crate::ui::shared::ButtonKind::Secondary)
                         .tab_stop(true)
                         .h(px(workshop_control_height()))
                         .label(pick(lang, "重试图片", "Retry image"))
@@ -534,8 +532,7 @@ pub(super) fn workshop_media_overlay(
                         .gap_2()
                         .when(is_web_url(&open_url), |row| {
                             row.child(
-                                Button::new("workshop-media-open-external")
-                                    .ghost()
+                                crate::ui::shared::kit_button("workshop-media-open-external", crate::ui::shared::ButtonKind::Ghost)
                                     .tab_stop(true)
                                     .h(px(workshop_control_height()))
                                     .label(pick(lang, "打开原图", "Open original"))
@@ -545,8 +542,7 @@ pub(super) fn workshop_media_overlay(
                             )
                         })
                         .child(
-                            Button::new("workshop-media-close")
-                                .secondary()
+                            crate::ui::shared::kit_button("workshop-media-close", crate::ui::shared::ButtonKind::Secondary)
                                 .tab_stop(true)
                                 .h(px(workshop_control_height()))
                                 .label(pick(lang, "关闭", "Close"))
@@ -567,8 +563,7 @@ pub(super) fn workshop_media_overlay(
                 .gap_2()
                 .when(count > 1, |row| {
                     row.child(
-                        Button::new("workshop-media-prev")
-                            .ghost()
+                        crate::ui::shared::kit_button("workshop-media-prev", crate::ui::shared::ButtonKind::Ghost)
                             .tab_stop(true)
                             .flex_shrink_0()
                             .h(px(40.0))
@@ -588,13 +583,12 @@ pub(super) fn workshop_media_overlay(
                         .min_h_0()
                         .rounded_md()
                         .overflow_hidden()
-                        .bg(gpui::rgba(0x00000080))
+                        .bg(gpui::rgba(crate::ui::theme::SCRIM_STRONG()))
                         .child(stage),
                 )
                 .when(count > 1, |row| {
                     row.child(
-                        Button::new("workshop-media-next")
-                            .ghost()
+                        crate::ui::shared::kit_button("workshop-media-next", crate::ui::shared::ButtonKind::Ghost)
                             .tab_stop(true)
                             .flex_shrink_0()
                             .h(px(40.0))
@@ -678,7 +672,7 @@ pub(super) fn workshop_media_overlay(
         .size_full()
         .p_6()
         .occlude()
-        .bg(gpui::rgba(0x000000C0))
+        .bg(gpui::rgba(crate::ui::theme::SCRIM_OPAQUE()))
         .flex()
         .items_center()
         .justify_center()

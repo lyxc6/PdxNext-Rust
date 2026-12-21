@@ -1,6 +1,6 @@
 //! Shell-owned state types.
 
-use super::shared::*;
+use super::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadState {

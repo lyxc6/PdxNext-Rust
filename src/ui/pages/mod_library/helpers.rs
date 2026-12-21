@@ -113,7 +113,7 @@ pub(crate) fn mod_thumbnail_source(
     game_id: &str,
     cached_workshop_thumbnails: &[(String, PathBuf)],
 ) -> Option<PathBuf> {
-    super::cover_b::cover_meta_for(&super::cover_b::cover_key(entry))
+    super::cover::cover_meta_for(&super::cover::cover_key(entry))
         .cover_path
         .filter(|path| path.is_file())
         .or_else(|| mod_thumbnail_cache(entry, game_id, cached_workshop_thumbnails))

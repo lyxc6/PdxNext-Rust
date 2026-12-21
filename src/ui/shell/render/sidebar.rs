@@ -1,7 +1,8 @@
 use super::super::AppView;
-use super::super::shared::*;
+use super::super::prelude::*;
 
 #[cfg(test)]
+#[path = "sidebar_tests.rs"]
 mod sidebar_tests;
 
 const NAV_ROW_HEIGHT: f32 = 36.0;
@@ -161,7 +162,7 @@ impl AppView {
         let bg_color = if active {
             gpui::rgba((theme::ACCENT() << 8) | 0x24)
         } else {
-            gpui::rgba(0x00000000)
+            gpui::transparent_black().into()
         };
         let mut item = div()
             .id(("nav", route as usize))

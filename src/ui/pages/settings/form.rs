@@ -14,11 +14,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let weak = cx.weak_entity();
-        Switch::new(id)
-            .accessibility_label(label)
-            .checked(on)
-            .color(gpui::rgb(theme::ACCENT()))
-            .on_change(move |checked, _, app| {
+        crate::ui::shared::kit_switch(id, label, on, move |checked, _, app| {
                 let on = *checked;
                 let _ = weak.update(app, |this, cx| {
                     if choice == Choice::AlwaysOnTop {
@@ -37,7 +33,6 @@ impl AppView {
                     );
                 });
             })
-            .into_any_element()
     }
 
     /// The body font size: a stepper that follows the density when empty.

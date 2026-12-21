@@ -267,13 +267,13 @@ mod mod_library_plan_b_layout_tests {
     /// the removal of the old content_height - chrome_height arithmetic.
     #[test]
     fn page_sizes_the_list_from_the_flex_chain_not_from_the_viewport() {
-        let page = include_str!("page_b.rs");
-        let panel = include_str!("panel_b.rs");
+        let page = include_str!("page.rs");
+        let panel = include_str!("panel.rs");
         let helpers = include_str!("helpers.rs");
         for forbidden in ["content_height", "mod_library_list_height", "mod_library_chrome_height"] {
             assert!(
                 !page.contains(forbidden),
-                "page_b must not estimate heights from {forbidden}"
+                "page must not estimate heights from {forbidden}"
             );
         }
         assert!(!panel.contains("list_height"), "the list takes flex space, not a height argument");

@@ -1,7 +1,7 @@
-mod render_browse;
-mod render_comments;
-mod render_detail;
-mod render_media;
-mod render_shared;
+mod browse;
+mod comments;
+mod detail;
+mod media;
+mod shared;
 #[cfg(test)]
-mod render_tests;
+mod tests;

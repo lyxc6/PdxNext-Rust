@@ -131,8 +131,7 @@ impl AppView {
             crash_record_name(record, lang),
             short_time(&record.modified)
         );
-        let picker = Button::new("crash-record-picker")
-            .secondary()
+        let picker = crate::ui::shared::kit_button("crash-record-picker", crate::ui::shared::ButtonKind::Secondary)
             .compact()
             .tab_stop(true)
             .icon(IconName::ChevronDown)
@@ -441,16 +440,19 @@ impl AppView {
 
     fn crash_panel_nav(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.lang;
-        TabBar::new("crash-panels")
-            .underline()
-            .selected_index(self.crash_page.panel.index())
-            .children(CrashPanel::ALL.map(|panel| Tab::new().label(panel.label(lang))))
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                if let Some(panel) = CrashPanel::ALL.get(*index) {
-                    this.select_crash_panel(*panel, cx);
+        let weak = cx.weak_entity();
+        crate::ui::shared::tab_bar(
+            "crash-panels",
+            CrashPanel::ALL.map(|panel| panel.label(lang).into()),
+            self.crash_page.panel.index(),
+            move |index: &usize, _, app| {
+                if let Some(panel) = CrashPanel::ALL.get(*index).copied() {
+                    let _ = weak.update(app, |this, cx| {
+                        this.select_crash_panel(panel, cx);
+                    });
                 }
-            }))
-            .into_any_element()
+            },
+        )
     }
 
     /// Fade plus 8 DIP horizontal travel, continuing from the value already

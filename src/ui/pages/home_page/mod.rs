@@ -1,6 +1,6 @@
 //! Home page: game artwork, centred launch controls and the official news row.
 
-#[path = "../home_news.rs"]
+#[path = "../../home_news.rs"]
 pub(crate) mod home_news;
 mod buttons;
 mod helpers;

@@ -1,5 +1,5 @@
 use super::state::*;
-use super::shared::*;
+use super::prelude::*;
 
 pub(super) fn toggle_maximize(window: &Window) {
     if !window.is_maximized() {

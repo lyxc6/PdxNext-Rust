@@ -3,7 +3,7 @@ use super::super::state::*;
 use super::super::state::Scope;
 use crate::ui::theme;
 use std::path::PathBuf;
-use super::render_browse::{gallery_text_height, workshop_control_height};
+use super::browse::{gallery_text_height, workshop_control_height};
 use crate::workshop::online::RelatedItem;
 use crate::workshop::subscription::SubscriptionState;
 use crate::workshop::WorkshopSort;
@@ -475,8 +475,7 @@ pub(super) fn external_button(
     url: String,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
-    Button::new(id)
-        .ghost()
+    crate::ui::shared::kit_button(id, crate::ui::shared::ButtonKind::Ghost)
         .tab_stop(true)
         .h(px(workshop_control_height()))
         .label(label)

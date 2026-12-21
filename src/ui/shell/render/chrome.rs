@@ -1,5 +1,5 @@
 use super::super::AppView;
-use super::super::shared::*;
+use super::super::prelude::*;
 use super::super::window::toggle_maximize;
 
 /// The PdxNext mark, embedded so it renders identically on every install.

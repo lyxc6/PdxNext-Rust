@@ -1,15 +1,14 @@
 //! Mod library page family.
 
 mod actions;
-mod actions_b;
-pub(crate) mod cover_b;
-mod detail_b;
+mod selection_actions;
+pub(crate) mod cover;
+mod detail;
 pub(crate) mod helpers;
-mod layout_b;
+mod layout;
 mod page;
-mod page_b;
-mod panel_b;
-mod plan_b;
+mod panel;
+mod plan;
 mod translation;
 
 pub(crate) use helpers::{

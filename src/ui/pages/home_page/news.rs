@@ -55,11 +55,11 @@ impl AppView {
                 .w(px(news_card_width(slot, narrow).min(available.max(1.0))))
                 .h(px(NEWS_CARD_HEIGHT))
                 .flex_shrink_0()
-                .bg(gpui::rgba(0x0E1014B8))
+                .bg(gpui::rgba(crate::ui::theme::GLASS_SURFACE()))
                 .overflow_hidden()
                 .rounded(px(6.0))
                 .border_1()
-                .border_color(gpui::rgba(0x00000000))
+                .border_color(gpui::transparent_black())
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     if this.home_news.hovered[index] != *hovered {
                         this.home_news.hovered[index] = *hovered;
@@ -88,8 +88,8 @@ impl AppView {
                             .h_full()
                             .bg(gpui::linear_gradient(
                                 0.0,
-                                gpui::linear_color_stop(gpui::rgba(0x00000000), 0.0),
-                                gpui::linear_color_stop(gpui::rgba(0x000000B8), 1.0),
+                                gpui::linear_color_stop(gpui::transparent_black(), 0.0),
+                                gpui::linear_color_stop(gpui::rgba(crate::ui::theme::SCRIM_HEAVY()), 1.0),
                             )),
                     );
             }
@@ -194,7 +194,7 @@ impl AppView {
                         .justify_center()
                         .rounded_md()
                         .border_1()
-                        .border_color(gpui::rgba(0x00000000))
+                        .border_color(gpui::transparent_black())
                         .opacity(if hovered { 1.0 } else { 0.0 })
                         .cursor_pointer()
                         .focus_visible(|style| {
@@ -234,7 +234,7 @@ impl AppView {
                         .justify_center()
                         .rounded_md()
                         .border_1()
-                        .border_color(gpui::rgba(0x00000000))
+                        .border_color(gpui::transparent_black())
                         .opacity(if hovered { 1.0 } else { 0.0 })
                         .cursor_pointer()
                         .focus_visible(|style| {

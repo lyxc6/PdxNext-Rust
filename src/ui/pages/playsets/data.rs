@@ -215,21 +215,12 @@ pub(crate) fn playset_icon_button(
     label: impl Into<SharedString>,
     tone: PlaysetButtonTone,
 ) -> KitButton {
-    let label: SharedString = label.into();
     let kind = match tone {
         PlaysetButtonTone::Primary => ButtonKind::Primary,
         PlaysetButtonTone::Secondary => ButtonKind::Secondary,
         PlaysetButtonTone::Ghost => ButtonKind::Ghost,
     };
-    let size = theme::typography().control_height();
-    kit_button(id, kind)
-        .w(px(size))
-        .h(px(size))
-        .px_0()
-        .flex_shrink_0()
-        .icon(icon)
-        .accessibility_label(label.clone())
-        .tooltip(label)
+    kit_icon_button(id, icon, label, kind)
 }
 
 #[cfg(test)]

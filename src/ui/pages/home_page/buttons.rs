@@ -28,8 +28,8 @@ impl AppView {
                     .custom(
                         ButtonCustomVariant::new(app)
                             .foreground(text_color.into())
-                            .hover(gpui::rgba(0xFFFFFF12).into())
-                            .active(gpui::rgba(0xFFFFFF1E).into()),
+                            .hover(gpui::rgba(crate::ui::theme::OVERLAY_HOVER()).into())
+                            .active(gpui::rgba(crate::ui::theme::OVERLAY_ACTIVE()).into()),
                     )
                     .accessibility_id(id)
                     .accessibility_label(label)
@@ -72,8 +72,8 @@ impl AppView {
             .custom(
                 ButtonCustomVariant::new(app)
                     .foreground(gpui::rgb(home_painted(ink.action_fg)).into())
-                    .hover(gpui::rgb(0xE7E9ED).into())
-                    .active(gpui::rgb(0xD7DBE1).into())
+                    .hover(gpui::rgb(crate::ui::theme::HOME_PRIMARY_HOVER()).into())
+                    .active(gpui::rgb(crate::ui::theme::HOME_PRIMARY_ACTIVE()).into())
                     .shadow(true),
             )
             .accessibility_id(id)
@@ -97,7 +97,7 @@ impl AppView {
             .flex_shrink_1()
             .text_size(px(self.typography.button()))
             .rounded(px(8.0))
-            .bg(gpui::rgb(0xF6F7F9))
+            .bg(gpui::rgb(crate::ui::theme::HOME_PRIMARY_BG()))
             .text_color(gpui::rgb(home_painted(ink.action_fg)))
             .font_family(self.typography.font_family.clone())
             .on_click(on_click)
@@ -188,8 +188,8 @@ impl AppView {
                     .custom(
                         ButtonCustomVariant::new(cx)
                             .foreground(gpui::rgb(theme::MUTED()).into())
-                            .hover(gpui::rgba(0xFFFFFF14).into())
-                            .active(gpui::rgba(0xFFFFFF1F).into()),
+                            .hover(gpui::rgba(crate::ui::theme::OVERLAY_HOVER()).into())
+                            .active(gpui::rgba(crate::ui::theme::OVERLAY_ACTIVE()).into()),
                     )
                     .accessibility_id("home.more")
                     .icon(IconName::Ellipsis)

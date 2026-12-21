@@ -161,8 +161,7 @@ pub(super) fn detail_panel(
                         .flex_wrap()
                         .gap_2()
                         .child(
-                            Button::new("achievement-track")
-                        .ghost()
+                            crate::ui::shared::kit_button("achievement-track", crate::ui::shared::ButtonKind::Ghost)
                         .tab_stop(true)
                         .h(px(theme::typography().control_height()))
                         .label(if tracked {
@@ -186,8 +185,7 @@ pub(super) fn detail_panel(
                         )
                         .when(!masked, |this| {
                             this.child(
-                        Button::new("achievement-raw-toggle")
-                            .ghost()
+                        crate::ui::shared::kit_button("achievement-raw-toggle", crate::ui::shared::ButtonKind::Ghost)
                             .tab_stop(true)
                             .h(px(theme::typography().control_height()))
                             .label(if raw_open {
@@ -234,8 +232,7 @@ pub(super) fn detail_panel(
                             .flex_row()
                             .gap_2()
                             .child(
-                                Button::new("achievement-reveal-confirm")
-                                    .secondary()
+                                crate::ui::shared::kit_button("achievement-reveal-confirm", crate::ui::shared::ButtonKind::Secondary)
                                     .tab_stop(true)
                                     .h(px(theme::typography().control_height()))
                                     .label(pick(lang, "确认揭示", "Reveal"))
@@ -253,8 +250,7 @@ pub(super) fn detail_panel(
                                     }),
                             )
                             .child(
-                                Button::new("achievement-reveal-cancel")
-                                    .ghost()
+                                crate::ui::shared::kit_button("achievement-reveal-cancel", crate::ui::shared::ButtonKind::Ghost)
                                     .tab_stop(true)
                                     .h(px(theme::typography().control_height()))
                                     .label(pick(lang, "取消", "Cancel"))
@@ -268,8 +264,7 @@ pub(super) fn detail_panel(
                     )
                     .into_any_element()
             } else {
-                Button::new("achievement-reveal")
-                    .secondary()
+                crate::ui::shared::kit_button("achievement-reveal", crate::ui::shared::ButtonKind::Secondary)
                     .tab_stop(true)
                     .h(px(theme::typography().control_height()))
                     .label(pick(lang, "揭示隐藏成就", "Reveal hidden achievement"))
@@ -460,8 +455,7 @@ pub(super) fn detail_panel(
                                 .items_center()
                                 .gap_2()
                                 .child(
-                                    Button::new("achievement-translate")
-                                        .ghost()
+                                    crate::ui::shared::kit_button("achievement-translate", crate::ui::shared::ButtonKind::Ghost)
                                         .tab_stop(true)
                                         .h(px(theme::typography().control_height()))
                                         .label(pick(lang, "翻译说明", "Translate"))
@@ -519,8 +513,7 @@ pub(super) fn detail_panel(
                                             )),
                                         )
                                         .child(
-                                            Button::new("achievement-translate-retry")
-                                                .ghost()
+                                            crate::ui::shared::kit_button("achievement-translate-retry", crate::ui::shared::ButtonKind::Ghost)
                                                 .tab_stop(true)
                                                 .h(px(theme::typography().control_height()))
                                                 .label(pick(lang, "重试", "Retry"))
@@ -550,8 +543,7 @@ pub(super) fn detail_panel(
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    Button::new("achievement-copy")
-                        .ghost()
+                    crate::ui::shared::kit_button("achievement-copy", crate::ui::shared::ButtonKind::Ghost)
                         .tab_stop(true)
                         .h(px(theme::typography().control_height()))
                         .label(pick(lang, "复制", "Copy"))
@@ -566,8 +558,7 @@ pub(super) fn detail_panel(
                 )
                 .when(!masked, |this| {
                     this.child(
-                    Button::new("achievement-copy-api")
-                        .ghost()
+                    crate::ui::shared::kit_button("achievement-copy-api", crate::ui::shared::ButtonKind::Ghost)
                         .tab_stop(true)
                         .h(px(theme::typography().control_height()))
                         .label(pick(lang, "复制 API 名", "Copy API name"))
@@ -588,8 +579,7 @@ pub(super) fn detail_panel(
                 })
                 .when_some(steam_link, |this, link| {
                     this.child(
-                        Button::new("achievement-copy-steam-link")
-                            .ghost()
+                        crate::ui::shared::kit_button("achievement-copy-steam-link", crate::ui::shared::ButtonKind::Ghost)
                             .tab_stop(true)
                             .h(px(theme::typography().control_height()))
                             .label(pick(lang, "复制 Steam 链接", "Copy Steam link"))
@@ -605,8 +595,7 @@ pub(super) fn detail_panel(
                 })
                 .when_some(steam_open, |this, target| {
                     this.child(
-                        Button::new("achievement-open-steam")
-                            .secondary()
+                        crate::ui::shared::kit_button("achievement-open-steam", crate::ui::shared::ButtonKind::Secondary)
                             .tab_stop(true)
                             .h(px(theme::typography().control_height()))
                             .label(pick(lang, "打开 Steam 成就页", "Open in Steam"))

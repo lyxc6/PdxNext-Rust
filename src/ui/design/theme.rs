@@ -288,6 +288,41 @@ pub fn PURPLE_SOFT() -> u32 { crate::ui::palette::effective().purple_soft }
 #[allow(non_snake_case)]
 pub fn SELECTED() -> u32 { crate::ui::palette::effective().selected }
 
+// Overlay, scrim, glass and Home primary-action tokens so pages never embed
+// raw hex color literals (`UI-SPEC 0.2`).
+#[allow(non_snake_case)]
+pub const fn MODAL_BACKDROP() -> u32 { 0x0508_0DCC }
+#[allow(non_snake_case)]
+pub const fn SCRIM_LIGHT() -> u32 { 0x0000_0033 }
+#[allow(non_snake_case)]
+pub const fn SCRIM_SOFT() -> u32 { 0x0000_0044 }
+#[allow(non_snake_case)]
+pub const fn SCRIM_MEDIUM() -> u32 { 0x0000_0066 }
+#[allow(non_snake_case)]
+pub const fn SCRIM_STRONG() -> u32 { 0x0000_0080 }
+#[allow(non_snake_case)]
+pub const fn SCRIM_HEAVY() -> u32 { 0x0000_00B8 }
+#[allow(non_snake_case)]
+pub const fn SCRIM_OPAQUE() -> u32 { 0x0000_00C0 }
+#[allow(non_snake_case)]
+pub const fn GLASS_SURFACE() -> u32 { 0x0E10_14B8 }
+#[allow(non_snake_case)]
+pub const fn GLASS_SURFACE_SOFT() -> u32 { 0x0E10_14A6 }
+#[allow(non_snake_case)]
+pub const fn GLASS_BORDER() -> u32 { 0xFFFF_FF24 }
+#[allow(non_snake_case)]
+pub const fn OVERLAY_HOVER() -> u32 { 0xFFFF_FF14 }
+#[allow(non_snake_case)]
+pub const fn OVERLAY_ACTIVE() -> u32 { 0xFFFF_FF1E }
+#[allow(non_snake_case)]
+pub const fn ON_DARK() -> u32 { 0xFFFF_FFFF >> 8 }
+#[allow(non_snake_case)]
+pub const fn HOME_PRIMARY_BG() -> u32 { 0xF6F7_F9 }
+#[allow(non_snake_case)]
+pub const fn HOME_PRIMARY_HOVER() -> u32 { 0xE7E9_ED }
+#[allow(non_snake_case)]
+pub const fn HOME_PRIMARY_ACTIVE() -> u32 { 0xD7DB_E1 }
+
 // Ink used on light Home artwork. The shell picks these instead of the
 // near-white text tokens when the backdrop is bright, so navigation stays
 // readable without a dark plate behind it.

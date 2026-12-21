@@ -2,7 +2,7 @@ use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use super::super::super::*;
 use super::super::state::*;
 use super::super::state::Scope;
-use super::render_shared::*;
+use super::shared::*;
 use super::super::service::SortSelection;
 use crate::ui::motion::{self, MotionSlot};
 use crate::ui::theme;
@@ -91,8 +91,7 @@ impl AppView {
                         ),
                         game.display_name,
                         Some(
-                            Button::new("workshop-open-library")
-                                .secondary()
+                            crate::ui::shared::kit_button("workshop-open-library", crate::ui::shared::ButtonKind::Secondary)
                                 .tab_stop(true)
                                 .h(px(workshop_control_height()))
                                 .label(pick(lang, "打开游戏库", "Open game library"))
@@ -422,8 +421,7 @@ impl AppView {
                     .h(px(workshop_control_height())),
             ))
             .when(!search_empty, |row| row.child(
-                Button::new("workshop-search-clear")
-                    .ghost()
+                crate::ui::shared::kit_button("workshop-search-clear", crate::ui::shared::ButtonKind::Ghost)
                     .tab_stop(true)
                     .h(px(workshop_control_height()))
                     .label(pick(lang, "清除", "Clear"))
@@ -445,8 +443,7 @@ impl AppView {
             (f32::from(viewport.width) - sidebar_width).max(0.0)
         };
         let wide_toolbar = content_width >= 860.0;
-        let filter_button = Button::new("workshop-filter-toggle")
-            .ghost()
+        let filter_button = crate::ui::shared::kit_button("workshop-filter-toggle", crate::ui::shared::ButtonKind::Ghost)
             .tab_stop(true)
             .h(px(workshop_control_height()))
             .label(filter_label)
@@ -531,7 +528,7 @@ impl AppView {
         .min_w(px(132.0))
         .menu_width(px(180.0))
         .accessibility_label(pick(lang, "工坊视图", "Workshop view"));
-        let refresh_button = crate::ui::shared::kit_button("workshop-refresh", ButtonKind::Secondary)
+        let refresh_button = crate::ui::shared::kit_button("workshop-refresh", crate::ui::shared::ButtonKind::Secondary)
             .tab_stop(true)
             .tooltip(pick(lang, "重新加载", "Reload"))
             .label(pick(lang, "刷新", "Refresh"))
@@ -607,7 +604,7 @@ impl AppView {
                 gpui_kit::component::popover::Popover::new("workshop-more")
                     .anchor(gpui::Anchor::BottomRight)
                     .trigger(
-                        crate::ui::shared::kit_button("workshop-more-trigger", ButtonKind::Secondary)
+                        crate::ui::shared::kit_button("workshop-more-trigger", crate::ui::shared::ButtonKind::Secondary)
                             .tab_stop(true)
                             .label(format!(
                                 "{} \u{b7} {}",
@@ -741,7 +738,7 @@ impl AppView {
             .border_t_1()
             .border_color(rgb(theme::BORDER_SOFT()))
             .child(div().flex_1().min_w_0().truncate().child(styled_text(status, TextKind::Tiny, theme::MUTED(), false)))
-            .child(crate::ui::shared::kit_button("workshop-pages-previous", ButtonKind::Secondary).tab_stop(true).label(pick(lang, "上一页", "Previous")).disabled(page_prev.is_none()).on_click(cx.listener(move |this, _, _, cx| {
+            .child(crate::ui::shared::kit_button("workshop-pages-previous", crate::ui::shared::ButtonKind::Secondary).tab_stop(true).label(pick(lang, "上一页", "Previous")).disabled(page_prev.is_none()).on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(target) = page_prev { this.load_workshop_page(target, false, false, cx); }
             })))
             .when(!self.narrow, |row| row.children(pages.iter().map(|target| {
@@ -751,7 +748,7 @@ impl AppView {
                 }))
             })))
             .child(div().flex_shrink_0().child(styled_text(caption_text, TextKind::Tiny, theme::MUTED(), false)))
-            .child(crate::ui::shared::kit_button("workshop-pages-next", ButtonKind::Secondary).tab_stop(true).label(pick(lang, "下一页", "Next")).disabled(page_next.is_none()).on_click(cx.listener(move |this, _, _, cx| {
+            .child(crate::ui::shared::kit_button("workshop-pages-next", crate::ui::shared::ButtonKind::Secondary).tab_stop(true).label(pick(lang, "下一页", "Next")).disabled(page_next.is_none()).on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(target) = page_next { this.load_workshop_page(target, false, false, cx); }
             })))
             .child(page_size_button);
@@ -794,7 +791,7 @@ impl AppView {
             root = root.child(
                 div().flex_shrink_0().flex().items_center().gap_2()
                     .child(div().flex_1().min_w_0().child(workshop_notice(error, if failed { theme::RED() } else { theme::MUTED() })))
-                    .when(failed, |row| row.child(crate::ui::shared::kit_button("workshop-refresh-retry", ButtonKind::Secondary).tab_stop(true).label(pick(lang, "重试", "Retry")).on_click(cx.listener(move |this, _, _, cx| this.load_workshop_page(page, false, true, cx))))),
+                    .when(failed, |row| row.child(crate::ui::shared::kit_button("workshop-refresh-retry", crate::ui::shared::ButtonKind::Secondary).tab_stop(true).label(pick(lang, "重试", "Retry")).on_click(cx.listener(move |this, _, _, cx| this.load_workshop_page(page, false, true, cx))))),
             );
         }
         root = root.child(div().w_full().flex_1().min_h_0().flex().child(gallery)).child(footer);
@@ -827,7 +824,7 @@ impl AppView {
             .child(styled_text(pick(lang, "筛选", "Filters"), TextKind::Body, theme::TEXT(), false))
             .when(selected_count > 0, |this| this.child(styled_text(format!("{selected_count}"), TextKind::Tiny, theme::MUTED(), false)))
             .child(div().flex_1())
-            .child(Button::new("workshop-filter-close").ghost().tab_stop(true).h(px(workshop_control_height())).label(pick(lang, "关闭", "Close")).on_click(cx.listener(|this, _, _, cx| { this.workshop_ui.filters_open = false; cx.notify(); })));
+            .child(crate::ui::shared::kit_button("workshop-filter-close", crate::ui::shared::ButtonKind::Ghost).tab_stop(true).h(px(workshop_control_height())).label(pick(lang, "关闭", "Close")).on_click(cx.listener(|this, _, _, cx| { this.workshop_ui.filters_open = false; cx.notify(); })));
         let mut body = div()
             .id("workshop-filter-scroll")
             .flex_1()
@@ -902,16 +899,16 @@ impl AppView {
                 )
         });
         let footer = div().flex_shrink_0().flex().items_center().gap_2()
-            .child(Button::new("workshop-filter-clear").ghost().tab_stop(true).h(px(workshop_control_height())).label(pick(lang, "清空", "Clear")).on_click(cx.listener(|this, _, _, cx| { this.workshop_ui.filter_draft.clear(); cx.notify(); })))
+            .child(crate::ui::shared::kit_button("workshop-filter-clear", crate::ui::shared::ButtonKind::Ghost).tab_stop(true).h(px(workshop_control_height())).label(pick(lang, "清空", "Clear")).on_click(cx.listener(|this, _, _, cx| { this.workshop_ui.filter_draft.clear(); cx.notify(); })))
             .child(div().flex_1())
-            .child(Button::new("workshop-filter-apply").primary().tab_stop(true).h(px(workshop_control_height())).label(pick(lang, "应用", "Apply")).on_click(cx.listener(|this, _, _, cx| { this.apply_workshop_filters(false, cx); })));
+            .child(crate::ui::shared::kit_button("workshop-filter-apply", crate::ui::shared::ButtonKind::Primary).tab_stop(true).h(px(workshop_control_height())).label(pick(lang, "应用", "Apply")).on_click(cx.listener(|this, _, _, cx| { this.apply_workshop_filters(false, cx); })));
         div()
             .absolute()
             .top_0()
             .left_0()
             .size_full()
             .occlude()
-            .bg(gpui::rgba(0x00000060))
+            .bg(gpui::rgba(crate::ui::theme::SCRIM_MEDIUM()))
             .flex()
             .items_center()
             .justify_center()

@@ -4,17 +4,21 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::theme;
 
+pub(crate) use controls::{
+    dense_button, page_motion, segment_item, segmented_choice, segmented_group,
+};
 pub use search_suggest::{
     search_suggest_state, SearchSuggestRegistry, SuggestItem,
 };
 pub use select::{kit_select, kit_select_state, SelectOption, SelectRegistry};
 pub use tab_swap::{tab_bar, TabSwap};
+mod controls;
 mod search_suggest;
 mod select;
 mod tab_swap;
@@ -359,6 +363,44 @@ pub fn filter_chip(
         .into_any_element()
 }
 
+/// Shared square icon button using [`kit_button`] height, border and tooltip.
+pub fn kit_icon_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+) -> KitButton {
+    let label: SharedString = label.into();
+    let size = theme::typography().control_height();
+    kit_button(id, kind)
+        .w(px(size))
+        .h(px(size))
+        .px_0()
+        .flex_shrink_0()
+        .icon(icon)
+        .accessibility_label(label.clone())
+        .tooltip(label)
+}
+
+/// Shared boolean switch over the official `gpui_kit::component::switch::Switch`
+/// with accent color and accessibility label.
+pub fn kit_switch<F>(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    on_change: F,
+) -> AnyElement
+where
+    F: Fn(&bool, &mut Window, &mut App) + 'static,
+{
+    gpui_kit::component::switch::Switch::new(id)
+        .accessibility_label(label.into())
+        .checked(checked)
+        .color(gpui::rgb(theme::ACCENT()))
+        .on_change(on_change)
+        .into_any_element()
+}
+
 /// A boolean switch: a thin wrapper over the kit `Switch`.
 ///
 /// The handler receives the requested value, so the owner writes it and
@@ -369,6 +411,7 @@ where
 {
     gpui_kit::component::switch::Switch::new(id)
         .checked(checked)
+        .color(gpui::rgb(theme::ACCENT()))
         .on_change(on_change)
         .into_any_element()
 }
@@ -388,22 +431,6 @@ pub fn key_value(label: impl Into<SharedString>, value: impl Into<SharedString>)
         .border_color(gpui::rgb(theme::BORDER_SOFT()))
         .child(styled_text(label, TextKind::Small, theme::MUTED(), false))
         .child(styled_text(value, TextKind::Small, theme::TEXT(), true))
-}
-
-pub fn progress_bar(fraction: f32, color: u32) -> Div {
-    let width = fraction.clamp(0.0, 1.0) * 200.0;
-    div()
-        .w_full()
-        .h(px(8.0))
-        .rounded_full()
-        .bg(gpui::rgb(theme::SURFACE_ACTIVE()))
-        .child(
-            div()
-                .w(px(width))
-                .h(px(8.0))
-                .rounded_full()
-                .bg(gpui::rgb(color)),
-        )
 }
 
 pub fn empty_state(
@@ -529,7 +556,7 @@ where
         .justify_center()
         // Keep the card inside narrow windows instead of a fixed 480 DIP.
         .px_4()
-        .bg(gpui::rgba(0x05080DCC))
+        .bg(gpui::rgba(theme::MODAL_BACKDROP()))
         .occlude()
         .on_click(on_backdrop)
         .child(

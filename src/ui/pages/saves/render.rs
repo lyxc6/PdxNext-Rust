@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::empty::{
     Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
@@ -249,8 +248,7 @@ pub(crate) fn render(
                                     .gap_1()
                                     .child(styled_text(shown_path, TextKind::Tiny, theme::MUTED(), false))
                                     .child(
-                                        Button::new("saves-path-toggle")
-                                            .ghost()
+                                        crate::ui::shared::kit_button("saves-path-toggle", crate::ui::shared::ButtonKind::Ghost)
                                             .compact()
                                             .tab_stop(true)
                                             .h(px(24.0))
@@ -271,7 +269,7 @@ pub(crate) fn render(
                             this.child(info_banner(hint, Tone::Gold))
                         })
                         .child(
-                            crate::ui::shared::kit_button("saves-all-empty-refresh", ButtonKind::Primary)
+                            crate::ui::shared::kit_button("saves-all-empty-refresh", crate::ui::shared::ButtonKind::Primary)
                                 .tab_stop(true)
                                 .icon(IconName::RefreshCw)
                                 .label(pick(lang, "重新扫描", "Scan again"))
@@ -444,7 +442,7 @@ pub(crate) fn render(
         .child(div().flex_1())
         .when(chrome.show_sort(), |this| this.child(sort_button))
         .child(
-            crate::ui::shared::kit_button("saves-refresh", ButtonKind::Secondary)
+            crate::ui::shared::kit_button("saves-refresh", crate::ui::shared::ButtonKind::Secondary)
                 .tab_stop(true)
                 .icon(IconName::RefreshCw)
                 .label(pick(lang, "刷新", "Refresh"))
@@ -667,7 +665,7 @@ pub(crate) fn render(
             .gap_2();
         if section == Section::Local {
             primary_actions = primary_actions.child(
-                crate::ui::shared::kit_button("saves-detail-continue", ButtonKind::Primary)
+                crate::ui::shared::kit_button("saves-detail-continue", crate::ui::shared::ButtonKind::Primary)
                     .tab_stop(true)
                     .label(pick(lang, "继续所选存档配置", "Continue with this save's config"))
                     .tooltip(pick(
@@ -685,7 +683,7 @@ pub(crate) fn render(
             Section::Local => {
                 let backup_id = id.clone();
                 primary_actions = primary_actions.child(
-                    crate::ui::shared::kit_button("saves-detail-backup", ButtonKind::Secondary)
+                    crate::ui::shared::kit_button("saves-detail-backup", crate::ui::shared::ButtonKind::Secondary)
                         .tab_stop(true)
                         .icon(IconName::Copy)
                         .label(pick(lang, "立即备份", "Back up now"))
@@ -698,7 +696,7 @@ pub(crate) fn render(
             Section::Backups | Section::Trash => {
                 let restore_id = id.clone();
                 primary_actions = primary_actions.child(
-                    crate::ui::shared::kit_button("saves-detail-restore", ButtonKind::Secondary)
+                    crate::ui::shared::kit_button("saves-detail-restore", crate::ui::shared::ButtonKind::Secondary)
                         .tab_stop(true)
                         .icon(IconName::Undo2)
                         .label(pick(lang, "恢复为副本", "Restore as a copy"))
@@ -710,7 +708,7 @@ pub(crate) fn render(
             }
         }
         primary_actions = primary_actions.child(
-            crate::ui::shared::kit_button("saves-detail-more", ButtonKind::Secondary)
+            crate::ui::shared::kit_button("saves-detail-more", crate::ui::shared::ButtonKind::Secondary)
                 .tab_stop(true)
                 .icon(IconName::Ellipsis)
                 .label(pick(lang, "更多", "More"))
@@ -718,7 +716,7 @@ pub(crate) fn render(
         );
 
         let destructive = match section {
-            Section::Local => crate::ui::shared::kit_button("saves-detail-trash", ButtonKind::Ghost)
+            Section::Local => crate::ui::shared::kit_button("saves-detail-trash", crate::ui::shared::ButtonKind::Ghost)
                 .tab_stop(true)
                 .icon(IconName::Inbox)
                 .text_color(gpui::rgb(theme::RED()))
@@ -729,7 +727,7 @@ pub(crate) fn render(
             Section::Backups | Section::Trash => {
                 let delete_id = id.clone();
                 let delete_name = name.clone();
-                crate::ui::shared::kit_button("saves-detail-delete", ButtonKind::Ghost)
+                crate::ui::shared::kit_button("saves-detail-delete", crate::ui::shared::ButtonKind::Ghost)
                     .tab_stop(true)
                     .icon(IconName::Delete)
                     .text_color(gpui::rgb(theme::RED()))
@@ -1178,7 +1176,7 @@ pub(crate) fn render(
                 }),
         )
         .right(
-            crate::ui::shared::kit_button("saves-cleanup", ButtonKind::Secondary)
+            crate::ui::shared::kit_button("saves-cleanup", crate::ui::shared::ButtonKind::Secondary)
                 .tab_stop(true)
                 .label(pick(lang, "清理旧备份", "Clean old backups"))
                 .disabled(busy || loading || !cleanup_available)

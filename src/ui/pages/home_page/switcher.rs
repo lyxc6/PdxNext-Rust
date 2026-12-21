@@ -102,9 +102,9 @@ impl AppView {
                     .items_center()
                     .gap_2()
                     .rounded_md()
-                    .bg(gpui::rgba(0x0E1014A6))
+                    .bg(gpui::rgba(crate::ui::theme::GLASS_SURFACE_SOFT()))
                     .border_1()
-                    .border_color(gpui::rgba(0xFFFFFF24))
+                    .border_color(gpui::rgba(crate::ui::theme::GLASS_BORDER()))
                     .child(
                         Label::new(pick(lang, "播放集", "Playset"))
                             .font_family(font)

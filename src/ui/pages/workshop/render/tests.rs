@@ -1,10 +1,10 @@
-use super::render_browse::{
+use super::browse::{
     compact_page_numbers, gallery_layout, gallery_text_height, paging_state, skeleton_row_count,
     view_mode_label,
 };
 use super::super::state::ViewMode;
 use gpui_kit::px;
-use super::render_shared::{changelog_page_targets, compact_count, subscription_state_summary, workshop_state_label};
+use super::shared::{changelog_page_targets, compact_count, subscription_state_summary, workshop_state_label};
 use crate::contracts::WorkshopItem;
 use crate::ui::theme;
 use crate::ui::shared::Lang;
@@ -235,7 +235,7 @@ fn cities_skylines_filter_labels_stay_chinese_and_keep_steam_values() {
 #[test]
 fn showcase_media_prefers_steam_gallery_and_falls_back_to_preview() {
     use super::super::state::{DetailTab, ItemDetail};
-    use super::render_detail::{clamped_media_index, showcase_media_urls};
+    use super::detail::{clamped_media_index, showcase_media_urls};
     use crate::workshop::online::{OnlineResult, WorkshopDetail};
     use std::collections::{HashMap, HashSet};
 

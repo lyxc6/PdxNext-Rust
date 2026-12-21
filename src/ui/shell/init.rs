@@ -1,6 +1,6 @@
 use super::AppView;
 use super::state::*;
-use super::shared::*;
+use super::prelude::*;
 
 impl AppView {
 

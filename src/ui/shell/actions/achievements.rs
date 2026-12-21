@@ -1,5 +1,5 @@
 use super::super::AppView;
-use super::super::shared::*;
+use super::super::prelude::*;
 
 impl AppView {
 

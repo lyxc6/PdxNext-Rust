@@ -13,7 +13,7 @@ use crate::ui::shared::*;
 use crate::ui::shell::AppView;
 
 use super::super::shared_page::*;
-use super::plan_b::*;
+use super::plan::*;
 
 impl AppView {
     fn modlib_game_sets(&self, game_id: &str) -> Vec<PlaySet> {
@@ -124,7 +124,7 @@ impl AppView {
             &self.mods,
             &modified,
             now,
-            super::page_b::RECENT_UPDATE_WINDOW_SECS,
+            super::page::RECENT_UPDATE_WINDOW_SECS,
         );
         let flags = DerivedFlags {
             duplicates,

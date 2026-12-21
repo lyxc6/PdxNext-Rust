@@ -1,6 +1,6 @@
 use super::super::AppView;
 use super::super::state::*;
-use super::super::shared::*;
+use super::super::prelude::*;
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -95,7 +95,7 @@ impl Render for AppView {
                     || self.route == Route::ModStudio,
                 |this| this.flex().flex_col(),
             )
-            .when(home, |this| this.bg(gpui::rgba(0x00000000)))
+            .when(home, |this| this.bg(gpui::transparent_black()))
             .child(
                 div()
                     .w_full()

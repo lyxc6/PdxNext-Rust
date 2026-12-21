@@ -209,9 +209,9 @@ impl AppView {
             .iter()
             .find(|e| e.id.eq_ignore_ascii_case(&mod_id))
         {
-            let source_key = mod_library::cover_b::cover_key(entry);
-            let meta = mod_library::cover_b::cover_meta_for(&source_key);
-            let local_text = mod_library::cover_b::description_from_text(&entry.description);
+            let source_key = mod_library::cover::cover_key(entry);
+            let meta = mod_library::cover::cover_meta_for(&source_key);
+            let local_text = mod_library::cover::description_from_text(&entry.description);
             let workshop_text = meta
                 .description
                 .as_deref()
@@ -224,7 +224,7 @@ impl AppView {
                 (false, None) => local_text,
                 (true, None) => String::new(),
             };
-            mod_library::cover_b::ensure_description_translated(
+            mod_library::cover::ensure_description_translated(
                 self.settings.clone(),
                 self.data_root.clone(),
                 &source_key,
@@ -287,12 +287,12 @@ impl AppView {
                             && !t.eq_ignore_ascii_case(&raw_name)
                     });
                 let meta = entry.map(|e| {
-                    let key = mod_library::cover_b::cover_key(e);
-                    let meta = mod_library::cover_b::cover_meta_for(&key);
+                    let key = mod_library::cover::cover_key(e);
+                    let meta = mod_library::cover::cover_meta_for(&key);
                     (key, meta)
                 });
                 let local_text = entry
-                    .map(|e| mod_library::cover_b::description_from_text(&e.description))
+                    .map(|e| mod_library::cover::description_from_text(&e.description))
                     .unwrap_or_default();
                 let workshop_text = meta.as_ref().and_then(|(_, m)| {
                     m.description
@@ -308,7 +308,7 @@ impl AppView {
                     (true, None) => String::new(),
                 };
                 let translated_desc = meta.as_ref().and_then(|(key, _)| {
-                    let record = mod_library::cover_b::description_record_for(
+                    let record = mod_library::cover::description_record_for(
                         &view.settings,
                         key,
                         &source_text,

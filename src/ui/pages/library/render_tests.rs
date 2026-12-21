@@ -99,9 +99,9 @@ mod library_grid_metrics_tests {
 
     #[::core::prelude::v1::test]
     fn library_scroll_owner_matches_the_layout() {
-        let grid = include_str!("../grid.rs");
-        let page = include_str!("../render.rs");
-        let detail = include_str!("../detail.rs");
+        let grid = include_str!("grid.rs");
+        let page = include_str!("render.rs");
+        let detail = include_str!("detail.rs");
         assert!(!grid.contains("300.0") && !grid.contains("420.0"));
         assert!(grid.contains(".when(self.narrow, |this| this.h(px(list_height)))"));
         assert!(grid.contains(".when(!self.narrow, |this| this.h_full())"));

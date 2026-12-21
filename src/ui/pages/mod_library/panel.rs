@@ -24,8 +24,8 @@ use crate::ui::theme;
 
 use super::super::shared_page::*;
 use super::helpers::*;
-use super::layout_b::*;
-use super::plan_b::*;
+use super::layout::*;
+use super::plan::*;
 
 fn is_plugin(entry: &ModEntry) -> bool {
     entry.tags.iter().any(|tag| tag == "plugin")

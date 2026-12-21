@@ -34,7 +34,7 @@ pub(super) fn settings_category_nav(
                 .bg(if is_active {
                     gpui::rgb(theme::SELECTED())
                 } else {
-                    gpui::rgba(0x00000000)
+                    gpui::transparent_black().into()
                 })
                 .when(is_active, |item| {
                     item.border_l_2()
@@ -55,7 +55,7 @@ pub(super) fn settings_category_nav(
         .flex_shrink_0()
         .h_full()
         .min_h_0()
-        .bg(gpui::rgba(0x00000000))
+        .bg(gpui::transparent_black())
         .border_r_0()
         .pr_2()
         .child(menu)

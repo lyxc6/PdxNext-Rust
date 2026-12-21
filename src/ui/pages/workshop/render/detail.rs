@@ -1,8 +1,8 @@
 use super::super::super::*;
 use super::super::state::*;
-use super::render_browse::workshop_control_height;
-use super::render_media::{workshop_description_images, workshop_media_overlay};
-use super::render_shared::*;
+use super::browse::workshop_control_height;
+use super::media::{workshop_description_images, workshop_media_overlay};
+use super::shared::*;
 use crate::ui::motion::{self, MotionResolution, MotionRun};
 use crate::ui::theme;
 use gpui_kit::base::StyledExt as _;
@@ -279,8 +279,7 @@ impl AppView {
                                 column
                                     .child(workshop_notice(&error, theme::RED()))
                                     .child(
-                                        Button::new("workshop-translate-retry-title")
-                                            .ghost()
+                                        crate::ui::shared::kit_button("workshop-translate-retry-title", crate::ui::shared::ButtonKind::Ghost)
                                             .tab_stop(true)
                                             .h(px(workshop_control_height()))
                                             .label(pick(lang, "重试翻译", "Retry translation"))
@@ -424,8 +423,7 @@ impl AppView {
         let subscription = (!detail.collection).then(|| {
             if account_busy {
                 let operation = account_operation.unwrap_or(AccountOperation::Status);
-                return Button::new("workshop-subscription-busy")
-                    .ghost()
+                return crate::ui::shared::kit_button("workshop-subscription-busy", crate::ui::shared::ButtonKind::Ghost)
                     .w_full()
                     .h(px(workshop_control_height()))
                     .loading(!self.prefs.reduced_motion)
@@ -433,8 +431,7 @@ impl AppView {
                     .into_any_element();
             }
             let Some(state) = detail.account else {
-                return Button::new("workshop-subscription-subscribe")
-                    .primary()
+                return crate::ui::shared::kit_button("workshop-subscription-subscribe", crate::ui::shared::ButtonKind::Primary)
                     .tab_stop(true)
                     .w_full()
                     .h(px(workshop_control_height()))
@@ -496,7 +493,7 @@ impl AppView {
                         .h(px(148.0))
                         .rounded_md()
                         .overflow_hidden()
-                        .bg(gpui::rgba(0x00000044))
+                        .bg(gpui::rgba(crate::ui::theme::SCRIM_SOFT()))
                         .child(
                             img(path.clone())
                                 .size_full()
@@ -648,7 +645,7 @@ impl AppView {
                                 .w_full()
                                 .h(px(hero_height))
                                 .rounded_md()
-                                .bg(gpui::rgba(0x00000033))
+                                .bg(gpui::rgba(crate::ui::theme::SCRIM_LIGHT()))
                                 .flex()
                                 .flex_col()
                                 .items_center()
@@ -687,7 +684,7 @@ impl AppView {
                 .rounded_md()
                 .overflow_hidden()
                 .cursor_pointer()
-                .bg(gpui::rgba(0x00000066))
+                .bg(gpui::rgba(crate::ui::theme::SCRIM_MEDIUM()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.workshop_ui.media_source = MediaSource::Gallery;
                     this.workshop_ui.media_index = active_index;
@@ -728,9 +725,9 @@ impl AppView {
                             .px_2()
                             .py_0p5()
                             .rounded_sm()
-                            .bg(gpui::rgba(0x000000B0))
+                            .bg(gpui::rgba(crate::ui::theme::SCRIM_HEAVY()))
                             .text_size(px(theme::typography().helper()))
-                            .text_color(gpui::rgb(0xFFFFFF))
+                            .text_color(gpui::rgb(crate::ui::theme::ON_DARK()))
                             .child(format!("{} / {count}", active_index + 1)),
                     )
                 })
@@ -741,7 +738,7 @@ impl AppView {
                     .w_full()
                     .h(px(hero_height))
                     .rounded_md()
-                    .bg(gpui::rgba(0x00000044))
+                    .bg(gpui::rgba(crate::ui::theme::SCRIM_SOFT()))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -874,7 +871,7 @@ impl AppView {
                         } else {
                             rgb(theme::BORDER_SOFT())
                         })
-                        .bg(gpui::rgba(0x00000044))
+                        .bg(gpui::rgba(crate::ui::theme::SCRIM_SOFT()))
                         .overflow_hidden()
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {

@@ -421,8 +421,7 @@ pub(crate) fn render(
                 pick(lang, "成就加载失败", "Could not load achievements"),
                 message,
                 Some(
-                    Button::new("achievements-retry")
-                        .secondary()
+                    crate::ui::shared::kit_button("achievements-retry", crate::ui::shared::ButtonKind::Secondary)
                         .tab_stop(true)
                         .h(px(typography.control_height()))
                         .label(pick(lang, "重试", "Retry"))
@@ -455,8 +454,7 @@ pub(crate) fn render(
                     .as_ref()
                     .filter(|state| state.issue.is_some())
                     .map(|_| {
-                        Button::new("achievements-empty-retry")
-                            .secondary()
+                        crate::ui::shared::kit_button("achievements-empty-retry", crate::ui::shared::ButtonKind::Secondary)
                             .tab_stop(true)
                             .h(px(typography.control_height()))
                             .label(pick(lang, "重试", "Retry"))
@@ -480,8 +478,7 @@ pub(crate) fn render(
                     "Adjust the search text or the filter.",
                 ),
                 (!query.trim().is_empty()).then(|| {
-                    Button::new("achievements-clear-search")
-                        .ghost()
+                    crate::ui::shared::kit_button("achievements-clear-search", crate::ui::shared::ButtonKind::Ghost)
                         .tab_stop(true)
                         .h(px(typography.control_height()))
                         .label(pick(lang, "清除搜索", "Clear search"))
@@ -748,8 +745,7 @@ pub(crate) fn render(
                 })
                 .child(
                     div().w_full().flex().flex_row().justify_end().child(
-                        Button::new("achievement-detail-close")
-                            .ghost()
+                        crate::ui::shared::kit_button("achievement-detail-close", crate::ui::shared::ButtonKind::Ghost)
                             .tab_stop(true)
                             .h(px(theme::typography().control_height()))
                             .label(pick(lang, "关闭", "Close"))

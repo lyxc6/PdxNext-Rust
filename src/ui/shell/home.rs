@@ -1,5 +1,5 @@
 use super::state::*;
-use super::shared::*;
+use super::prelude::*;
 
 /// Paint one Home artwork frame with the same cover crop the stage uses.
 fn home_backdrop_image(frame: &HomeBackdropFrame) -> AnyElement {

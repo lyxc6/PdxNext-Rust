@@ -1,7 +1,6 @@
 //! Saves mod-list analysis panel using GPUI Kit components.
 
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -343,8 +342,7 @@ pub(super) fn save_analysis_panel(
                     )
                     .when(analysis.is_some(), |this| {
                         this.child(
-                            Button::new("saves-open-workshop")
-                                .ghost()
+                            crate::ui::shared::kit_button("saves-open-workshop", crate::ui::shared::ButtonKind::Ghost)
                                 .compact()
                                 .tab_stop(true)
                                 .h(px(26.0))
@@ -360,8 +358,7 @@ pub(super) fn save_analysis_panel(
     }
     if analysis.is_some() && comparison.is_none_or(|c| !c.known) {
         content.push(
-            Button::new("saves-open-workshop")
-                .ghost()
+            crate::ui::shared::kit_button("saves-open-workshop", crate::ui::shared::ButtonKind::Ghost)
                 .compact()
                 .tab_stop(true)
                 .h(px(24.0))

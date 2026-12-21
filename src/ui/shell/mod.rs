@@ -5,7 +5,7 @@ mod home;
 mod init;
 mod render;
 mod routes;
-mod shared;
+mod prelude;
 mod state;
 mod window;
 
