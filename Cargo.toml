@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2021"
 description = "Paradox game launcher, playset, mod and library manager for Windows"
 license = "MIT"
-build = "scripts/build.rs"
 
 [lib]
 name = "pdxnext_rust"

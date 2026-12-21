@@ -10,6 +10,7 @@ pub(super) fn keys_group(
     keys: &[KeyInfo],
     keys_error: Option<&str>,
     layout: &Layout,
+    window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let lang = view.lang;
@@ -144,7 +145,7 @@ pub(super) fn keys_group(
     }
 
     if view.mcp_page.editor_open {
-        section = section.child(key_editor(view, layout, cx));
+        section = section.child(key_editor(view, layout, window, cx));
     }
     if let Some(key) = view.mcp_page.new_key.clone() {
         section = section.child(

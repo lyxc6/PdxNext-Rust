@@ -1,6 +1,6 @@
 //! Self-contained Windows installer for PdxNext-Rust.
 //!
-//! The release executable is embedded by `scripts/build-installer.ps1` and
+//! The release executable is embedded by `tools/build-installer.ps1` and
 //! copied into `payload/` before this crate is compiled. The install format is
 //! plain files plus `install-mode.txt`, Start-menu shortcut and an uninstall
 //! registry entry. Uninstall deliberately preserves the data directory.

@@ -126,9 +126,9 @@ pub(super) fn library_detail_panel(
         ));
         let monogram = game_monogram(&game.id);
         let hero_height = if narrow { px(172.0) } else { px(220.0) };
-        let hero: AnyElement = match game_detail_art(game) {
+        let hero: AnyElement = match app.library_art.detail_art(&game.id).cloned() {
             Some((path, true)) => {
-                let fallback_monogram = monogram.clone();
+                let fallback_monogram = monogram;
                 let fallback_family = ui_family.clone();
                 div()
                     .w_full()
@@ -150,7 +150,7 @@ pub(super) fn library_detail_panel(
                                     .items_center()
                                     .justify_center()
                                     .child(
-                                        Label::new(fallback_monogram.clone())
+                                        Label::new(fallback_monogram)
                                             .text_color(gpui::rgb(theme::MUTED()))
                                             .text_size(px(title_size))
                                             .font_family(fallback_family.clone())
@@ -162,7 +162,7 @@ pub(super) fn library_detail_panel(
                     .into_any_element()
             }
             Some((path, false)) => {
-                let fallback_monogram = monogram.clone();
+                let fallback_monogram = monogram;
                 let fallback_family = ui_family.clone();
                 div()
                     .w_full()
@@ -187,7 +187,7 @@ pub(super) fn library_detail_panel(
                                     .items_center()
                                     .justify_center()
                                     .child(
-                                        Label::new(fallback_monogram.clone())
+                                        Label::new(fallback_monogram)
                                             .text_color(gpui::rgb(theme::MUTED()))
                                             .text_size(px(title_size))
                                             .font_family(fallback_family.clone())

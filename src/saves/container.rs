@@ -1280,7 +1280,6 @@ pub(super) fn read_key_block_strings(data: &[u8], key: &str) -> (bool, Vec<Strin
                 depth -= 1;
                 pending = None;
                 if collecting && depth <= 1 {
-                    collecting = false;
                     break;
                 }
                 continue;

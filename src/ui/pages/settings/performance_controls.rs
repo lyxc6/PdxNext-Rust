@@ -33,6 +33,7 @@ impl AppView {
         &self,
         mut section: Div,
         form_narrow: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let lang = self.lang;
@@ -110,7 +111,7 @@ impl AppView {
             section = section.child(row(
                 label,
                 description,
-                self.settings_dropdown(id, choice, values, cx),
+                self.settings_dropdown(id, choice, values, window, cx),
                 form_narrow,
             ));
         }
@@ -130,6 +131,7 @@ impl AppView {
                         ChoiceOption::new(locale("减少", "Reduced"), MotionMode::Reduced.key()),
                         ChoiceOption::new(locale("关闭", "Off"), MotionMode::Off.key()),
                     ],
+                    window,
                     cx,
                 ),
                 form_narrow,
@@ -218,6 +220,37 @@ impl AppView {
     /// Windows' reduced-motion flag and speed multiplier. Mid-flight reversals
     /// keep the painted opacity and offset; reduced drops movement; off or a
     /// disabled Page surface immediately returns the end state.
+    /// Unified gentle fade-in for the right settings content pane only,
+    /// shared across all 9 categories (including Accounts, AI / MCP and
+    /// Updates). The left category column stays pinned and never flashes.
+    pub(super) fn settings_content_motion(
+        &self,
+        section: SettingsSection,
+        content: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (resolution, duration) = crate::settings::surface_motion(
+            &self.settings,
+            crate::settings::MotionSurface::Page,
+            self.prefs.reduced_motion || cx.reduce_motion(),
+            MotionPreset::Quick.duration_ms(),
+        );
+        let resolved = MotionSpec::preset(MotionPreset::Quick)
+            .duration(duration)
+            .easing(Easing::EaseInOut)
+            .resolve(resolution);
+        page_motion(
+            div().w_full().min_w_0().child(content),
+            ("settings-content-fade", section.index() as u64),
+            resolved,
+            move |content, resolved, raw| {
+                let progress = resolved.progress(raw);
+                content.opacity(progress)
+            },
+        )
+    }
+
+    #[allow(dead_code)]
     pub(super) fn performance_section_motion(
         &self,
         content: AnyElement,

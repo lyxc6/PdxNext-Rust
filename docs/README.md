@@ -4,6 +4,7 @@
 
 - [planning/IMPLEMENTATION-PLAN.md](planning/IMPLEMENTATION-PLAN.md) — 范围、功能矩阵目标与时间表。
 - [planning/START-HERE.md](planning/START-HERE.md) — 完整开工提示词。
+- [VSCODE-DEBUG-DIAGNOSTICS.md](VSCODE-DEBUG-DIAGNOSTICS.md) — VS Code（`vsdbg`）调试卡死 / Panic 时直接从挂起进程与 PDB 提取堆栈的操作指南。
 - [design/UI-SPEC.md](design/UI-SPEC.md) — 唯一权威的视觉与交互规范。
 - [acceptance/FEATURE-MATRIX.md](acceptance/FEATURE-MATRIX.md) — 功能矩阵与逐项证据状态。
 - [acceptance/ACCEPTANCE.md](acceptance/ACCEPTANCE.md) — 验收记录、命令结果与剩余缺口。

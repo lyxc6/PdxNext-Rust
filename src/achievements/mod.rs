@@ -94,6 +94,6 @@ pub use icons::resolve_icon;
 
 pub use language::detect_language;
 
-pub use state::load_achievements_state;
+pub use state::{load_achievements_cached_preview, load_achievements_state};
 
 pub use time::format_unlock_time_local;

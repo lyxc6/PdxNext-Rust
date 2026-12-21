@@ -8,26 +8,6 @@ use super::widgets::*;
 use super::status::*;
 use super::sections::*;
 
-/// Render with the unified Store supplied by the shell.
-///
-/// The shell only needs to call this once the shared `Store` handle exists;
-/// the page never opens its own database.
-pub(super) fn render_with_store(
-    app: &mut AppView,
-    repo: crate::store::UpdateRepo,
-    cx: &mut Context<AppView>,
-) -> AnyElement {
-    attach_store(repo, cx);
-    render(app, cx)
-}
-
-pub(crate) fn attach_store(repo: crate::store::UpdateRepo, cx: &mut Context<AppView>) {
-    if cx.try_global::<UpdatesPage>().is_none() {
-        cx.set_global(UpdatesPage::default());
-    }
-    cx.global_mut::<UpdatesPage>().repo = Some(repo);
-}
-
 /// A check/download started from the home menu uses the same shared Store as
 /// the page. Adopt its verified package, and consume any install result left
 /// by a helper, so the page never starts with stale memory state.
@@ -68,7 +48,11 @@ pub(crate) fn shell_check_finished(
     state.local_failure = None;
 }
 
-pub(in crate::ui::pages) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
+pub(in crate::ui::pages) fn render(
+    app: &mut AppView,
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
     ensure_state(app, cx);
     reconcile_package(app, cx);
     let lang = app.lang;
@@ -221,5 +205,5 @@ pub(in crate::ui::pages) fn render(app: &mut AppView, cx: &mut Context<AppView>)
         installation_loaded,
     ));
 
-    app.settings_section(SettingsSection::Updates, content.into_any_element(), cx)
+    app.settings_section(SettingsSection::Updates, content.into_any_element(), window, cx)
 }

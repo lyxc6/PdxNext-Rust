@@ -5,7 +5,6 @@ use super::helpers::*;
 
 pub(super) const SAMPLE_INTERVAL: Duration = Duration::from_millis(1000);
 pub(super) const FOLLOW_INTERVAL: Duration = Duration::from_millis(800);
-pub(super) const LOG_VIEW_LINES: usize = 8_000;
 const COLUMN_GUTTER: f32 = 12.0;
 const LOG_FILE_COLUMN: f32 = 330.0;
 const LOG_PREVIEW_MIN_WIDTH: f32 = 360.0;
@@ -25,6 +24,7 @@ const PROCESS_GROUP_TEXT: f32 = 166.0;
 
 /// Fixed vertical order of the performance tab. The monitor always precedes
 /// process details, regardless of the window size.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DiagnosticsBlock {
     Monitor,
@@ -35,6 +35,7 @@ pub(super) enum DiagnosticsBlock {
     Environment,
 }
 
+#[cfg(test)]
 pub(super) const DIAGNOSTICS_ORDER: [DiagnosticsBlock; 6] = [
     DiagnosticsBlock::Monitor,
     DiagnosticsBlock::Process,
@@ -152,6 +153,7 @@ impl DiagnosticsLayout {
 
     /// The monitor is above the process details and owns the full content
     /// width. There is no process column to subtract at any window size.
+    #[cfg(test)]
     pub(super) fn monitor_width(self, content_width: f32) -> f32 {
         if content_width.is_finite() && content_width > 0.0 {
             content_width
@@ -257,6 +259,7 @@ pub(super) fn monitor_grid_fits(content_width: f32, columns: usize) -> bool {
 }
 
 /// Checked invariant for the compact process and runtime grids.
+#[cfg(test)]
 pub(super) fn diagnostics_grid_fits(inner_width: f32, columns: usize, cell_width: f32) -> bool {
     if !inner_width.is_finite() || inner_width < 0.0 || !cell_width.is_finite() || cell_width < 0.0 {
         return false;
@@ -349,7 +352,6 @@ pub(super) struct MonitorSeries {
     pub(super) format: fn(f64) -> String,
     pub(super) ceiling: Option<f64>,
     pub(super) scope: MonitorScope,
-    pub(super) counter: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -410,40 +412,9 @@ pub(super) fn percent_parts(value: f64) -> (String, &'static str) {
     (format!("{value:.1}"), "%")
 }
 
-pub(super) fn integer_parts(value: f64) -> (String, &'static str) {
-    (format!("{value:.0}"), "")
-}
-
-/// Format function for the vertical range, never for a fake value.
-pub(super) fn range_percent(value: f64) -> String {
-    format!("{value:.0}%")
-}
-
-pub(super) fn range_rate(value: f64) -> String {
-    let (number, unit) = rate_parts(value);
-    format!("{number} {unit}")
-}
-
-pub(super) fn range_count(value: f64) -> String {
-    format!("{value:.0}")
-}
-
-/// Old chart helpers kept at their public names for adjacent page code.
-pub(super) fn monitor_percent(value: f64) -> String {
-    format!("{value:.1} %")
-}
-
-pub(super) fn monitor_bytes(value: f64) -> String {
-    format_size(value.max(0.0) as u64)
-}
-
 pub(super) fn monitor_rate(value: f64) -> String {
     let (number, unit) = format_size_parts(value.max(0.0) as u64);
     format!("{number} {unit}/s")
-}
-
-pub(super) fn monitor_count(value: f64) -> String {
-    format!("{value:.0}")
 }
 
 /// One x position shared by the charts: the sample label and the values

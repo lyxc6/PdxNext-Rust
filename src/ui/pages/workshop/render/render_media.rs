@@ -1,15 +1,40 @@
 use super::super::super::*;
 use super::super::state::*;
-use super::render_shared::*;
 use super::render_browse::workshop_control_height;
+use super::render_detail::clamped_media_index;
+use super::render_shared::*;
+use crate::ui::pages::shared_page::ellipsize;
 use crate::ui::theme;
 use crate::workshop::online::{DescriptionKind, RelatedItem};
-use crate::ui::pages::shared_page::ellipsize;
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::base::Disableable as _;
-use gpui_kit::StatefulInteractiveElement as _;
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::skeleton::Skeleton;
+use gpui_kit::component::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::StatefulInteractiveElement as _;
+use std::sync::atomic::Ordering;
+
+pub(super) fn workshop_description_images(detail: &ItemDetail) -> Vec<String> {
+    detail
+        .online
+        .as_ref()
+        .map(|result| {
+            result
+                .value
+                .blocks
+                .iter()
+                .filter(|block| {
+                    block
+                        .url
+                        .as_deref()
+                        .is_some_and(|url| url == block.text.as_str())
+                })
+                .map(|block| block.text.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 impl AppView {
     pub(super) fn workshop_description(
@@ -60,11 +85,13 @@ impl AppView {
                 detail,
                 "description".into(),
                 fallback.clone(),
-                pick(lang, "段落", "Paragraph"),
                 lang,
                 cx,
             ));
         }
+        let mut description_image_index = 0usize;
+        let inline_max_width = if self.narrow { 560.0 } else { 960.0 };
+        let inline_max_height = if self.narrow { 420.0 } else { 620.0 };
         for (index, block) in blocks.iter().enumerate() {
             let key = format!("block:{index}");
             let is_image = block
@@ -72,70 +99,113 @@ impl AppView {
                 .as_deref()
                 .is_some_and(|url| url == block.text.as_str());
             if is_image {
-                let target = block.text.clone();
+                let current_image_index = description_image_index;
+                description_image_index += 1;
                 let image = match detail.gallery.get(&block.text) {
-                    Some(path) => Button::new(("workshop-inline-image", index))
-                        .ghost()
-                        .p_0()
-                        .tab_stop(true)
-                        .accessibility_label(pick(lang, "打开原图", "Open full image"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_workshop_url(&target, cx)
-                        }))
-                        .child(cover(Some(path), 360.0, 220.0, ObjectFit::Contain))
-                        .into_any_element(),
+                    Some(path) => {
+                        let (width, height) =
+                            inline_image_size(path, inline_max_width, inline_max_height);
+                        div()
+                            .id(("workshop-inline-image", index))
+                            .w(px(width))
+                            .h(px(height))
+                            .rounded_md()
+                            .overflow_hidden()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.workshop_ui.media_source = MediaSource::Description;
+                                this.workshop_ui.media_index = current_image_index;
+                                this.workshop_ui.media_open = true;
+                                cx.notify();
+                            }))
+                            .child(
+                                img(path.clone())
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain)
+                                    .with_fallback(|| div().size_full().into_any_element())
+                                    .into_any_element(),
+                            )
+                            .into_any_element()
+                    }
                     None if detail.gallery_failures.contains(&block.text) => {
                         let retry = block.text.clone();
-                        Button::new(("workshop-inline-image-retry", index))
-                            .ghost()
-                            .tab_stop(true)
-                            .label(pick(lang, "图片重试", "Retry image"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let epoch = this
-                                    .workshop_ui
-                                    .detail_epoch
-                                    .load(std::sync::atomic::Ordering::Relaxed);
-                                this.load_workshop_gallery(vec![retry.clone()], epoch, cx);
-                            }))
+                        div()
+                            .w_full()
+                            .max_w(px(inline_max_width))
+                            .py_4()
+                            .px_3()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(theme::BORDER_SOFT()))
+                            .bg(rgb(theme::SURFACE()))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(styled_text(
+                                pick(lang, "图片加载失败", "Image failed to load"),
+                                TextKind::Small,
+                                theme::MUTED(),
+                                false,
+                            ))
+                            .child(
+                                Button::new(("workshop-inline-image-retry", index))
+                                    .secondary()
+                                    .tab_stop(true)
+                                    .h(px(workshop_control_height()))
+                                    .label(pick(lang, "图片重试", "Retry image"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let epoch = this
+                                            .workshop_ui
+                                            .detail_epoch
+                                            .load(Ordering::Relaxed);
+                                        this.load_workshop_gallery(
+                                            vec![retry.clone()],
+                                            epoch,
+                                            cx,
+                                        );
+                                    })),
+                            )
                             .into_any_element()
                     }
                     None => div()
-                        .w(px(360.0))
-                        .h(px(220.0))
+                        .w_full()
+                        .max_w(px(inline_max_width.min(640.0)))
+                        .h(px(200.0))
                         .rounded_md()
                         .overflow_hidden()
+                        .border_1()
+                        .border_color(rgb(theme::BORDER_SOFT()))
                         .child(Skeleton::new().size_full())
                         .into_any_element(),
                 };
-                column = column.child(div().flex().child(image));
+                column = column.child(div().w_full().flex().child(image));
                 continue;
             }
-            let (label, mut body) = match block.kind {
-                DescriptionKind::Heading => (
-                    pick(lang, "标题", "Heading"),
-                    div()
-                        .min_w_0()
-                        .text_size(px(theme::typography().body() + 2.0))
-                        .font_semibold()
-                        .child(block.text.clone()),
-                ),
-                DescriptionKind::ListItem => (
-                    pick(lang, "列表项", "List item"),
-                    div()
-                        .flex()
-                        .gap_2()
-                        .min_w_0()
-                        .text_size(px(theme::typography().body()))
-                        .child("•")
-                        .child(div().min_w_0().child(block.text.clone())),
-                ),
-                DescriptionKind::Paragraph => (
-                    pick(lang, "段落", "Paragraph"),
-                    div()
-                        .min_w_0()
-                        .text_size(px(theme::typography().body()))
-                        .child(block.text.clone()),
-                ),
+            let mut body = match block.kind {
+                DescriptionKind::Heading => div()
+                    .mt_2()
+                    .pb_1()
+                    .min_w_0()
+                    .border_b_1()
+                    .border_color(rgb(theme::BORDER_SOFT()))
+                    .text_size(px(theme::typography().body() + 3.0))
+                    .font_semibold()
+                    .child(block.text.clone()),
+                DescriptionKind::ListItem => div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .pl_2()
+                    .min_w_0()
+                    .text_size(px(theme::typography().body()))
+                    .child(div().flex_shrink_0().child("•"))
+                    .child(div().flex_1().min_w_0().child(block.text.clone())),
+                DescriptionKind::Paragraph => div()
+                    .min_w_0()
+                    .text_size(px(theme::typography().body()))
+                    .child(block.text.clone()),
             };
             if let Some(url) = block
                 .url
@@ -153,7 +223,6 @@ impl AppView {
                 detail,
                 key,
                 block.text.clone(),
-                label,
                 lang,
                 body.into_any_element(),
                 cx,
@@ -218,25 +287,34 @@ impl AppView {
             if rows.is_empty() {
                 continue;
             }
-            panel = panel
-                .child(styled_text(label, TextKind::H3, theme::TEXT(), true))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(rows.iter().map(|row| {
-                            let placeholder = related_workshop_item(app_id, row);
-                            Button::new(format!("workshop-{group}-{}", row.id))
-                                .secondary()
-                                .tab_stop(true)
-                                .h(px(workshop_control_height()))
-                                .label(ellipsize(&item_title(&placeholder), 42))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.show_workshop_item(placeholder.clone(), false, true, cx)
-                                }))
-                        })),
-                );
+            panel = panel.child(
+                div()
+                    .id(format!("workshop-related-{group}"))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        styled_text(label, TextKind::H3, theme::TEXT(), true)
+                            .id(format!("workshop-related-heading-{group}")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(rows.iter().map(|row| {
+                                let placeholder = related_workshop_item(app_id, row);
+                                Button::new(format!("workshop-{group}-{}", row.id))
+                                    .secondary()
+                                    .tab_stop(true)
+                                    .h(px(workshop_control_height()))
+                                    .label(ellipsize(&item_title(&placeholder), 42))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.show_workshop_item(placeholder.clone(), false, true, cx)
+                                    }))
+                            })),
+                    ),
+            );
         }
         if dependencies.is_empty() && collection_items.is_empty() {
             panel = panel.child(styled_text(
@@ -269,22 +347,30 @@ impl AppView {
                 })),
         )
     }
+}
 
+fn inline_image_size(path: &std::path::Path, max_width: f32, max_height: f32) -> (f32, f32) {
+    let Ok((w, h)) = image::image_dimensions(path) else {
+        return (max_width.min(640.0), 360.0_f32.min(max_height));
+    };
+    if w == 0 || h == 0 {
+        return (max_width.min(640.0), 360.0_f32.min(max_height));
+    }
+    let scale = (max_width / w as f32).min(max_height / h as f32).min(1.0);
+    ((w as f32 * scale).round().max(1.0), (h as f32 * scale).round().max(1.0))
 }
 
 fn render_translation_pair(
     detail: &ItemDetail,
     key: String,
     text: String,
-    label: &'static str,
     lang: Lang,
     cx: &mut Context<AppView>,
-) -> Div {
+) -> Stateful<Div> {
     render_translation_node(
         detail,
         key,
         text.clone(),
-        label,
         lang,
         div()
             .min_w_0()
@@ -299,19 +385,18 @@ fn render_translation_node(
     detail: &ItemDetail,
     key: String,
     text: String,
-    label: &'static str,
     lang: Lang,
     original: AnyElement,
     cx: &mut Context<AppView>,
-) -> Div {
+) -> Stateful<Div> {
     let translated = detail.segment_translations.get(&key).cloned();
     let error = detail.segment_errors.get(&key).cloned();
     let mut node = div()
+        .id(format!("workshop-block-{key}"))
         .flex()
         .flex_col()
         .gap_1()
         .min_w_0()
-        .child(styled_text(label, TextKind::Tiny, theme::MUTED(), false))
         .child(original);
     if let Some(translated) = translated {
         node = node.child(
@@ -341,23 +426,95 @@ fn render_translation_node(
     node
 }
 
-
-/// A full-screen in-app gallery for the real Steam media strip. It is only
-/// built when `images` is non-empty; closing returns to the same detail tab
-/// and scroll state without opening an external browser.
+/// Full-screen in-app lightbox viewer for the showcase gallery or description
+/// inline images. Supports prev/next navigation, thumbnail strip, retry on
+/// failure, and opening the original URL in a browser when desired.
 pub(super) fn workshop_media_overlay(
     detail: &ItemDetail,
     images: &[String],
+    selected_index: usize,
+    source: MediaSource,
     lang: Lang,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     if images.is_empty() {
         return div().into_any_element();
     }
-    let grid = div()
+    let count = images.len();
+    let active_index = clamped_media_index(selected_index, count);
+    let current_url = images[active_index].clone();
+    let current_path = detail.gallery.get(&current_url);
+    let current_failed = detail.gallery_failures.contains(&current_url);
+    let heading = match source {
+        MediaSource::Gallery => pick(lang, "图集", "Gallery"),
+        MediaSource::Description => pick(lang, "简介配图", "Description images"),
+    };
+    let prev_index = if active_index == 0 {
+        count - 1
+    } else {
+        active_index - 1
+    };
+    let next_index = if active_index + 1 >= count {
+        0
+    } else {
+        active_index + 1
+    };
+
+    let stage: AnyElement = match current_path {
+        Some(path) => img(path.clone())
+            .size_full()
+            .object_fit(ObjectFit::Contain)
+            .with_fallback(|| div().size_full().into_any_element())
+            .into_any_element(),
+        None if current_failed => {
+            let retry_url = current_url.clone();
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(styled_text(
+                    pick(lang, "图片加载失败", "Image failed to load"),
+                    TextKind::Small,
+                    theme::MUTED(),
+                    false,
+                ))
+                .child(
+                    Button::new("workshop-media-retry")
+                        .secondary()
+                        .tab_stop(true)
+                        .h(px(workshop_control_height()))
+                        .label(pick(lang, "重试图片", "Retry image"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let epoch = this
+                                .workshop_ui
+                                .detail_epoch
+                                .load(Ordering::Relaxed);
+                            this.load_workshop_gallery(vec![retry_url.clone()], epoch, cx);
+                        })),
+                )
+                .into_any_element()
+        }
+        None => Skeleton::new().size_full().into_any_element(),
+    };
+
+    let open_url = current_url.clone();
+    let panel = div()
+        .id("workshop-media-panel")
+        .w_full()
+        .h_full()
+        .max_w(px(1120.0))
+        .max_h(px(760.0))
+        .rounded_lg()
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT()))
+        .bg(rgb(theme::SURFACE()))
+        .p_4()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap_3()
         .child(
             div()
                 .flex()
@@ -365,92 +522,166 @@ pub(super) fn workshop_media_overlay(
                 .justify_between()
                 .gap_2()
                 .child(styled_text(
-                    format!("{} · {}", pick(lang, "相册", "Gallery"), images.len()),
+                    format!("{heading} · {} / {count}", active_index + 1),
                     TextKind::H3,
                     theme::TEXT(),
                     true,
                 ))
                 .child(
-                    Button::new("workshop-media-close")
-                        .ghost()
-                        .tab_stop(true)
-                        .h(px(workshop_control_height()))
-                        .label(pick(lang, "关闭", "Close"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.workshop_ui.media_open = false;
-                            cx.notify();
-                        })),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .when(is_web_url(&open_url), |row| {
+                            row.child(
+                                Button::new("workshop-media-open-external")
+                                    .ghost()
+                                    .tab_stop(true)
+                                    .h(px(workshop_control_height()))
+                                    .label(pick(lang, "打开原图", "Open original"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_workshop_url(&open_url, cx)
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("workshop-media-close")
+                                .secondary()
+                                .tab_stop(true)
+                                .h(px(workshop_control_height()))
+                                .label(pick(lang, "关闭", "Close"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.workshop_ui.media_open = false;
+                                    cx.notify();
+                                })),
+                        ),
                 ),
         )
         .child(
-            div().flex().flex_wrap().gap_2().children(images.iter().enumerate().map(
-                |(index, url)| {
-                    let target = url.clone();
-                    let image = detail.gallery.get(url);
-                    div().w(px(280.0)).flex().flex_col().gap_1().child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .when(count > 1, |row| {
+                    row.child(
+                        Button::new("workshop-media-prev")
+                            .ghost()
+                            .tab_stop(true)
+                            .flex_shrink_0()
+                            .h(px(40.0))
+                            .icon(IconName::ChevronLeft)
+                            .accessibility_label(pick(lang, "上一张", "Previous image"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.workshop_ui.media_index = prev_index;
+                                cx.notify();
+                            })),
+                    )
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .rounded_md()
+                        .overflow_hidden()
+                        .bg(gpui::rgba(0x00000080))
+                        .child(stage),
+                )
+                .when(count > 1, |row| {
+                    row.child(
+                        Button::new("workshop-media-next")
+                            .ghost()
+                            .tab_stop(true)
+                            .flex_shrink_0()
+                            .h(px(40.0))
+                            .icon(IconName::ChevronRight)
+                            .accessibility_label(pick(lang, "下一张", "Next image"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.workshop_ui.media_index = next_index;
+                                cx.notify();
+                            })),
+                    )
+                }),
+        )
+        .when(count > 1, |container| {
+            container.child(
+                div()
+                    .id("workshop-media-strip")
+                    .w_full()
+                    .overflow_x_scroll()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pb_1()
+                    .children(images.iter().enumerate().map(|(index, url)| {
+                        let is_active = index == active_index;
+                        let image = detail.gallery.get(url);
                         Button::new(("workshop-media-image", index))
                             .ghost()
                             .p_0()
-                            .w_full()
+                            .flex_shrink_0()
+                            .w(px(112.0))
+                            .h(px(64.0))
+                            .rounded_md()
+                            .border_2()
+                            .border_color(if is_active {
+                                rgb(theme::ACCENT())
+                            } else {
+                                rgb(theme::BORDER_SOFT())
+                            })
+                            .overflow_hidden()
                             .tab_stop(true)
-                            .accessibility_label(pick(lang, "打开原图", "Open full image"))
+                            .accessibility_label(format!(
+                                "{heading} {}",
+                                index + 1
+                            ))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_workshop_url(&target, cx);
+                                this.workshop_ui.media_index = index;
+                                cx.notify();
                             }))
                             .child(match image {
-                                Some(path) => {
-                                    cover(Some(path), 280.0, 158.0, ObjectFit::Contain)
-                                        .into_any_element()
-                                }
+                                Some(path) => img(path.clone())
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain)
+                                    .with_fallback(|| div().size_full().into_any_element())
+                                    .into_any_element(),
                                 None if detail.gallery_failures.contains(url) => div()
-                                    .w_full()
-                                    .h(px(158.0))
+                                    .size_full()
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(styled_text(
-                                        pick(lang, "图片加载失败", "Image failed to load"),
-                                        TextKind::Tiny,
-                                        theme::MUTED(),
-                                        false,
-                                    ))
+                                    .child(
+                                        styled_text(
+                                            pick(lang, "失败", "Failed"),
+                                            TextKind::Tiny,
+                                            theme::MUTED(),
+                                            false,
+                                        )
+                                        .id(("workshop-media-failed", index)),
+                                    )
                                     .into_any_element(),
-                                None => div()
-                                    .w_full()
-                                    .h(px(158.0))
-                                    .rounded_md()
-                                    .overflow_hidden()
-                                    .child(Skeleton::new().size_full())
-                                    .into_any_element(),
-                            }),
-                    )
-                },
-            )),
-        );
+                                None => Skeleton::new().size_full().into_any_element(),
+                            })
+                    })),
+            )
+        });
+
     div()
         .id("workshop-media-overlay")
         .absolute()
         .top_0()
         .left_0()
         .size_full()
+        .p_6()
         .occlude()
         .bg(gpui::rgba(0x000000C0))
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .id("workshop-media-panel")
-                .w_full()
-                .max_w(px(920.0))
-                .max_h(px(620.0))
-                .overflow_y_scroll()
-                .rounded_lg()
-                .border_1()
-                .border_color(rgb(theme::BORDER_SOFT()))
-                .bg(rgb(theme::SURFACE()))
-                .p_4()
-                .child(grid),
-        )
+        .child(panel)
         .into_any_element()
 }

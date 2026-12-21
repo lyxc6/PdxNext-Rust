@@ -50,7 +50,7 @@ jobs:
       - name: Test CI workflow contracts
         shell: pwsh
         run: |
-          pwsh -NoProfile -NonInteractive -File scripts\ci\Test-CiWorkflows.ps1
+          pwsh -NoProfile -NonInteractive -File .github\scripts\Test-CiWorkflows.ps1
           if ($LASTEXITCODE -ne 0) { throw "Workflow contract tests failed with exit code $LASTEXITCODE" }
 
       - name: Run tests

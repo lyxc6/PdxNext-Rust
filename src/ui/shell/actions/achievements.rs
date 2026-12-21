@@ -28,6 +28,33 @@ impl AppView {
         self.achievements_game_id = Some(game_id.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let preview_game = game.clone();
+            let preview_root = data_root.clone();
+            let preview = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::achievements::load_achievements_cached_preview(
+                        &preview_game,
+                        &preview_root,
+                    )
+                })
+                .await;
+            if let Some(preview) = preview {
+                let _ = this.update(cx, |this, cx| {
+                    if this.achievements_request != request
+                        || this.achievements_game_id.as_deref() != Some(game_id.as_str())
+                    {
+                        return;
+                    }
+                    if this.achievements_state.is_none() {
+                        this.achievement_selected =
+                            preview.entries.first().map(|entry| entry.api_name.clone());
+                        this.achievements_state = Some(preview);
+                        this.load_achievement_icons(cx);
+                        cx.notify();
+                    }
+                });
+            }
             let result = cx
                 .background_executor()
                 .spawn(
@@ -63,23 +90,6 @@ impl AppView {
             });
         })
         .detach();
-    }
-
-
-    /// The achievement rows that match the current search and filter.
-    ///
-    /// The page and the keyboard navigation share this order, so the visible
-    /// list and the selection never drift apart.
-    pub(crate) fn achievement_rows(&self) -> Vec<usize> {
-        let Some(state) = self.achievements_state.as_ref() else {
-            return Vec::new();
-        };
-        crate::achievements::matching_indices(
-            &state.entries,
-            self.achievement_filter.clone(),
-            &self.achievement_query,
-            &state.unknown,
-        )
     }
 
 
@@ -277,43 +287,6 @@ impl AppView {
             });
         })
         .detach();
-    }
-
-
-    /// Move the achievement selection by one row.
-    pub(crate) fn move_achievement_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let rows = self.achievement_rows();
-        if rows.is_empty() {
-            return;
-        }
-        let current = match (self.achievement_selected.as_ref(), self.achievements_state.as_ref()) {
-            (Some(id), Some(state)) => rows.iter().position(|row| {
-                state
-                    .entries
-                    .get(*row)
-                    .is_some_and(|entry| &entry.api_name == id)
-            }),
-            _ => None,
-        }
-        .unwrap_or(0);
-        let next = if delta > 0 {
-            (current + 1).min(rows.len() - 1)
-        } else if current == 0 {
-            rows.len() - 1
-        } else {
-            current - 1
-        };
-        let api_name = self
-            .achievements_state
-            .as_ref()
-            .and_then(|state| state.entries.get(rows[next]))
-            .map(|entry| entry.api_name.clone());
-        if let Some(api_name) = api_name {
-            self.achievement_selected = Some(api_name);
-        }
-        self.achievement_scroll
-            .scroll_to_item(next, ScrollStrategy::Nearest);
-        cx.notify();
     }
 
 

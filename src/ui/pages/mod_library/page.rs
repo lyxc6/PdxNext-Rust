@@ -9,7 +9,11 @@ use gpui_kit::*;
 use crate::ui::shell::AppView;
 
 impl AppView {
-    pub(crate) fn page_mod_library(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.page_mod_library_b(cx)
+    pub(crate) fn page_mod_library(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.page_mod_library_b(window, cx)
     }
 }

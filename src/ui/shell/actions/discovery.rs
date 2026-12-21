@@ -4,19 +4,6 @@ use super::super::shared::*;
 
 impl AppView {
 
-    pub(super) fn load_product_doc(
-        game: &GameInstallation,
-        data_root: &std::path::Path,
-    ) -> AppResult<(Vec<ModEntry>, crate::contracts::LoadFilePreview)> {
-
-        let mut mods = crate::mods::scan_mods(game, &[])?;
-        let service = crate::playsets::PlaySetService::new(data_root);
-        let _ = service.annotate_mods(&game.id, &mut mods);
-        let doc = crate::games::loadfile::state_preview(game)?
-            .ok_or_else(|| AppError::new(ErrorKind::Unsupported, "当前游戏没有可读取的 Mod 配置"))?;
-        Ok((mods, doc))
-    }
-
     pub(crate) fn is_demo(&self) -> bool {
         matches!(
             self.options.as_ref().map(|options| options.mode),
@@ -107,6 +94,7 @@ impl AppView {
                     }
                     if this.active_game_id.is_some() {
                         this.start_load_active(cx);
+                        this.warm_library_art(cx);
                         match this.route {
                             Route::Home | Route::Saves => this.refresh_saves_auto(cx),
                             Route::Achievements => this.refresh_achievements(cx),
@@ -156,6 +144,11 @@ impl AppView {
         self.mod_filter = ModFilter::All;
         self.mod_sort = ModSort::NameAsc;
         self.playsets_error = None;
+        self.playsets.clear();
+        self.selected_playset_id = None;
+        self.playset_page.reset_for_playset();
+        self.playset_interaction.clear();
+        self.playset_draft.clear();
         self.saves_page.reset();
         self.achievements_state = None;
         self.achievements_game_id = None;

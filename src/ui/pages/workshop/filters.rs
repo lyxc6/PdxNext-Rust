@@ -1,5 +1,4 @@
 use super::super::*;
-use super::state::*;
 use crate::workshop::catalog;
 
 impl AppView {

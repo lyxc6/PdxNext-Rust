@@ -19,7 +19,7 @@ The large fixture is generated deterministically so it does not have to be
 committed as 1,000 files:
 
 ```powershell
-pwsh -NoProfile -File .\scripts\gen_large_fixture.ps1
+pwsh -NoProfile -File .\tools\gen_large_fixture.ps1
 ```
 
 This creates `fixtures/large/` with 1,000 descriptors (`ugc_9000000001.mod`

@@ -7,7 +7,7 @@
     current target hash, backs up the current file, restores atomically and
     verifies the restored bytes.
 .EXAMPLE
-    scripts\Restore-FileFromSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-... -RelativePath src\ui\pages\saves.rs
+    tools\Restore-FileFromSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-... -RelativePath src\ui\pages\saves.rs
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(

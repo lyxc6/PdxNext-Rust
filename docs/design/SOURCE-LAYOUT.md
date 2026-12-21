@@ -44,6 +44,6 @@
 5. 子模块之间访问原同模块私有项时，优先 `pub(super)` 或 `pub(in crate::ui::pages::… )`；只有确实跨产品层调用才用 `pub(crate)`，禁止批量放宽可见性。
 6. 公共模块入口只再导出调用方真正使用的符号。内部类型/字段保持最小可见性；拆分不得改变事件 ID、键盘路径、布局、业务语义或测试断言。
 7. 优先用 `self` 上的方法或同级函数；跨模块调用只引用已存在的 `pub(super)` 项。不得通过复制逻辑、`include!` 或重新绑定点击/焦点来规避模块边界。
-8. 结构拆分与功能改动分开验收；每批先建立含未跟踪文件的 `src` 快照并记录清单哈希，逐文件用 `scripts/Safe-EditFile.ps1` 预哈希写入，写入前后运行 `scripts/Test-StrictUtf8.ps1`。
+8. 结构拆分与功能改动分开验收；每批先建立含未跟踪文件的 `src` 快照并记录清单哈希，逐文件用 `tools/Safe-EditFile.ps1` 预哈希写入，写入前后运行 `tools/Test-StrictUtf8.ps1`。
 9. 非构建线只用只读语法检查（`rustfmt --edition 2024 --emit stdout <file>` 并丢弃输出）；统一 Cargo 检查/构建由当轮唯一构建者串行执行，使用主 `target`、`-j 2 --locked`。
 10. 拆分完成后必须跑 `cargo check --tests` 和相关回归；新增未使用导入应删除，不用 `allow` 压制，也不运行全库 `cargo fix`。

@@ -4,7 +4,7 @@ use super::super::state::*;
 use super::super::state::Scope;
 use super::render_shared::*;
 use super::super::service::SortSelection;
-use crate::ui::motion::{self, MotionResolution, MotionSlot};
+use crate::ui::motion::{self, MotionSlot};
 use crate::ui::theme;
 use std::ops::Range;
 use std::sync::atomic::Ordering;
@@ -14,7 +14,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle, ToggleGroup};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, IconName};
 pub(super) const GALLERY_GAP: f32 = 12.0;
 
@@ -63,6 +62,7 @@ impl AppView {
     pub(crate) fn page_workshop(
         &mut self,
         viewport: Size<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.lang;
@@ -355,6 +355,46 @@ impl AppView {
                 this.workshop_ui.scope = option;
                 this.load_workshop_page(1, false, false, cx);
             }));
+        let workshop_suggest_items: Vec<SuggestItem> = ui
+            .rows
+            .iter()
+            .flat_map(|item| {
+                let mut rows = vec![SuggestItem::new(
+                    item.title.clone(),
+                    pick(lang, "条目", "Item"),
+                )];
+                let creator = item.creator.trim();
+                if !creator.is_empty() {
+                    rows.push(SuggestItem::new(
+                        creator,
+                        pick(lang, "作者", "Author"),
+                    ));
+                }
+                rows
+            })
+            .collect();
+        let workshop_repo = self
+            .app_data
+            .as_ref()
+            .map(|d| d.repos().search_history.clone());
+        let workshop_search_entity = ui.search.clone();
+        let weak_self = cx.weak_entity();
+        let workshop_suggest = search_suggest_state(
+            &self.search_suggests,
+            "workshop",
+            &workshop_search_entity,
+            workshop_repo,
+            workshop_suggest_items,
+            lang,
+            window,
+            cx,
+            Some(std::rc::Rc::new(move |_, _, cx| {
+                let _ = weak_self.update(cx, |this, cx| {
+                    this.load_workshop_page(1, false, false, cx);
+                });
+            })),
+        );
+        let ui = &self.workshop_ui;
         let search_tools = div()
             .flex_1()
             .min_w(px(180.0))
@@ -363,6 +403,7 @@ impl AppView {
             .gap_2()
             .child(div().flex_1().min_w_0().child(
                 Input::new(&ui.search)
+                    .list(&workshop_suggest)
                     .aria_label(pick(lang, "搜索创意工坊", "Search Workshop"))
                     .prefix(
                         div()
@@ -421,74 +462,77 @@ impl AppView {
                 }
                 cx.notify();
             }));
-        let sort_view = cx.entity().clone();
-        let sort_button = Button::new("workshop-sort")
-            .outline()
+        let sort_items: Vec<crate::ui::shared::SelectOption> = WorkshopSort::ALL
+            .iter()
+            .enumerate()
+            .map(|(index, option)| {
+                crate::ui::shared::SelectOption::new(index.to_string(), sort_label(*option, lang))
+            })
+            .collect();
+        let sort_selected = WorkshopSort::ALL
+            .iter()
+            .position(|option| *option == sort)
+            .map(|index| index.to_string());
+        let sort_button = crate::ui::shared::kit_select(
+            &self.selects,
+            "workshop-sort",
+            sort_items,
+            sort_selected,
+            window,
+            cx,
+            move |value, this, _, cx| {
+                if let Ok(index) = value.parse::<usize>() {
+                    if let Some(option) = WorkshopSort::ALL.get(index).copied() {
+                        let selection = SortSelection::choose(option);
+                        this.workshop_ui.sort = selection.sort;
+                        this.load_workshop_page(selection.page, false, true, cx);
+                    }
+                }
+            },
+        )
+        .min_w(px(136.0))
+        .menu_width(px(200.0))
+        .accessibility_label(pick(lang, "工坊排序", "Workshop sort"));
+
+        let view_modes = [
+            (ViewMode::Grid, pick(lang, "网格", "Grid")),
+            (ViewMode::Compact, pick(lang, "紧凑", "Compact")),
+            (ViewMode::List, pick(lang, "详细列表", "Detailed list")),
+        ];
+        let view_items: Vec<crate::ui::shared::SelectOption> = view_modes
+            .into_iter()
+            .enumerate()
+            .map(|(index, (_, label))| {
+                crate::ui::shared::SelectOption::new(index.to_string(), label)
+            })
+            .collect();
+        let view_selected = view_modes
+            .iter()
+            .position(|(mode, _)| *mode == view_mode)
+            .map(|index| index.to_string());
+        let view_button = crate::ui::shared::kit_select(
+            &self.selects,
+            "workshop-view-menu",
+            view_items,
+            view_selected,
+            window,
+            cx,
+            move |value, this, _, cx| {
+                if let Ok(index) = value.parse::<usize>() {
+                    if let Some((mode, _)) = view_modes.get(index).copied() {
+                        this.workshop_ui.view_mode = mode;
+                        this.save_workshop_preferences(cx);
+                        cx.notify();
+                    }
+                }
+            },
+        )
+        .title_prefix(format!("{} · ", pick(lang, "视图", "View")))
+        .min_w(px(132.0))
+        .menu_width(px(180.0))
+        .accessibility_label(pick(lang, "工坊视图", "Workshop view"));
+        let refresh_button = crate::ui::shared::kit_button("workshop-refresh", ButtonKind::Secondary)
             .tab_stop(true)
-            .h(px(workshop_control_height()))
-            .label(sort_label(sort, lang))
-            .dropdown_caret(true)
-            .accessibility_label(pick(lang, "工坊排序", "Workshop sort"))
-            .dropdown_menu_with_anchor(gpui::Anchor::BottomLeft, move |menu, _, _| {
-                WorkshopSort::ALL.iter().fold(menu, |menu, option| {
-                    let value = *option;
-                    let view = sort_view.clone();
-                    menu.item(
-                        PopupMenuItem::new(sort_label(value, lang))
-                            .checked(value == sort)
-                            .on_click(move |_, _, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    let selection = SortSelection::choose(value);
-                                    this.workshop_ui.sort = selection.sort;
-                                    this.load_workshop_page(selection.page, false, true, cx);
-                                });
-                            }),
-                    )
-                })
-            });
-        let view_menu_owner = cx.entity().clone();
-        let view_button = Button::new("workshop-view-menu")
-            .ghost()
-            .tab_stop(true)
-            .h(px(workshop_control_height()))
-            .icon(IconName::LayoutDashboard)
-            .label(format!(
-                "{} \u{b7} {}",
-                pick(lang, "视图", "View"),
-                view_mode_label(view_mode, lang)
-            ))
-            .tooltip(pick(
-                lang,
-                "切换网格、紧凑或详细列表视图",
-                "Switch grid, compact or detailed list view"
-            ))
-            .accessibility_label(pick(lang, "工坊视图", "Workshop view"))
-            .dropdown_caret(true)
-            .dropdown_menu_with_anchor(gpui::Anchor::BottomLeft, move |menu, _, _| {
-                let modes = [
-                    (ViewMode::Grid, pick(lang, "网格", "Grid")),
-                    (ViewMode::Compact, pick(lang, "紧凑", "Compact")),
-                    (ViewMode::List, pick(lang, "详细列表", "Detailed list")),
-                ];
-                modes.into_iter().fold(menu, |menu, (mode, label)| {
-                    let view = view_menu_owner.clone();
-                    menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(view_mode == mode)
-                            .on_click(move |_, _, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    this.workshop_ui.view_mode = mode;
-                                    this.save_workshop_preferences(cx);
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                })
-            });
-        let refresh_button = Button::new("workshop-refresh")
-            .ghost()
-            .tab_stop(true)
-            .h(px(workshop_control_height()))
             .tooltip(pick(lang, "重新加载", "Reload"))
             .label(pick(lang, "刷新", "Refresh"))
             .on_click(cx.listener(move |this, _, _, cx| this.load_workshop_page(page, false, true, cx)));
@@ -504,67 +548,135 @@ impl AppView {
             toolbar = toolbar.child(filter_button).child(sort_button).child(view_button);
         } else {
             let view = cx.entity().clone();
-            let view_filter = view.clone();
-            let view_grid = view.clone();
-            let view_compact = view.clone();
-            let view_list = view.clone();
+            let more_sort_state = crate::ui::shared::kit_select_state(
+                &self.selects,
+                "workshop-more-sort",
+                WorkshopSort::ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(index, option)| {
+                        crate::ui::shared::SelectOption::new(
+                            index.to_string(),
+                            sort_label(*option, lang),
+                        )
+                    })
+                    .collect(),
+                WorkshopSort::ALL
+                    .iter()
+                    .position(|option| *option == sort)
+                    .map(|index| index.to_string()),
+                window,
+                cx,
+                move |value, this, _, cx| {
+                    if let Ok(index) = value.parse::<usize>() {
+                        if let Some(option) = WorkshopSort::ALL.get(index).copied() {
+                            let selection = SortSelection::choose(option);
+                            this.workshop_ui.sort = selection.sort;
+                            this.load_workshop_page(selection.page, false, true, cx);
+                        }
+                    }
+                },
+            );
+            let more_view_state = crate::ui::shared::kit_select_state(
+                &self.selects,
+                "workshop-more-view",
+                view_modes
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (_, label))| {
+                        crate::ui::shared::SelectOption::new(index.to_string(), label)
+                    })
+                    .collect(),
+                view_modes
+                    .iter()
+                    .position(|(mode, _)| *mode == view_mode)
+                    .map(|index| index.to_string()),
+                window,
+                cx,
+                move |value, this, _, cx| {
+                    if let Ok(index) = value.parse::<usize>() {
+                        if let Some((mode, _)) = view_modes.get(index).copied() {
+                            this.workshop_ui.view_mode = mode;
+                            this.save_workshop_preferences(cx);
+                            cx.notify();
+                        }
+                    }
+                },
+            );
             toolbar = toolbar.child(
-                Button::new("workshop-more")
-                    .ghost()
-                    .tab_stop(true)
-                    .h(px(workshop_control_height()))
-                    .label(format!(
-                        "{} \u{b7} {}",
-                        pick(lang, "更多", "More"),
-                        view_mode_label(view_mode, lang)
-                    ))
-                    .dropdown_caret(true)
-                    .dropdown_menu_with_anchor(gpui::Anchor::BottomRight, move |menu, _, _| {
-                        let menu = menu
-                            .item(PopupMenuItem::new(pick(lang, "筛选", "Filters")).checked(filters_open).on_click({
-                                let view = view_filter.clone();
-                                move |_, _, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.workshop_ui.filters_open = !this.workshop_ui.filters_open;
-                                        if this.workshop_ui.filters_open {
-                                            this.workshop_ui.filter_draft = crate::workshop::catalog::FilterDraft::from_committed(
-                                                &this.workshop_ui.selected_tags,
-                                                &this.workshop_ui.required_app_ids,
-                                                this.workshop_ui.days,
-                                            );
-                                        }
-                                        cx.notify();
-                                    });
-                                }
-                            }))
-                            .separator();
-                        let menu = WorkshopSort::ALL.into_iter().fold(menu, |menu, value| {
-                            let view = view.clone();
-                            menu.item(
-                                PopupMenuItem::new(format!("{} · {}", pick(lang, "排序", "Sort"), sort_label(value, lang)))
-                                    .checked(value == sort)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = view.update(cx, |this, cx| {
-                                            let selection = SortSelection::choose(value);
-                                            this.workshop_ui.sort = selection.sort;
-                                            this.load_workshop_page(selection.page, false, true, cx);
-                                        });
-                                    }),
+                gpui_kit::component::popover::Popover::new("workshop-more")
+                    .anchor(gpui::Anchor::BottomRight)
+                    .trigger(
+                        crate::ui::shared::kit_button("workshop-more-trigger", ButtonKind::Secondary)
+                            .tab_stop(true)
+                            .label(format!(
+                                "{} \u{b7} {}",
+                                pick(lang, "更多", "More"),
+                                view_mode_label(view_mode, lang)
+                            )),
+                    )
+                    .content(move |_, _, _| {
+                        use gpui_kit::component::checkbox::Checkbox;
+                        use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
+                        use gpui_kit::component::select::Select;
+                        use gpui_kit::component::Sizable as _;
+                        let view_filter = view.clone();
+                        GroupBox::new()
+                            .outline()
+                            .title(pick(lang, "浏览选项", "Browse options"))
+                            .child(
+                                div()
+                                    .w(px(220.0))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        Checkbox::new("workshop-more-filters")
+                                            .label(pick(lang, "显示筛选面板", "Show filters"))
+                                            .checked(filters_open)
+                                            .on_click(move |_, _, cx| {
+                                                let _ = view_filter.update(cx, |this, cx| {
+                                                    this.workshop_ui.filters_open =
+                                                        !this.workshop_ui.filters_open;
+                                                    if this.workshop_ui.filters_open {
+                                                        this.workshop_ui.filter_draft =
+                                                            crate::workshop::catalog::FilterDraft::from_committed(
+                                                                &this.workshop_ui.selected_tags,
+                                                                &this.workshop_ui.required_app_ids,
+                                                                this.workshop_ui.days,
+                                                            );
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            }),
+                                    )
+                                    .child(styled_text(
+                                        pick(lang, "排序", "Sort"),
+                                        TextKind::Tiny,
+                                        theme::MUTED(),
+                                        false,
+                                    ))
+                                    .child(
+                                        Select::new(&more_sort_state)
+                                            .id("workshop-more-sort-select")
+                                            .small()
+                                            .w_full()
+                                            .accessibility_label(pick(lang, "排序", "Sort")),
+                                    )
+                                    .child(styled_text(
+                                        pick(lang, "视图", "View"),
+                                        TextKind::Tiny,
+                                        theme::MUTED(),
+                                        false,
+                                    ))
+                                    .child(
+                                        Select::new(&more_view_state)
+                                            .id("workshop-more-view-select")
+                                            .small()
+                                            .w_full()
+                                            .accessibility_label(pick(lang, "视图", "View")),
+                                    ),
                             )
-                        });
-                        menu.separator()
-                            .item(PopupMenuItem::new(pick(lang, "网格视图", "Grid view")).checked(view_mode == ViewMode::Grid).on_click({
-                                let view = view_grid.clone();
-                                move |_, _, cx| { let _ = view.update(cx, |this, cx| { this.workshop_ui.view_mode = ViewMode::Grid; this.save_workshop_preferences(cx); cx.notify(); }); }
-                            }))
-                            .item(PopupMenuItem::new(pick(lang, "紧凑视图", "Compact view")).checked(view_mode == ViewMode::Compact).on_click({
-                                let view = view_compact.clone();
-                                move |_, _, cx| { let _ = view.update(cx, |this, cx| { this.workshop_ui.view_mode = ViewMode::Compact; this.save_workshop_preferences(cx); cx.notify(); }); }
-                            }))
-                            .item(PopupMenuItem::new(pick(lang, "详细列表", "Detailed list")).checked(view_mode == ViewMode::List).on_click({
-                                let view = view_list.clone();
-                                move |_, _, cx| { let _ = view.update(cx, |this, cx| { this.workshop_ui.view_mode = ViewMode::List; this.save_workshop_preferences(cx); cx.notify(); }); }
-                            }))
                     }),
             );
         }
@@ -595,24 +707,28 @@ impl AppView {
         };
         let page_prev = paging.prev;
         let page_next = paging.next;
-        let page_size_view = cx.entity().clone();
-        let current_per_page = ui.per_page;
-        let page_size_button = Button::new("workshop-page-size")
-            .outline()
-            .disabled(ui.loading)
-            .tab_stop(true)
-            .h(px(workshop_control_height()))
-            .label(format!("{} / {}", pick(lang, "每页", "Per page"), ui.per_page))
-            .dropdown_caret(true)
-            .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
-                PAGE_SIZE_OPTIONS.iter().fold(menu, |menu, size| {
-                    let size = *size;
-                    let view = page_size_view.clone();
-                    menu.item(PopupMenuItem::new(format!("{size}")).checked(size == current_per_page).on_click(move |_, _, cx| {
-                        let _ = view.update(cx, |this, cx| this.choose_workshop_page_size(size, cx));
-                    }))
-                })
-            });
+        let page_size_items: Vec<crate::ui::shared::SelectOption> = PAGE_SIZE_OPTIONS
+            .iter()
+            .map(|size| crate::ui::shared::SelectOption::new(size.to_string(), format!("{size}")))
+            .collect();
+        let page_size_button = crate::ui::shared::kit_select(
+            &self.selects,
+            "workshop-page-size",
+            page_size_items,
+            Some(ui.per_page.to_string()),
+            window,
+            cx,
+            move |value, this, _, cx| {
+                if let Ok(size) = value.parse::<u32>() {
+                    this.choose_workshop_page_size(size, cx);
+                }
+            },
+        )
+        .disabled(ui.loading)
+        .title_prefix(format!("{} / ", pick(lang, "每页", "Per page")))
+        .min_w(px(116.0))
+        .menu_width(px(120.0))
+        .accessibility_label(pick(lang, "每页数量", "Items per page"));
 
         let footer = div()
             .flex_shrink_0()
@@ -625,7 +741,7 @@ impl AppView {
             .border_t_1()
             .border_color(rgb(theme::BORDER_SOFT()))
             .child(div().flex_1().min_w_0().truncate().child(styled_text(status, TextKind::Tiny, theme::MUTED(), false)))
-            .child(Button::new("workshop-pages-previous").ghost().tab_stop(true).h(px(workshop_control_height())).label(pick(lang, "上一页", "Previous")).disabled(page_prev.is_none()).on_click(cx.listener(move |this, _, _, cx| {
+            .child(crate::ui::shared::kit_button("workshop-pages-previous", ButtonKind::Secondary).tab_stop(true).label(pick(lang, "上一页", "Previous")).disabled(page_prev.is_none()).on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(target) = page_prev { this.load_workshop_page(target, false, false, cx); }
             })))
             .when(!self.narrow, |row| row.children(pages.iter().map(|target| {
@@ -635,7 +751,7 @@ impl AppView {
                 }))
             })))
             .child(div().flex_shrink_0().child(styled_text(caption_text, TextKind::Tiny, theme::MUTED(), false)))
-            .child(Button::new("workshop-pages-next").ghost().tab_stop(true).h(px(workshop_control_height())).label(pick(lang, "下一页", "Next")).disabled(page_next.is_none()).on_click(cx.listener(move |this, _, _, cx| {
+            .child(crate::ui::shared::kit_button("workshop-pages-next", ButtonKind::Secondary).tab_stop(true).label(pick(lang, "下一页", "Next")).disabled(page_next.is_none()).on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(target) = page_next { this.load_workshop_page(target, false, false, cx); }
             })))
             .child(page_size_button);
@@ -678,7 +794,7 @@ impl AppView {
             root = root.child(
                 div().flex_shrink_0().flex().items_center().gap_2()
                     .child(div().flex_1().min_w_0().child(workshop_notice(error, if failed { theme::RED() } else { theme::MUTED() })))
-                    .when(failed, |row| row.child(Button::new("workshop-refresh-retry").ghost().tab_stop(true).h(px(workshop_control_height())).label(pick(lang, "重试", "Retry")).on_click(cx.listener(move |this, _, _, cx| this.load_workshop_page(page, false, true, cx))))),
+                    .when(failed, |row| row.child(crate::ui::shared::kit_button("workshop-refresh-retry", ButtonKind::Secondary).tab_stop(true).label(pick(lang, "重试", "Retry")).on_click(cx.listener(move |this, _, _, cx| this.load_workshop_page(page, false, true, cx))))),
             );
         }
         root = root.child(div().w_full().flex_1().min_h_0().flex().child(gallery)).child(footer);
@@ -727,7 +843,15 @@ impl AppView {
         for (group_index, group) in groups.iter().enumerate() {
             let options: Vec<(String, Option<u32>, String)> = group.options.iter().map(|option| (option.value.clone(), option.app_id, option.label.clone())).collect();
             body = body.child(
-                div().flex().flex_col().gap_2().child(styled_text(group.title.clone(), TextKind::Tiny, theme::MUTED(), false)).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        styled_text(group.title.clone(), TextKind::Tiny, theme::MUTED(), false)
+                            .id(("workshop-filter-group-title", group_index)),
+                    )
+                    .child(
                     ToggleGroup::new(format!("workshop-filter-group-{group_index}"))
                         .flex_wrap()
                         .w_full()

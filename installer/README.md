@@ -28,7 +28,7 @@ portable ZIP and `dist\installer\update.json`. It produces
 Static, compile-only validation (never launches Setup):
 
 ```powershell
-pwsh -NoProfile -File scripts\test-inno-static.ps1 -ShowPreprocessed
+pwsh -NoProfile -File tools\test-inno-static.ps1 -ShowPreprocessed
 ```
 
 It compiles the script into `local-artifacts\`, reads the embedded UAC manifest
@@ -37,7 +37,7 @@ It compiles the script into `local-artifacts\`, reads the embedded UAC manifest
 ## Legacy self-contained setup
 
 The previous Rust setup under `installer/` is kept as a legacy fallback and is
-not built by the default packaging flow. `scripts/build-installer.ps1` builds
+not built by the default packaging flow. `tools/build-installer.ps1` builds
 it from `target\release\pdxnext-rust.exe`:
 
 - Default per-user install: `%LOCALAPPDATA%\Programs\PdxNext`
@@ -59,12 +59,12 @@ default per-user mode.
 
 ## Isolated lifecycle verification
 
-`scripts/test-inno-isolated.ps1` is opt-in and never touches real HKCU,
+`tools/test-inno-isolated.ps1` is opt-in and never touches real HKCU,
 shortcuts, the desktop or the real install location:
 
 ```powershell
-pwsh -NoProfile -File scripts\test-inno-isolated.ps1              # plan only; never launches Setup
-pwsh -NoProfile -File scripts\test-inno-isolated.ps1 -RunIsolated # test-only registry-free build
+pwsh -NoProfile -File tools\test-inno-isolated.ps1              # plan only; never launches Setup
+pwsh -NoProfile -File tools\test-inno-isolated.ps1 -RunIsolated # test-only registry-free build
 ```
 
 It compiles the same Inno script with `/DIsolatedVerify=1` using a temporary
@@ -81,7 +81,7 @@ Because that test-only build deliberately does not write the uninstall key,
 Inno's real "remember previous directory" (`UsePreviousAppDir`) behaviour is
 reported as `BLOCKED`, not `PASS`; proving it needs a disposable Windows
 environment or an isolated real registry hive. Static compile-only checks
-(`scripts\test-inno-static.ps1`) are manifest/source checks and are never
+(`tools\test-inno-static.ps1`) are manifest/source checks and are never
 reported as a real install result. The script uses the current
 `target\release\pdxnext-rust.exe` when present and records its hash, so a stale
 `installer\payload\pdxnext-rust.exe` is not silently treated as the release

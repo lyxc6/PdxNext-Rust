@@ -1,9 +1,7 @@
 //! Poster grid and its virtual list for the library page.
 
 use std::ops::Range;
-use std::path::PathBuf;
 
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -32,7 +30,6 @@ pub(super) struct LibraryGridContext {
     pub(super) cover_width: f32,
     pub(super) cover_height: f32,
     pub(super) compact_tiles: bool,
-    pub(super) data_root: PathBuf,
     pub(super) allow_online: bool,
     pub(super) cover_motion: motion::ResolvedMotion,
     pub(super) lang: Lang,
@@ -63,12 +60,11 @@ impl AppView {
             cover_width,
             cover_height,
             compact_tiles,
-            data_root: data_root_for_rows,
             allow_online: allow_online_for_rows,
             cover_motion,
             lang,
         } = context;
-        let no_filtered_games = games.is_empty();
+        let _no_filtered_games = games.is_empty();
         let selected_for_rows = selected_id.clone();
         let active_for_rows = active_id.clone();
         let list_height = library_list_height(grid_rows, tile_height);
@@ -115,7 +111,7 @@ impl AppView {
             uniform_list(
                 "library-games",
                 grid_rows,
-                cx.processor(move |_this: &mut Self, range: Range<usize>, _window, cx| {
+                cx.processor(move |this: &mut Self, range: Range<usize>, _window, cx| {
                     // Resolve the families inside the closure so the outer
                     // copies stay available to the detail panel.
                     let ui_family = theme::typography().font_family;
@@ -268,7 +264,7 @@ impl AppView {
                                                     .rounded_md()
                                                     .overflow_hidden()
                                                     .bg(gpui::rgb(theme::SURFACE_HI()))
-                                                    .child(library_card_cover(game, &data_root_for_rows, allow_online_for_rows, cx));
+                                                    .child(library_card_cover(game, &this.library_art, allow_online_for_rows));
                                                 if is_selected {
                                                     page_motion(
                                                         cover,

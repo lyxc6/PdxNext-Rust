@@ -8,7 +8,7 @@
     quotes so damage to those is visible. Directories are filtered by -Include;
     an explicitly named file is always checked.
 .EXAMPLE
-    scripts\Test-StrictUtf8.ps1 -Path src -Detailed
+    tools\Test-StrictUtf8.ps1 -Path src -Detailed
 #>
 [CmdletBinding()]
 param(

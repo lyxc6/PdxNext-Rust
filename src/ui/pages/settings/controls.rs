@@ -5,44 +5,33 @@ use super::helpers::*;
 
 
 impl AppView {
-    /// A dropdown for an enumeration of settings values.
+    /// A dropdown for an enumeration of settings values, built on GPUI Kit `Select`.
     pub(super) fn settings_dropdown(
         &self,
         id: &'static str,
         choice: Choice,
         options: Vec<ChoiceOption>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = self.choice_value(choice);
-        let label = options
+        let items: Vec<SelectOption> = options
+            .iter()
+            .map(|option| SelectOption::new(option.value, option.label))
+            .collect();
+        let selected = options
             .iter()
             .find(|option| option.value == active)
-            .map(|option| option.label)
-            .unwrap_or(active.as_str());
-        let weak = cx.weak_entity();
-        Button::new(id)
-            .label(label)
-            .dropdown_caret(true)
-            .outline()
-            .w_full()
-            .min_w_0()
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                options.iter().fold(menu, |menu, option| {
-                    let checked = option.value == active;
-                    let value = option.value;
-                    let weak = weak.clone();
-                    menu.item(
-                        PopupMenuItem::new(option.label)
-                            .checked(checked)
-                            .on_click(move |_, _, app| {
-                                let _ = weak.update(app, |this, cx| {
-                                    this.apply_choice(choice, value, cx);
-                                });
-                            }),
-                    )
-                })
-            })
-            .into_any_element()
+            .map(|option| option.value.to_string());
+        let values: Vec<&'static str> = options.iter().map(|option| option.value).collect();
+        kit_select(&self.selects, id, items, selected, window, cx, move |value, this, _, cx| {
+            if let Some(chosen) = values.iter().copied().find(|candidate| *candidate == value) {
+                this.apply_choice(choice, chosen, cx);
+            }
+        })
+        .w_full()
+        .min_w_0()
+        .into_any_element()
     }
 
     /// A segmented control for a short, exclusive set of settings values.
@@ -78,6 +67,7 @@ impl AppView {
     pub(super) fn custom_theme_editor(
         &self,
         narrow: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let lang = self.lang;
@@ -125,7 +115,7 @@ impl AppView {
             row(
                 locale("主题", "Theme"),
                 locale("从已保存的主题中选择。", "Pick a saved theme."),
-                self.theme_picker(cx),
+                self.theme_picker(window, cx),
                 narrow,
             )
             .into_any_element(),
@@ -188,49 +178,36 @@ impl AppView {
     }
 
     /// The saved-theme picker plus create, duplicate and delete actions.
-    pub(super) fn theme_picker(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn theme_picker(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.lang;
-        let themes = self.settings_fields.themes.clone();
+        let items: Vec<SelectOption> = self
+            .settings_fields
+            .themes
+            .iter()
+            .map(|theme| SelectOption::new(theme.id.clone(), theme.name.clone()))
+            .collect();
         let selected = self.settings_fields.selected_theme.clone();
-        let active_name = selected
-            .as_deref()
-            .and_then(|id| themes.iter().find(|theme| theme.id == id))
-            .map(|theme| theme.name.clone())
-            .unwrap_or_else(|| pick(lang, "未选择", "None").to_string());
-        let weak = cx.weak_entity();
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap_2()
             .child(
-                Button::new("setting-custom-theme")
-                    .label(active_name)
-                    .dropdown_caret(true)
-                    .outline()
-                    .w_full()
-                    .min_w_0()
-                    .dropdown_menu_with_anchor(
-                        Anchor::TopRight,
-                        move |menu, _, _| {
-                            themes.iter().fold(menu, |menu, theme| {
-                                let id = theme.id.clone();
-                                let checked =
-                                    selected.as_deref() == Some(theme.id.as_str());
-                                let weak = weak.clone();
-                                menu.item(
-                                    PopupMenuItem::new(theme.name.clone())
-                                        .checked(checked)
-                                        .on_click(move |_, _, app| {
-                                            let id = id.clone();
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.select_theme(id.clone(), cx)
-                                            });
-                                        }),
-                                )
-                            })
-                        },
-                    ),
+                kit_select(
+                    &self.selects,
+                    "setting-custom-theme",
+                    items,
+                    selected,
+                    window,
+                    cx,
+                    move |id, this, _, cx| {
+                        this.select_theme(id, cx);
+                    },
+                )
+                .w_full()
+                .min_w_0()
+                .placeholder(pick(lang, "未选择", "None"))
+                .accessibility_label(pick(lang, "主题", "Theme")),
             )
             .child(
                 div()

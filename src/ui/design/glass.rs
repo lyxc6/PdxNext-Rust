@@ -6,15 +6,21 @@
 //! paint that file. The sidebar width animates by clipping this fixed image,
 //! which means no decode and no blur per frame.
 
+#[cfg(test)]
 use std::collections::hash_map::DefaultHasher;
+#[cfg(test)]
 use std::hash::{Hash, Hasher};
+#[cfg(test)]
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::time::SystemTime;
 
+#[cfg(test)]
 use image::{imageops, GenericImageView, ImageFormat};
 
 /// Identity of one cached glass crop.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub struct GlassKey {
     /// Source artwork.
     pub source: PathBuf,
@@ -26,6 +32,7 @@ pub struct GlassKey {
     pub light: bool,
 }
 
+#[cfg(test)]
 impl GlassKey {
     /// Stable cache key.
     pub fn hash(&self) -> u64 {
@@ -41,13 +48,6 @@ impl GlassKey {
         hasher.finish()
     }
 
-    /// Cached file for this key under `<data root>/theme-cache/glass`.
-    pub fn path(&self, data_root: &Path) -> PathBuf {
-        data_root
-            .join("theme-cache")
-            .join("glass")
-            .join(format!("{:016x}.png", self.hash()))
-    }
 }
 
 /// Blur the crop and write it to `output` as a PNG.
@@ -55,6 +55,7 @@ impl GlassKey {
 /// The crop is downscaled before blurring, which keeps the work small and the
 /// result smooth at the 200 DIP sidebar width. Runs on the background
 /// executor; it never touches GPU state.
+#[cfg(test)]
 pub fn blur_crop(key: &GlassKey, output: &Path) -> Result<(), String> {
     let source = image::open(&key.source)
         .map_err(|error| format!("open {}: {error}", key.source.display()))?;

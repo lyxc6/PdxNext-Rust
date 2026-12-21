@@ -1,10 +1,8 @@
 //! Game library page: grid helpers, activation and rendering.
 
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::*;
 
 use crate::contracts::*;
@@ -205,7 +203,7 @@ impl AppView {
         self.launch_active(cx);
     }
 
-    pub(crate) fn page_library(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn page_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.lang;
         let games = self.filtered_games();
         let total_games = if self.effective.is_some() {
@@ -290,6 +288,35 @@ impl AppView {
             &self.settings.ui_motion,
             self.prefs.reduced_motion || cx.reduce_motion(),
         );
+        let suggest_items: Vec<SuggestItem> = self
+            .games
+            .iter()
+            .flat_map(|game| {
+                let mut rows = vec![SuggestItem::new(
+                    game.display_name.clone(),
+                    pick(lang, "游戏", "Game"),
+                )];
+                if !game.id.is_empty() && !game.id.eq_ignore_ascii_case(&game.display_name) {
+                    rows.push(SuggestItem::new(game.id.clone(), pick(lang, "简称", "ID")));
+                }
+                rows
+            })
+            .collect();
+        let search_repo = self
+            .app_data
+            .as_ref()
+            .map(|d| d.repos().search_history.clone());
+        let library_suggest = search_suggest_state(
+            &self.search_suggests,
+            "library",
+            &self.library_input,
+            search_repo,
+            suggest_items,
+            lang,
+            window,
+            cx,
+            None,
+        );
         let toolbar = div()
             .flex()
             .flex_row()
@@ -301,6 +328,11 @@ impl AppView {
                     .w(px(if self.narrow { 210.0 } else { 260.0 }))
                     .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let key = event.keystroke.key.as_str();
+                        if (key == "down" || key == "up")
+                            && this.search_suggests.has_suggestions("library", cx)
+                        {
+                            return;
+                        }
                         if key == "down" || key == "up" || key == "tab" {
                             this.focus_library_grid_from_search(
                                 match key {
@@ -316,6 +348,7 @@ impl AppView {
                     }))
                     .child(
                         Input::new(&self.library_input)
+                            .list(&library_suggest)
                             .w_full()
                             .h(px(typography.control_height())),
                     ),
@@ -346,7 +379,7 @@ impl AppView {
             .child(action_button(
                 "library-refresh",
                 pick(lang, "刷新", "Refresh"),
-                ButtonKind::Ghost,
+                ButtonKind::Secondary,
                 cx.listener(|this, _, _, cx| this.reload(cx)),
             ));
         let header = div()
@@ -395,7 +428,6 @@ impl AppView {
             cover_width,
             cover_height,
             compact_tiles: self.narrow,
-            data_root: self.data_root.clone(),
             allow_online: self.settings.online_images_enabled,
             cover_motion,
             lang,

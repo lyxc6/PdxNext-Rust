@@ -403,7 +403,8 @@ fn browse_url(app_id: u32, query: &BrowseQuery, language: &str) -> String {
     };
     let page = query.page.max(1);
     let per_page = normalized_page_size(query.per_page);
-    let mut url = format!("{COMMUNITY}/workshop/browse/?appid={app_id}&section={section}&browsesort={sort}&num_per_page={per_page}&p={page}&l={language}");
+    let mut url = format!("{COMMUNITY}/workshop/browse/?appid={app_id}&section={section}&browsesort={sort}&num_per_page={per_page}&p={page}");
+    let _ = language;
     if !text.is_empty() {
         append_param(&mut url, "searchtext", text);
     }
@@ -530,34 +531,36 @@ fn parse_detail(html: &str, app_id: u32, id: &str) -> AppResult<WorkshopDetail> 
         .and_then(|tag| safe_url(tag.attr("content")?))
         .unwrap_or_default();
     let mut images = Vec::new();
-    // Only the real Steam media strip belongs in the gallery. Description
-    // images stay inline in the structured body and the preview is shown once
-    // in the item summary.
-    if let Some(strip) = by_id(html, "highlight_strip") {
-        for tag in tags(strip).filter(|tag| tag.name() == "img").take(21) {
-            push_unique(
-                &mut images,
-                tag.attr("src")
-                    .and_then(safe_url)
-                    .and_then(|url| gallery_thumbnail(Some(url))),
-            );
+    // Prefer full-resolution screenshot URLs when Steam exposes them in the
+    // page script so the inline detail showcase and lightbox stay crisp; fall
+    // back to the highlight strip thumbnails otherwise. Description images
+    // stay inline in the structured body and the preview is shown when no
+    // separate gallery strip is present.
+    if let Some(script) = html
+        .split_once("var rgFullScreenshotURLs")
+        .or_else(|| html.split_once("var rgScreenshotURLs"))
+        .map(|(_, script)| script)
+    {
+        let gallery = script.split([';', '<']).next().unwrap_or_default();
+        for value in gallery
+            .split(['\'', '"'])
+            .filter(|value| value.starts_with("https://"))
+        {
+            push_unique(&mut images, safe_url(value));
+            if images.len() >= 21 {
+                break;
+            }
         }
     }
     if images.is_empty() {
-        if let Some(script) = html
-            .split_once("var rgFullScreenshotURLs")
-            .or_else(|| html.split_once("var rgScreenshotURLs"))
-            .map(|(_, script)| script)
-        {
-            let gallery = script.split([';', '<']).next().unwrap_or_default();
-            for value in gallery
-                .split(['\'', '"'])
-                .filter(|value| value.starts_with("https://"))
-            {
-                push_unique(&mut images, safe_url(value));
-                if images.len() >= 21 {
-                    break;
-                }
+        if let Some(strip) = by_id(html, "highlight_strip") {
+            for tag in tags(strip).filter(|tag| tag.name() == "img").take(21) {
+                push_unique(
+                    &mut images,
+                    tag.attr("src")
+                        .and_then(safe_url)
+                        .and_then(|url| gallery_thumbnail(Some(url))),
+                );
             }
         }
     }
@@ -613,9 +616,9 @@ fn parse_detail(html: &str, app_id: u32, id: &str) -> AppResult<WorkshopDetail> 
         description: plain_text(description),
         preview_url,
         preview_path: None,
-        views: stat(html, "Unique Visitors"),
-        subscriptions: stat(html, "Current Subscribers"),
-        favorited: stat(html, "Current Favorites"),
+        views: stat_any(html, &["Unique Visitors", "独立访客", "不重複訪客"]),
+        subscriptions: stat_any(html, &["Current Subscribers", "当前订阅者", "当前订户", "目前訂閱者", "目前訂戶"]),
+        favorited: stat_any(html, &["Current Favorites", "当前收藏", "当前收藏数", "目前最愛", "目前收藏"]),
         vote_score: 0,
         created: 0,
         updated: 0,
@@ -866,7 +869,7 @@ fn bounded_app_ids(ids: &[u32]) -> Vec<u32> {
         .take(5)
         .collect()
 }
-fn stat(html: &str, label: &str) -> u64 {
+fn stat_any(html: &str, labels: &[&str]) -> u64 {
     let Some(table) = by_class(html, "stats_table") else {
         return 0;
     };
@@ -878,8 +881,19 @@ fn stat(html: &str, label: &str) -> u64 {
                 .filter(|tag| tag.name() == "td")
                 .filter_map(|tag| tag.body().map(plain_text));
             let value = cells.next()?;
-            (cells.next()? == label)
-                .then(|| value.replace(',', "").parse().ok())
+            let label = cells.next()?;
+            let label = label.trim();
+            labels
+                .iter()
+                .any(|candidate| label == *candidate)
+                .then(|| {
+                    value
+                        .chars()
+                        .filter(|ch| ch.is_ascii_digit())
+                        .collect::<String>()
+                        .parse()
+                        .ok()
+                })
                 .flatten()
         })
         .unwrap_or_default()
@@ -1428,7 +1442,8 @@ mod tests {
             ..BrowseQuery::default()
         };
         let url = browse_url(app_id, &query, "english");
-        assert!(url.contains("section=collections&browsesort=toprated&num_per_page=30&p=2&l=english"));
+        assert!(url.contains("section=collections&browsesort=toprated&num_per_page=30&p=2"));
+        assert!(!url.contains("&l="));
         assert!(url.contains("searchtext=%E5%9C%B0%E5%9B%BE%20%26%20Rails"));
         assert!(url.contains("&days=7&requiredtags%5B%5D=Map&requiredtags%5B%5D=Transport"));
         assert!(url.contains("excludedtags%5B%5D=Deprecated"));
@@ -1592,7 +1607,8 @@ mod b1_regression_tests {
             days: Some(30),
         };
         let url = browse_url(1158310, &query, "schinese");
-        assert!(url.contains("num_per_page=50&p=3&l=schinese"));
+        assert!(url.contains("num_per_page=50&p=3"));
+        assert!(!url.contains("&l="));
         assert!(url.contains("browsesort=trend"));
         assert!(url.contains("days=30"));
         assert!(url.contains("requiredtags%5B%5D=Overhaul"));
@@ -1701,5 +1717,19 @@ mod b1_regression_tests {
         assert!(thumb.contains("imw=320&imh=180"));
         let query = "https://images.steamusercontent.com/ugc/1/a?imw=116".to_string();
         assert_eq!(gallery_thumbnail(Some(query.clone())), Some(query));
+    }
+
+    #[test]
+    fn parses_chinese_and_english_stats_table() {
+        let zh = r#"
+            <table class="stats_table">
+                <tr><td>12,345</td><td>独立访客</td></tr>
+                <tr><td>6,789</td><td>当前订阅者</td></tr>
+                <tr><td>456</td><td>当前收藏</td></tr>
+            </table>
+        "#;
+        assert_eq!(stat_any(zh, &["Unique Visitors", "独立访客"]), 12345);
+        assert_eq!(stat_any(zh, &["Current Subscribers", "当前订阅者"]), 6789);
+        assert_eq!(stat_any(zh, &["Current Favorites", "当前收藏"]), 456);
     }
 }

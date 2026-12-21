@@ -12,6 +12,7 @@ impl AppView {
                 return;
             }
         };
+        let epoch = self.epoch;
         let game_id = game.id.clone();
         let service = crate::playsets::PlaySetService::new(&self.data_root);
         cx.spawn(async move |this, cx| {
@@ -21,34 +22,39 @@ impl AppView {
                     // Import the official launcher playsets once, then read the
                     // local store: every selector shares this one data source.
                     let _ = service.import_official_once(&game);
-                    service.list_for_game(&game_id)
+                    service.list_for_game(&game.id)
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(playsets) => {
-                    this.playsets = playsets;
-                    this.playsets_error = None;
-                    let selected_valid = this
-                        .selected_playset_id
-                        .as_ref()
-                        .is_some_and(|id| this.playsets.iter().any(|playset| &playset.id == id));
-                    if !selected_valid {
-                        this.selected_playset_id = this
-                            .playsets
-                            .iter()
-                            .find(|playset| playset.active)
-                            .or_else(|| this.playsets.first())
-                            .map(|playset| playset.id.clone());
-                    }
-                    cx.notify();
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch || this.active_game().is_none_or(|game| game.id != game_id) {
+                    return;
                 }
-                Err(error) => {
-                    this.playsets_error = Some(error.to_string());
-                    this.toast = Some(ToastState {
-                        message: error.to_string(),
-                        tone: Tone::Red,
-                    });
-                    cx.notify();
+                match result {
+                    Ok(playsets) => {
+                        this.playsets = playsets;
+                        this.playsets_error = None;
+                        let selected_valid = this
+                            .selected_playset_id
+                            .as_ref()
+                            .is_some_and(|id| this.playsets.iter().any(|playset| &playset.id == id));
+                        if !selected_valid {
+                            this.selected_playset_id = this
+                                .playsets
+                                .iter()
+                                .find(|playset| playset.active)
+                                .or_else(|| this.playsets.first())
+                                .map(|playset| playset.id.clone());
+                        }
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        this.playsets_error = Some(error.to_string());
+                        this.toast = Some(ToastState {
+                            message: error.to_string(),
+                            tone: Tone::Red,
+                        });
+                        cx.notify();
+                    }
                 }
             });
         })

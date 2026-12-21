@@ -2,9 +2,9 @@
 
 mod actions;
 mod actions_b;
-mod cover_b;
+pub(crate) mod cover_b;
 mod detail_b;
-mod helpers;
+pub(crate) mod helpers;
 mod layout_b;
 mod page;
 mod page_b;

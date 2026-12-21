@@ -1,11 +1,8 @@
 //! Playset page chrome: selector, compact toolbar, inline forms and details.
 
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, IconName, Sizable as _, Size as KitSize};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::StatefulInteractiveElement as _;
+use gpui_kit::component::{Disableable as _, IconName};
 use gpui_kit::*;
 
 use crate::contracts::*;
@@ -22,6 +19,7 @@ impl AppView {
         &self,
         playsets: &[PlaySet],
         selected_id: Option<&str>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.lang;
@@ -41,67 +39,59 @@ impl AppView {
             )
             .into_any_element();
         };
-        let enabled = current.mods.iter().filter(|item| item.enabled).count();
-        let label = format!(
-            "{} · {} · {} / {}",
-            ellipsize(&current.name, 34),
-            if current.active {
-                pick(lang, "已激活", "Active")
-            } else {
-                pick(lang, "未激活", "Inactive")
-            },
-            enabled,
-            current.mods.len()
-        );
-        let weak = cx.weak_entity();
-        let rows: Vec<(String, String, bool, usize, usize)> = playsets
+        let active_label = if current.active {
+            pick(lang, "已激活", "Active")
+        } else {
+            pick(lang, "未激活", "Inactive")
+        };
+        let active_tone = if current.active {
+            BadgeTone::Green
+        } else {
+            BadgeTone::Neutral
+        };
+        let items: Vec<SelectOption> = playsets
             .iter()
             .map(|set| {
-                (
-                    set.id.clone(),
-                    set.name.clone(),
-                    set.active,
-                    set.mods.iter().filter(|item| item.enabled).count(),
-                    set.mods.len(),
-                )
+                let enabled = set.mods.iter().filter(|item| item.enabled).count();
+                let total = set.mods.len();
+                let label = format!(
+                    "{} · {} / {}{}",
+                    ellipsize(&set.name, 40),
+                    enabled,
+                    total,
+                    if set.active {
+                        pick(lang, " · 已激活", " · Active")
+                    } else {
+                        ""
+                    }
+                );
+                SelectOption::new(set.id.clone(), label)
             })
             .collect();
-        let current_id = current.id.clone();
-        playset_kit_button("playsets-selector", label, PlaysetButtonTone::Secondary)
-            .tab_stop(true)
-            .max_w(px(if self.narrow { 180.0 } else { 300.0 }))
-            .tooltip(pick(lang, "选择本地播放集", "Choose a local playset"))
-            .dropdown_caret(true)
-            .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
-                let mut menu = menu;
-                for (id, name, active, enabled, total) in &rows {
-                    let weak_item = weak.clone();
-                    let chosen = id.clone();
-                    let label = format!(
-                        "{} · {} / {}{}",
-                        ellipsize(name, 40),
-                        enabled,
-                        total,
-                        if *active {
-                            pick(lang, " · 已激活", " · Active")
-                        } else {
-                            ""
-                        }
-                    );
-                    let checked = current_id == *id;
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(checked)
-                            .on_click(move |_, window, app| {
-                                let chosen = chosen.clone();
-                                let _ = weak_item.update(app, |this, cx| {
-                                    this.select_playset(chosen, window, cx);
-                                });
-                            }),
-                    );
-                }
-                menu
-            })
+        let current_id = Some(current.id.clone());
+        let selector_btn = kit_select(
+            &self.selects,
+            "playsets-selector",
+            items,
+            current_id,
+            window,
+            cx,
+            move |chosen, this, window, cx| {
+                this.select_playset(chosen, window, cx);
+            },
+        )
+        .min_w(px(if self.narrow { 140.0 } else { 200.0 }))
+        .max_w(px(if self.narrow { 180.0 } else { 280.0 }))
+        .menu_width(px(280.0))
+        .accessibility_label(pick(lang, "选择本地播放集", "Choose a local playset"));
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .child(selector_btn)
+            .child(badge(active_label, active_tone))
             .into_any_element()
     }
 
@@ -114,6 +104,7 @@ impl AppView {
         playsets: &[PlaySet],
         selected: Option<&PlaySet>,
         layout: PlaysetEffectiveLayout,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.lang;
@@ -135,7 +126,7 @@ impl AppView {
             div()
                 .min_w_0()
                 .flex_shrink(1.0)
-                .child(self.playset_selector(playsets, selected_id, cx)),
+                .child(self.playset_selector(playsets, selected_id, window, cx)),
         );
 
         if !on_load_order {
@@ -144,7 +135,7 @@ impl AppView {
                     "playsets-back",
                     pick(lang, "返回", "Back"),
                     pick(lang, "返回", "Back"),
-                    PlaysetButtonTone::Ghost,
+                    PlaysetButtonTone::Secondary,
                     cx.listener(|this, _, window, cx| this.playset_leave_subpage(window, cx)),
                 )),
             );
@@ -184,16 +175,55 @@ impl AppView {
         // the search icon and collapse it back with the close icon.
         let owns_toolbar_search = !layout.is_two_column();
         if owns_toolbar_search {
-            let search_entity = if self.playset_page.view == PlaysetView::AddMods {
+            let is_candidates = self.playset_page.view == PlaysetView::AddMods;
+            let search_entity = if is_candidates {
                 &self.playset_candidate_input
             } else {
                 &self.playset_search_input
             };
+            let scope = if is_candidates {
+                "playsets_candidates"
+            } else {
+                "playsets_added"
+            };
+            let suggest_items: Vec<SuggestItem> = self
+                .mods
+                .iter()
+                .flat_map(|m| {
+                    let mut rows = vec![SuggestItem::new(
+                        m.name.clone(),
+                        pick(lang, "模组", "Mod"),
+                    )];
+                    for tag in &m.tags {
+                        let tag = tag.trim();
+                        if !tag.is_empty() {
+                            rows.push(SuggestItem::new(tag, pick(lang, "标签", "Tag")));
+                        }
+                    }
+                    rows
+                })
+                .collect();
+            let repo = self
+                .app_data
+                .as_ref()
+                .map(|d| d.repos().search_history.clone());
+            let toolbar_suggest = search_suggest_state(
+                &self.search_suggests,
+                scope,
+                search_entity,
+                repo,
+                suggest_items,
+                lang,
+                window,
+                cx,
+                None,
+            );
             if narrow {
                 if self.playset_page.search_open {
                     row = row.child(
                         div().w(px(150.0)).min_w_0().flex_shrink(1.0).child(
                             Input::new(search_entity)
+                                .list(&toolbar_suggest)
                                 .w_full()
                                 .h(px(typography.control_height())),
                         ),
@@ -206,7 +236,7 @@ impl AppView {
                 };
                 row = row.child(
                     div().flex_shrink_0().child(
-                        playset_icon_button(id, icon, label, PlaysetButtonTone::Ghost)
+                        playset_icon_button(id, icon, label, PlaysetButtonTone::Secondary)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.playset_page.search_open = !this.playset_page.search_open;
                                 cx.notify();
@@ -217,6 +247,7 @@ impl AppView {
                 row = row.child(
                     div().w(px(240.0)).flex_shrink_0().child(
                         Input::new(search_entity)
+                            .list(&toolbar_suggest)
                             .w_full()
                             .h(px(typography.control_height())),
                     ),
@@ -230,9 +261,10 @@ impl AppView {
                 div().flex_shrink_0().child(
                     playset_kit_button(
                         "playsets-add-mods",
-                        pick(lang, "添加模组", "Add mods"),
-                        PlaysetButtonTone::Secondary,
+                        if crate::mods::cities1::is_cities1(game) { pick(lang, "添加插件", "Add plugins") } else { pick(lang, "添加模组", "Add mods") },
+                        PlaysetButtonTone::Primary,
                     )
+                    .disabled(selected.is_none())
                     .icon(playset_add_icon())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // Two-column owns the left candidate list: reveal its
@@ -321,6 +353,7 @@ impl AppView {
         let set_name_export = selected.map(|set| set.name.clone()).unwrap_or_default();
         let has_selected = selected.is_some();
         let selected_active = selected.is_some_and(|set| set.active);
+        let cities = crate::mods::cities1::is_cities1(game);
         let read_only = self.config_read_only();
         playset_kit_button("playsets-more", pick(lang, "更多", "More"), PlaysetButtonTone::Secondary)
             .icon(IconName::Ellipsis)
@@ -343,7 +376,7 @@ impl AppView {
                         }),
                     )
                     .item(
-                        PopupMenuItem::new(pick(lang, "保存当前加载配置", "Save current load"))
+                        PopupMenuItem::new(if cities { pick(lang, "保存当前插件状态", "Save plugin states") } else { pick(lang, "保存当前加载配置", "Save current load") })
                             .on_click({
                                 let weak = weak.clone();
                                 move |_, _, app| {
@@ -418,9 +451,11 @@ impl AppView {
                             }),
                         )
                         .separator();
-                    menu = if read_only || selected_active {
+                    menu = if read_only || (selected_active && !cities) {
                         menu.item(
-                            PopupMenuItem::new(if read_only {
+                            PopupMenuItem::new(if cities {
+                                pick(lang, "插件状态异常，暂不能应用", "Plugin state unavailable")
+                            } else if read_only {
                                 pick(lang, "加载文件缺失，暂不能激活", "Load file missing")
                             } else {
                                 pick(lang, "已激活", "Active")
@@ -430,7 +465,7 @@ impl AppView {
                     } else {
                         menu.item(
                             PopupMenuItem::new(
-                                pick(lang, "激活并写入游戏", "Activate & write to game"),
+                                if cities && selected_active { pick(lang, "重新应用插件状态", "Reapply plugin states") } else { pick(lang, "激活并写入游戏", "Activate & write to game") },
                             )
                             .on_click({
                                 let weak = weak.clone();
@@ -454,8 +489,8 @@ impl AppView {
                                     let _ = weak.update(app, |this, cx| {
                                         this.apply_playset_op(
                                             cx,
-                                            move |service, _, _| {
-                                                service.set_all_enabled(&id, true)?;
+                                            move |service, game, mods| {
+                                                set_playset_enabled(service, game, mods, &id, true)?;
                                                 Ok(String::new())
                                             },
                                             "播放集中全部 Mod 已启用",
@@ -466,7 +501,7 @@ impl AppView {
                             }),
                         )
                         .item(
-                            PopupMenuItem::new(pick(lang, "全部停用", "Disable all")).on_click({
+                            PopupMenuItem::new(if cities { pick(lang, "停用非必需插件", "Disable optional plugins") } else { pick(lang, "全部停用", "Disable all") }).on_click({
                                 let weak = weak.clone();
                                 let id = set_id_all_off.clone();
                                 move |_, _, app| {
@@ -474,18 +509,19 @@ impl AppView {
                                     let _ = weak.update(app, |this, cx| {
                                         this.apply_playset_op(
                                             cx,
-                                            move |service, _, _| {
-                                                service.set_all_enabled(&id, false)?;
+                                            move |service, game, mods| {
+                                                set_playset_enabled(service, game, mods, &id, false)?;
                                                 Ok(String::new())
                                             },
-                                            "播放集中全部 Mod 已停用",
-                                            "All mods in the playset disabled",
+                                            if cities { "非必需插件已停用" } else { "播放集中全部 Mod 已停用" },
+                                            if cities { "Optional plugins disabled" } else { "All mods in the playset disabled" },
                                         );
                                     });
                                 }
                             }),
-                        )
-                        .item(
+                        );
+                    if !cities {
+                        menu = menu.item(
                             PopupMenuItem::new(pick(lang, "预览自动排序", "Auto-sort preview"))
                                 .on_click({
                                     let weak = weak.clone();
@@ -501,8 +537,9 @@ impl AppView {
                                         });
                                     }
                                 }),
-                        )
-                        .item(PopupMenuItem::separator())
+                        );
+                    }
+                    menu = menu.item(PopupMenuItem::separator())
                         .item(
                             PopupMenuItem::new(pick(lang, "播放集历史", "Playset history"))
                                 .on_click({
@@ -619,7 +656,6 @@ impl AppView {
                                     window,
                                     cx,
                                 );
-                                this.playset_page.action_open = false;
                                 cx.notify();
                             }),
                         ))
@@ -682,7 +718,6 @@ impl AppView {
                                     window,
                                     cx,
                                 );
-                                this.playset_page.action_open = false;
                                 cx.notify();
                             }),
                         ))
@@ -730,7 +765,6 @@ impl AppView {
                                     window,
                                     cx,
                                 );
-                                this.playset_page.action_open = false;
                                 cx.notify();
                             }),
                         ))
@@ -755,12 +789,64 @@ impl AppView {
     ) -> AnyElement {
         let lang = self.lang;
         let typography = theme::typography();
+        let cities = crate::mods::cities1::is_supported_id(&set.game_id);
         let enabled = set.mods.iter().filter(|item| item.enabled).count();
         let mod_diff = crate::playsets::diff_playset(
             &self.mods,
             set,
             &crate::playsets::ModDiffOptions::default(),
         );
+        let (summary_text, summary_color) = if cities {
+            let rows = playset_mod_rows(&self.mods, set);
+            let skipped = rows
+                .iter()
+                .filter(|(_, entry)| !entry.is_some_and(cities_plugin))
+                .count();
+            let required = rows
+                .iter()
+                .filter(|(_, entry)| entry.is_some_and(cities_required))
+                .count();
+            (
+                format!(
+                    "{} {} · {} {} · {} {}",
+                    pick(lang, "插件", "Plugins"),
+                    rows.len() - skipped,
+                    pick(lang, "必需前置", "Required"),
+                    required,
+                    pick(lang, "跳过", "Skipped"),
+                    skipped
+                ),
+                theme::MUTED(),
+            )
+        } else {
+            let mut parts = Vec::new();
+            if mod_diff.missing > 0 {
+                parts.push(format!("{} {}", pick(lang, "缺失", "missing"), mod_diff.missing));
+            }
+            if mod_diff.disabled > 0 {
+                parts.push(format!("{} {}", pick(lang, "未启用", "disabled"), mod_diff.disabled));
+            }
+            if mod_diff.version_mismatch > 0 {
+                parts.push(format!(
+                    "{} {}",
+                    pick(lang, "版本不同", "version diff"),
+                    mod_diff.version_mismatch
+                ));
+            }
+            if mod_diff.unknown > 0 {
+                parts.push(format!("{} {}", pick(lang, "无法判断", "unknown"), mod_diff.unknown));
+            }
+            if parts.is_empty() {
+                (pick(lang, "全部就绪", "All ready").to_string(), theme::MUTED())
+            } else {
+                let color = if mod_diff.missing > 0 || mod_diff.version_mismatch > 0 {
+                    theme::GOLD()
+                } else {
+                    theme::MUTED()
+                };
+                (parts.join(" · "), color)
+            }
+        };
         let mut strip = div()
             .w_full()
             .flex()
@@ -768,33 +854,27 @@ impl AppView {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_2()
+            .gap_3()
+            .px_1()
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
                     .child(playset_typography_label(
-                        format!("{} · {} / {}", set.name, enabled, set.mods.len()),
-                        typography.section_size(),
-                        &typography.font_family,
+                        format!("{enabled} / {}", set.mods.len()),
+                        typography.table(),
+                        &typography.mono_family,
                         theme::TEXT(),
                         true,
                     ))
                     .child(playset_typography_label(
-                        format!(
-                            "{} {} · {} {} · {} {} · {} {}",
-                            pick(lang, "缺失", "missing"),
-                            mod_diff.missing,
-                            pick(lang, "未启用", "disabled"),
-                            mod_diff.disabled,
-                            pick(lang, "版本不同", "version diff"),
-                            mod_diff.version_mismatch,
-                            pick(lang, "无法判断", "unknown"),
-                            mod_diff.unknown
-                        ),
+                        summary_text,
                         typography.helper(),
                         &typography.font_family,
-                        theme::MUTED(),
+                        summary_color,
                         false,
                     )),
             );
@@ -803,7 +883,7 @@ impl AppView {
                 "playset-diff-workshop",
                 pick(lang, "处理缺失项", "Resolve missing"),
                 pick(lang, "打开工坊查找缺失 Mod", "Open Workshop for missing mods"),
-                PlaysetButtonTone::Ghost,
+                PlaysetButtonTone::Secondary,
                 cx.listener(|this, _, window, cx| this.goto(Route::Workshop, window, cx)),
             ));
         }
@@ -842,6 +922,9 @@ impl AppView {
                 false,
             ))
             .child(playset_typography_label(
+                if let Some(plugin) = entry.filter(|e| crate::mods::cities1::is_supported_id(&e.game_id)) {
+                    cities_meta(plugin, lang)
+                } else {
                 format!(
                     "{} {} · {} {} · {}",
                     pick(lang, "版本", "Version"),
@@ -857,7 +940,8 @@ impl AppView {
                     pick(lang, "支持", "for"),
                     supported,
                     size
-                ),
+                )
+                },
                 typography.helper(),
                 &typography.font_family,
                 theme::MUTED(),
@@ -892,10 +976,18 @@ impl AppView {
     }
 
     fn activate_playset(&mut self, id: String, cx: &mut Context<Self>) {
+        let lang = self.lang;
         self.apply_playset_op(
             cx,
             move |service, game, mods| {
                 let set = service.activate(&id, game, mods)?;
+                if crate::mods::cities1::is_cities1(game) {
+                    let skipped = playset_mod_rows(mods, &set).iter()
+                        .filter(|(_, entry)| !entry.is_some_and(cities_plugin)).count();
+                    return Ok(format!("{} · {} {} · {} {}", set.name,
+                        pick(lang, "已应用插件", "Plugins applied"), set.mods.len() - skipped,
+                        pick(lang, "跳过", "Skipped"), skipped));
+                }
                 Ok::<_, AppError>(format!(
                     "「{}」已激活，{} 个启用 Mod 已写入加载配置",
                     set.name,
@@ -962,6 +1054,7 @@ impl AppView {
         successor: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let cities = self.active_game().is_some_and(|game| crate::mods::cities1::is_cities1(&game));
         let (title, body, confirm_label) = match (&successor, self.playset_is_active(&id)) {
             (Some(next), true) => (
                 pick(self.lang, "删除当前激活的播放集？", "Delete the active playset?").to_string(),
@@ -971,11 +1064,11 @@ impl AppView {
                     ellipsize(&name, 32),
                     pick(self.lang, "激活状态将转移至", "Active state will move to"),
                     ellipsize(next, 32),
-                    pick(
+                    if cities { pick(self.lang, "并应用新集内的插件状态。此操作不可撤销。", "and apply its plugin states. This cannot be undone.") } else { pick(
                         self.lang,
                         "并重写游戏加载配置。此操作不可撤销。",
                         " and rewrite the game load file. This cannot be undone."
-                    )
+                    ) }
                 ),
                 pick(self.lang, "删除并切换", "Delete & switch").to_string(),
             ),
@@ -1018,4 +1111,27 @@ impl AppView {
 #[allow(dead_code)]
 fn _dense_form_button_variant() -> ButtonKind {
     ButtonKind::Secondary
+}
+
+fn set_playset_enabled(
+    service: &crate::playsets::PlaySetService,
+    game: &GameInstallation,
+    mods: &[ModEntry],
+    id: &str,
+    enabled: bool,
+) -> AppResult<()> {
+    if !crate::mods::cities1::is_cities1(game) {
+        service.set_all_enabled(id, enabled)?;
+        return Ok(());
+    }
+    let before = service.get(id)?;
+    let mut after = before.clone();
+    cities_bulk(&mut after, mods, enabled);
+    super::interaction::adapter::persist_change(service, &super::interaction::state::PlaysetChange {
+        generation: 0,
+        label: "cities1_bulk",
+        before,
+        after,
+    })?;
+    Ok(())
 }

@@ -9,6 +9,7 @@ pub(super) fn history_group(
     view: &AppView,
     records: &[McpCallRecord],
     layout: &Layout,
+    window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let lang = view.lang;
@@ -49,11 +50,6 @@ pub(super) fn history_group(
         }),
     );
 
-    let tool_label = view
-        .mcp_page
-        .tool_filter
-        .clone()
-        .unwrap_or_else(|| pick(lang, "全部工具", "All tools").to_string());
     let mut tool_options: Vec<(String, bool)> = vec![(
         pick(lang, "全部工具", "All tools").to_string(),
         view.mcp_page.tool_filter.is_none(),
@@ -66,17 +62,19 @@ pub(super) fn history_group(
     }));
     let filter_tools = tools.clone();
     let tool_control = select_menu(
+        &view.selects,
         "mcp-tool-filter",
         pick(lang, "工具", "Tool"),
-        tool_label,
         tool_options,
-        cx.listener(move |this, index: &usize, _, cx| {
+        window,
+        cx,
+        move |index, this, _, cx| {
             this.mcp_page.tool_filter = index
                 .checked_sub(1)
                 .and_then(|position| filter_tools.get(position))
                 .cloned();
             cx.notify();
-        }),
+        },
     );
 
     let filtered: Vec<&McpCallRecord> = records

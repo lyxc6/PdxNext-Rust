@@ -122,6 +122,7 @@ pub(crate) fn mod_row_columns(metrics: &ModListMetrics, compact: bool) -> ModRow
 
 impl ModRowColumns {
     /// Width consumed by everything except the flexible name column.
+    #[cfg(test)]
     pub(crate) fn fixed_width(&self) -> f32 {
         self.pad * 2.0
             + self.gap * self.gaps

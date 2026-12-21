@@ -41,7 +41,7 @@ impl AppView {
     }
 
     /// The body font size: a stepper that follows the density when empty.
-    pub(super) fn font_size_control(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn font_size_control(&self, _cx: &mut Context<Self>) -> AnyElement {
         NumberInput::new(&self.settings_fields.font_size)
             .stepper(true)
             .placeholder(pick(self.lang, "跟随密度", "Follow density"))
@@ -50,32 +50,17 @@ impl AppView {
             .into_any_element()
     }
 
-    /// The file picker and the read-only path of the custom background.
+    /// The file picker actions for the custom background.
     pub(super) fn background_control(&self, cx: &mut Context<Self>) -> AnyElement {
-        let path = self
-            .settings
-            .background_image
-            .as_ref()
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let shown = if path.is_empty() {
-            pick(self.lang, "使用游戏自带美术", "Uses the game's own artwork")
-        } else {
-            path.as_str()
-        };
+        let has_path = self.settings.background_image.is_some();
         div()
             .w_full()
             .flex()
             .flex_row()
             .items_center()
+            .justify_end()
             .gap_2()
-            .child(action_button(
-                "background-browse",
-                pick(self.lang, "选择图片…", "Choose image…"),
-                ButtonKind::Secondary,
-                cx.listener(|this, _, window, cx| this.pick_background_image(window, cx)),
-            ))
-            .when(!path.is_empty(), |area| {
+            .when(has_path, |area| {
                 area.child(action_button(
                     "background-clear",
                     pick(self.lang, "清除", "Clear"),
@@ -90,50 +75,26 @@ impl AppView {
                     }),
                 ))
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(styled_text(
-                        middle_ellipsis(shown, PATH_PREVIEW_CHARS),
-                        TextKind::Small,
-                        theme::MUTED(),
-                        false,
-                    )),
-            )
+            .child(action_button(
+                "background-browse",
+                pick(self.lang, "选择图片…", "Choose image…"),
+                ButtonKind::Secondary,
+                cx.listener(|this, _, window, cx| this.pick_background_image(window, cx)),
+            ))
             .into_any_element()
     }
 
-    /// The backup directory picker and its read-only path.
+    /// The backup directory picker actions.
     pub(super) fn mod_backup_control(&self, cx: &mut Context<Self>) -> AnyElement {
-        let path = self
-            .settings
-            .mod_backup_dir
-            .as_ref()
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let shown = if path.is_empty() {
-            pick(
-                self.lang,
-                "使用应用默认目录",
-                "Uses the app default directory",
-            )
-        } else {
-            path.as_str()
-        };
+        let has_path = self.settings.mod_backup_dir.is_some();
         div()
             .w_full()
             .flex()
             .flex_row()
             .items_center()
+            .justify_end()
             .gap_2()
-            .child(action_button(
-                "mod-backup-browse",
-                pick(self.lang, "选择目录…", "Choose folder…"),
-                ButtonKind::Secondary,
-                cx.listener(|this, _, window, cx| this.pick_mod_backup_dir(window, cx)),
-            ))
-            .when(!path.is_empty(), |area| {
+            .when(has_path, |area| {
                 area.child(action_button(
                     "mod-backup-clear",
                     pick(self.lang, "清除", "Clear"),
@@ -148,17 +109,12 @@ impl AppView {
                     }),
                 ))
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(styled_text(
-                        middle_ellipsis(shown, PATH_PREVIEW_CHARS),
-                        TextKind::Small,
-                        theme::MUTED(),
-                        false,
-                    )),
-            )
+            .child(action_button(
+                "mod-backup-browse",
+                pick(self.lang, "选择目录…", "Choose folder…"),
+                ButtonKind::Secondary,
+                cx.listener(|this, _, window, cx| this.pick_mod_backup_dir(window, cx)),
+            ))
             .into_any_element()
     }
 

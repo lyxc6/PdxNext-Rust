@@ -9,10 +9,8 @@ impl AppView {
         let mut rows: Vec<ModEntry> = self
             .mods
             .iter()
-            .filter(|entry| match self.mod_filter {
+            .filter(|_entry| match self.mod_filter {
                 ModFilter::All => true,
-                ModFilter::Enabled => entry.enabled,
-                ModFilter::Disabled => !entry.enabled,
             })
             .filter(|entry| {
                 query.is_empty()
@@ -91,46 +89,6 @@ impl AppView {
             .scroll_to_item(next, ScrollStrategy::Nearest);
         self.list_focus.focus(window, cx);
         cx.notify();
-    }
-
-
-    pub(crate) fn move_mod_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let rows = self.mod_library_rows();
-        if rows.is_empty() {
-            return;
-        }
-        let current = self
-            .selected_mod_id
-            .as_ref()
-            .and_then(|id| rows.iter().position(|row| &row.id == id))
-            .unwrap_or(0);
-        let next = if delta > 0 {
-            (current + 1).min(rows.len() - 1)
-        } else if current == 0 {
-            rows.len() - 1
-        } else {
-            current - 1
-        };
-        self.selected_mod_id = Some(rows[next].id.clone());
-        self.scroll_handle
-            .scroll_to_item(next, ScrollStrategy::Nearest);
-        cx.notify();
-    }
-
-
-    pub(crate) fn toggle_selected_mod(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.selected_mod_id.clone() else {
-            return;
-        };
-        let Some(enabled) = self
-            .mods
-            .iter()
-            .find(|entry| entry.id == id)
-            .map(|entry| !entry.enabled)
-        else {
-            return;
-        };
-        self.toggle_mod(id, enabled, cx);
     }
 
 

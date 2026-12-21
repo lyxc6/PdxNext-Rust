@@ -17,7 +17,6 @@ use super::super::*;
 
 
 pub(super) const REQUEST_TIMEOUT: u64 = 12;
-pub(super) const LOCAL_PAGE_SIZE: usize = 30;
 pub(super) const PAGE_SIZE_OPTIONS: [u32; 3] = crate::workshop::online::STEAM_PAGE_SIZES;
 pub(super) const DEFAULT_PAGE_SIZE: u32 = crate::workshop::online::STEAM_PAGE_SIZE_DEFAULT;
 pub(super) const COMMENTS_PAGE_SIZE: u32 = 10;
@@ -74,15 +73,11 @@ pub(super) struct BrowseRequest {
 
 pub(crate) struct WorkshopUi {
     pub(super) search: Entity<InputState>,
-    pub(super) tags: Entity<InputState>,
     pub(super) scope: Scope,
     pub(super) installed_filter: InstalledFilter,
     pub(super) per_page: u32,
     pub(super) sort: WorkshopSort,
-    pub(super) sort_open: bool,
-    pub(super) sort_motion: MotionSlot,
     pub(super) filters_open: bool,
-    pub(super) filter_motion: MotionSlot,
     pub(super) filter_game_id: Option<String>,
     pub(super) filter_zh: bool,
     pub(super) filter_groups: Option<Vec<FilterGroup>>,
@@ -124,6 +119,8 @@ pub(crate) struct WorkshopUi {
     /// Route to return to when a detail was opened from outside the Workshop.
     pub(super) detail_return: Option<crate::contracts::Route>,
     pub(super) media_open: bool,
+    pub(super) media_index: usize,
+    pub(super) media_source: MediaSource,
     pub(super) detail_epoch: Arc<AtomicU64>,
     pub(super) detail_scroll: ScrollHandle,
     pub(super) detail_tab_swap: crate::ui::shared::TabSwap,
@@ -144,9 +141,6 @@ pub(super) struct ItemDetail {
     pub(super) detail_error: Option<String>,
     pub(super) account: Option<SubscriptionState>,
     pub(super) account_error: Option<String>,
-    pub(super) translation: Option<String>,
-    pub(super) translation_loading: bool,
-    pub(super) translation_error: Option<String>,
     pub(super) segment_translations: HashMap<String, String>,
     pub(super) segment_errors: HashMap<String, String>,
     pub(super) translation_busy: bool,
@@ -188,6 +182,13 @@ impl AccountOperation {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum MediaSource {
+    #[default]
+    Gallery,
+    Description,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum DetailTab {
     #[default]
@@ -213,9 +214,18 @@ impl WorkshopUi {
         let search = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
         let tags = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
         for input in [&search, &tags] {
-            cx.subscribe_in(input, window, |this, _, event, _, cx| match event {
+            let is_search = input == &search;
+            cx.subscribe_in(input, window, move |this, state, event, _, cx| match event {
                 InputEvent::Change => this.load_workshop_page(1, true, false, cx),
                 InputEvent::PressEnter { .. } => {
+                    if is_search {
+                        let query = state.read(cx).value().to_string();
+                        let repo = this
+                            .app_data
+                            .as_ref()
+                            .map(|d| d.repos().search_history.clone());
+                        this.search_suggests.record(repo, "workshop", &query);
+                    }
                     this.load_workshop_page(1, false, true, cx);
                 }
                 _ => {}
@@ -224,15 +234,11 @@ impl WorkshopUi {
         }
         Self {
             search,
-            tags,
             scope: Scope::default(),
             installed_filter: InstalledFilter::default(),
             per_page: DEFAULT_PAGE_SIZE,
             sort: WorkshopSort::Trending,
-            sort_open: false,
-            sort_motion: MotionSlot::new("workshop-sort-panel"),
             filters_open: false,
-            filter_motion: MotionSlot::new("workshop-filter-panel-motion"),
             filter_game_id: None,
             filter_zh: false,
             filter_groups: None,
@@ -270,6 +276,8 @@ impl WorkshopUi {
             detail_closing: false,
             detail_return: None,
             media_open: false,
+            media_index: 0,
+            media_source: MediaSource::Gallery,
             detail_epoch: Arc::new(AtomicU64::new(0)),
             detail_scroll: ScrollHandle::new(),
             detail_tab_swap: crate::ui::shared::TabSwap::new(),

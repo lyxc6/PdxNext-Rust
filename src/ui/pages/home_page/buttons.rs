@@ -104,15 +104,15 @@ impl AppView {
             .into_any_element()
     }
 
-    /// Restrained secondary action for Continue: a translucent neutral glass
-    /// with a hairline border, keeping the artwork visible.
+    /// Restrained secondary action for Continue: a translucent dark glass
+    /// surface with a hairline border and fixed light ink so the label stays
+    /// readable over both bright and dark artwork.
     pub(super) fn home_secondary_button<F>(
         &self,
         id: &'static str,
         label: &'static str,
         enabled: bool,
         tooltip: &'static str,
-        ink: HomeInk,
         width: f32,
         height: f32,
         app: &gpui::App,
@@ -121,19 +121,24 @@ impl AppView {
     where
         F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     {
+        let text_color = if enabled {
+            HOME_SECONDARY_FG
+        } else {
+            HOME_SECONDARY_FG_DISABLED
+        };
         let mut button = KitButton::new(id)
             .custom(
                 ButtonCustomVariant::new(app)
-                    .foreground(gpui::rgb(home_painted(ink.primary)).into())
-                    .hover(gpui::rgba(0x2A2D36E6).into())
-                    .active(gpui::rgba(0x22242CE6).into()),
+                    .foreground(gpui::rgb(home_painted(text_color)).into())
+                    .hover(gpui::rgba(HOME_SECONDARY_HOVER).into())
+                    .active(gpui::rgba(HOME_SECONDARY_ACTIVE).into()),
             )
             .accessibility_id(id)
             .accessibility_label(label)
             .child(
                 div().min_w_0().truncate().child(
                     Label::new(label)
-                        .text_color(gpui::rgb(home_painted(ink.primary)))
+                        .text_color(gpui::rgb(home_painted(text_color)))
                         .font_family(self.typography.font_family.clone())
                         .text_size(px(self.typography.button()))
                         .font_semibold()
@@ -147,16 +152,19 @@ impl AppView {
             .rounded(px(8.0))
             .font_family(self.typography.font_family.clone())
             .text_size(px(self.typography.button()))
+            .border_1()
             .tooltip(tooltip)
             .disabled(!enabled);
         if enabled {
             button = button
-                .bg(gpui::rgba(0x0E1014B8))
-                .border_1()
-                .border_color(gpui::rgba(0xFFFFFF2E))
+                .bg(gpui::rgba(HOME_SECONDARY_BG))
+                .border_color(gpui::rgba(HOME_SECONDARY_BORDER))
                 .on_click(on_click);
         } else {
-            button = button.opacity(0.55);
+            button = button
+                .bg(gpui::rgba(HOME_SECONDARY_BG_DISABLED))
+                .border_color(gpui::rgba(HOME_SECONDARY_BORDER_DISABLED))
+                .opacity(0.75);
         }
         button.into_any_element()
     }

@@ -260,25 +260,7 @@ impl AppView {
         .detach();
     }
 
-    /// Move the record selection by `delta`, wrapping around both ends.
-    pub(super) fn move_crash_record_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let total = self.crash_page.records.len();
-        if total == 0 {
-            return;
-        }
-        let current = self.crash_page.selected.unwrap_or(0);
-        let next = if delta > 0 {
-            (current + 1) % total
-        } else if delta < 0 {
-            (current + total - 1) % total
-        } else {
-            current
-        };
-        self.analyze_crash_record(next, cx);
-    }
 }
-
-fn perf_background() {}
 
 /// Capture only facts the local services can actually read. An absent store or
 /// failed lookup remains an explicit unknown, never a clean result.

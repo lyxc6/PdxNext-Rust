@@ -132,6 +132,8 @@ pub(crate) struct DlcPage {
     pub(super) checking_account: bool,
     pub(super) account_verified: bool,
     pub(super) saving: bool,
+    pub(super) patch_busy: bool,
+    pub(super) patch_message: Option<(String, Tone)>,
     pub(super) can_write: bool,
     pub(super) error: Option<String>,
     pub(super) patch: Option<dlc::DlcPatchStatus>,
@@ -163,7 +165,8 @@ impl DlcPage {
         Self {
             search, focus, filter: Filter::All, selected: None, entries: Vec::new(), game: None, language: lang,
             generation: 0, loading: false, checking_account: false, account_verified: false,
-            saving: false, can_write: false, error: None, patch: None, show_patch: false,
+            saving: false, patch_busy: false, patch_message: None,
+            can_write: false, error: None, patch: None, show_patch: false,
             details_motion: motion::MotionSlot::new("dlc-details"),
             details_motion_key: 0,
             details_shown: None,

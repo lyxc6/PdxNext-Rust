@@ -12,6 +12,7 @@ use super::history::*;
 pub(crate) fn render(
     view: &mut AppView,
     viewport: Size<Pixels>,
+    window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let program = mcp_program();
@@ -27,11 +28,11 @@ pub(crate) fn render(
         .flex_col()
         .gap_6()
         .child(service_group(&mut *view, &program, &layout, cx))
-        .child(keys_group(&*view, &keys, keys_error.as_deref(), &layout, cx))
-        .child(client_group(&mut *view, &program, &keys, &layout, cx))
-        .child(history_group(&*view, &calls, &layout, cx));
+        .child(keys_group(&*view, &keys, keys_error.as_deref(), &layout, window, cx))
+        .child(client_group(&mut *view, &program, &keys, &layout, window, cx))
+        .child(history_group(&*view, &calls, &layout, window, cx));
 
-    view.settings_section(SettingsSection::Mcp, content.into_any_element(), cx)
+    view.settings_section(SettingsSection::Mcp, content.into_any_element(), window, cx)
 }
 
 pub(super) fn ensure_page_data(view: &mut AppView, cx: &mut Context<AppView>) {
@@ -184,36 +185,34 @@ pub(super) fn block_row(
         .child(content)
 }
 
-/// Single-choice dropdown built on the official menu button.
+/// Single-choice dropdown built on the official GPUI Kit `Select`.
 pub(super) fn select_menu(
+    registry: &crate::ui::shared::SelectRegistry,
     id: &'static str,
     label: &'static str,
-    value: impl Into<SharedString>,
     options: Vec<(String, bool)>,
-    on_pick: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+    on_pick: impl Fn(usize, &mut AppView, &mut Window, &mut Context<AppView>) + 'static,
 ) -> AnyElement {
-    let on_pick: Rc<dyn Fn(&usize, &mut Window, &mut App)> = Rc::new(on_pick);
-    Button::new(id)
-        .label(value)
-        .accessibility_label(label)
-        .dropdown_caret(true)
-        .outline()
-        .min_w(px(200.0))
-        .max_w(px(280.0))
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            options
-                .iter()
-                .enumerate()
-                .fold(menu, |menu, (index, (label, checked))| {
-                    let on_pick = on_pick.clone();
-                    menu.item(
-                        PopupMenuItem::new(label.to_string())
-                            .checked(*checked)
-                            .on_click(move |_, window, app| on_pick(&index, window, app)),
-                    )
-                })
-        })
-        .into_any_element()
+    let items: Vec<SelectOption> = options
+        .iter()
+        .enumerate()
+        .map(|(index, (text, _))| SelectOption::new(index.to_string(), text.clone()))
+        .collect();
+    let selected = options
+        .iter()
+        .position(|(_, checked)| *checked)
+        .map(|index| index.to_string());
+    kit_select(registry, id, items, selected, window, cx, move |value, this, window, cx| {
+        if let Ok(index) = value.parse::<usize>() {
+            on_pick(index, this, window, cx);
+        }
+    })
+    .accessibility_label(label)
+    .min_w(px(200.0))
+    .max_w(px(280.0))
+    .into_any_element()
 }
 
 /// One connected segmented control for a small set of mutually exclusive

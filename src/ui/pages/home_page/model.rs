@@ -572,7 +572,16 @@ pub(super) struct HomeInk {
     pub(super) wordmark: u32,
 }
 
+#[cfg(test)]
 const HOME_PRIMARY_BG: u32 = 0xF6F7F9FF;
+pub(super) const HOME_SECONDARY_BG: u32 = 0x0E1014B8;
+pub(super) const HOME_SECONDARY_BG_DISABLED: u32 = 0x0E101480;
+pub(super) const HOME_SECONDARY_BORDER: u32 = 0xFFFFFF2E;
+pub(super) const HOME_SECONDARY_BORDER_DISABLED: u32 = 0xFFFFFF1F;
+pub(super) const HOME_SECONDARY_HOVER: u32 = 0x2A2D36E6;
+pub(super) const HOME_SECONDARY_ACTIVE: u32 = 0x22242CE6;
+pub(super) const HOME_SECONDARY_FG: u32 = HOME_INK_LIGHT;
+pub(super) const HOME_SECONDARY_FG_DISABLED: u32 = 0xD9DCE4FF;
 const HOME_INK_LIGHT: u32 = 0xF4F5F7FF;
 const HOME_INK_DARK: u32 = 0x14151AFF;
 
@@ -604,19 +613,18 @@ pub(super) fn home_ink_for(light_backdrop: bool) -> HomeInk {
 
 #[cfg(test)]
 mod home_ink_tests {
-    use super::{home_ink_for, HOME_INK_DARK, HOME_INK_LIGHT, HOME_PRIMARY_BG};
+    use super::{home_ink_for, home_painted, HOME_INK_DARK, HOME_INK_LIGHT, HOME_PRIMARY_BG};
     use crate::ui::palette::contrast_ratio;
 
     #[test]
     fn action_label_stays_readable_on_the_near_white_button() {
         for light in [true, false] {
             let ink = home_ink_for(light);
-            assert!(contrast_ratio(ink.action_fg, HOME_PRIMARY_BG) >= 4.5);
+            assert!(contrast_ratio(home_painted(ink.action_fg), home_painted(HOME_PRIMARY_BG)) >= 4.5);
             assert_eq!(ink.action_fg, HOME_INK_DARK);
         }
     }
 
-    #[test]
     #[test]
     fn painted_home_ink_keeps_every_rgb_channel_and_is_not_blue() {
         for ink in [HOME_INK_DARK, HOME_INK_LIGHT, 0x3A3C45FF, 0xD9DCE4FF] {
@@ -634,8 +642,8 @@ mod home_ink_tests {
     fn wordmark_ink_never_uses_the_palette_text_token() {
         assert_eq!(home_ink_for(true).wordmark, HOME_INK_DARK);
         assert_eq!(home_ink_for(false).wordmark, HOME_INK_LIGHT);
-        assert!(contrast_ratio(home_ink_for(true).wordmark, 0xF4F5F7FF) >= 4.5);
-        assert!(contrast_ratio(home_ink_for(false).wordmark, 0x101216FF) >= 4.5);
+        assert!(contrast_ratio(home_painted(home_ink_for(true).wordmark), 0xF4F5F7) >= 4.5);
+        assert!(contrast_ratio(home_painted(home_ink_for(false).wordmark), 0x101216) >= 4.5);
     }
 
     #[test]
@@ -644,10 +652,34 @@ mod home_ink_tests {
         let bright_scene = home_ink_for(true);
         assert_eq!(dark_scene.primary, HOME_INK_LIGHT);
         assert_eq!(bright_scene.primary, HOME_INK_DARK);
-        assert!(contrast_ratio(dark_scene.primary, 0x101216FF) >= 4.5);
-        assert!(contrast_ratio(bright_scene.primary, 0xF4F5F7FF) >= 4.5);
-        assert!(contrast_ratio(dark_scene.secondary, 0x101216FF) >= 3.0);
-        assert!(contrast_ratio(bright_scene.secondary, 0xF4F5F7FF) >= 4.5);
+        assert!(contrast_ratio(home_painted(dark_scene.primary), 0x101216) >= 4.5);
+        assert!(contrast_ratio(home_painted(bright_scene.primary), 0xF4F5F7) >= 4.5);
+        assert!(contrast_ratio(home_painted(dark_scene.secondary), 0x101216) >= 3.0);
+        assert!(contrast_ratio(home_painted(bright_scene.secondary), 0xF4F5F7) >= 4.5);
+    }
+
+    #[test]
+    fn secondary_glass_button_stays_readable_on_white_and_black_artwork() {
+        fn composite(fg: u32, bg: u32) -> u32 {
+            let a = (fg & 0xFF) as f32 / 255.0;
+            let mix = |shift: u32| -> u32 {
+                let f = ((fg >> shift) & 0xFF) as f32;
+                let b = ((bg >> shift) & 0xFF) as f32;
+                (f * a + b * (1.0 - a)).round().clamp(0.0, 255.0) as u32
+            };
+            (mix(24) << 16) | (mix(16) << 8) | mix(8)
+        }
+
+        for artwork in [0x0000_00FF, 0xFFFF_FFFF] {
+            let enabled_bg = composite(super::HOME_SECONDARY_BG, artwork);
+            let hover_bg = composite(super::HOME_SECONDARY_HOVER, artwork);
+            let active_bg = composite(super::HOME_SECONDARY_ACTIVE, artwork);
+            let disabled_bg = composite(super::HOME_SECONDARY_BG_DISABLED, artwork);
+            assert!(contrast_ratio(home_painted(super::HOME_SECONDARY_FG), enabled_bg) >= 4.5);
+            assert!(contrast_ratio(home_painted(super::HOME_SECONDARY_FG), hover_bg) >= 4.5);
+            assert!(contrast_ratio(home_painted(super::HOME_SECONDARY_FG), active_bg) >= 4.5);
+            assert!(contrast_ratio(home_painted(super::HOME_SECONDARY_FG_DISABLED), disabled_bg) >= 4.5);
+        }
     }
 }
 /// Native launcher button artwork stays available for inspection, but the

@@ -25,11 +25,11 @@ pub(super) fn page_mono(
 ) -> Label {
     let typography = theme::typography();
     let size = match kind {
-        TextKind::Display | TextKind::H1 => typography.title_size(),
+        TextKind::Display => typography.title_size(),
         TextKind::H2 | TextKind::H3 => typography.section_size(),
         TextKind::Body => typography.body(),
         TextKind::Small => typography.table(),
-        TextKind::Tiny | TextKind::Kicker => typography.helper(),
+        TextKind::Tiny => typography.helper(),
     };
     let label = mono_text(value)
         .text_size(px(size))
@@ -57,36 +57,6 @@ pub(super) fn section_head(title: &'static str, right: Option<AnyElement>) -> Di
         Some(action) => head.child(action),
         None => head,
     }
-}
-
-/// Fixed-height stand-in that keeps the tile grid stable while a chart has no
-/// data to draw.
-pub(super) fn chart_placeholder(text: &'static str) -> AnyElement {
-    div()
-        .w_full()
-        .h(px(84.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(styled_text(text, TextKind::Small, theme::MUTED(), false))
-        .into_any_element()
-}
-
-/// One colored series entry under a multi-series chart.
-pub(super) fn legend_item(color: u32, label: &'static str, value: Option<String>) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .child(dot(color, 4.0))
-        .child(styled_text(label, TextKind::Tiny, theme::MUTED(), false))
-        .child(page_mono(
-            value.unwrap_or_default(),
-            TextKind::Tiny,
-            theme::TEXT(),
-            false,
-        ))
 }
 
 /// An exclusive segmented control built from the official `ToggleGroup`.
@@ -382,47 +352,6 @@ pub(super) fn compact_metric_link(
             page_mono(value, TextKind::Tiny, theme::ACCENT_HOVER(), false)
                 .whitespace_nowrap(),
         )
-        .into_any_element()
-}
-
-/// A metric line that opens the log view filtered by that level.
-pub(super) fn metric_link(
-    id: &'static str,
-    label: &'static str,
-    value: String,
-    unit: &'static str,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    div()
-        .id(id)
-        .role(gpui_kit::accesskit::Role::Button)
-        .aria_label(label.to_string())
-        .accessibility_id(format!("diagnostics.{id}"))
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .py_1()
-        .min_h(px(theme::typography().line_height()))
-        .border_b_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .cursor_pointer()
-        .tab_index(0)
-        .focus_visible(|style| style.border_color(gpui::rgb(theme::ACCENT_HOVER())))
-        .hover(|style| style.bg(gpui::rgb(theme::SURFACE_HI())))
-        .on_click(on_click)
-        .child(
-            styled_text(label, TextKind::Small, theme::MUTED(), false)
-                .flex_1()
-                .min_w_0(),
-        )
-        .child(
-            page_mono(value, TextKind::Small, theme::ACCENT_HOVER(), false)
-                .w(px(72.0))
-                .text_right(),
-        )
-        .child(page_mono(unit, TextKind::Tiny, theme::MUTED(), false).w(px(36.0)))
         .into_any_element()
 }
 

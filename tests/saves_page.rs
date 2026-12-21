@@ -370,7 +370,7 @@ fn page_refuses_to_restore_a_backup_without_a_readable_sidecar() {
 #[test]
 fn page_reports_backup_quota_and_frees_it_on_cleanup() {
     let temp = TempDir::new("quota");
-    let (game, data_root, save_dir) = setup_ck3(&temp);
+    let (game, data_root, _save_dir) = setup_ck3(&temp);
 
     let empty = saves::backup_usage(&data_root).unwrap();
     assert_eq!(empty.backup_count, 0);

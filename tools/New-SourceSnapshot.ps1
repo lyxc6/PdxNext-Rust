@@ -7,7 +7,7 @@
     MANIFEST.sha256, MANIFEST.sha256.sha256 and SNAPSHOT-INFO.txt.
     No source file is ever modified.
 .EXAMPLE
-    scripts\New-SourceSnapshot.ps1 -Reason 'Before encoding-sensitive edit'
+    tools\New-SourceSnapshot.ps1 -Reason 'Before encoding-sensitive edit'
 #>
 [CmdletBinding()]
 param(
@@ -60,7 +60,7 @@ $info = @(
     "File count: $($files.Count)",
     "Total bytes: $total",
     "Manifest SHA256: $manifestHash",
-    'Verify with: scripts\Verify-SourceSnapshot.ps1 -SnapshotDir <this dir>'
+    'Verify with: tools\Verify-SourceSnapshot.ps1 -SnapshotDir <this dir>'
 )
 [System.IO.File]::WriteAllLines(
     (Join-Path $dest 'SNAPSHOT-INFO.txt'),

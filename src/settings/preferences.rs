@@ -212,6 +212,7 @@ pub fn parse_launch_arguments(value: &str) -> AppResult<Vec<String>> {
 
 /// Normalize the persisted argument string so the editor shows exactly what
 /// will be launched.
+#[cfg(test)]
 pub fn normalize_launch_arguments(value: &str) -> String {
     match parse_launch_arguments(value) {
         Ok(args) => args

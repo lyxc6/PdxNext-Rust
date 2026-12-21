@@ -13,14 +13,10 @@ pub(super) const SETTINGS_MAX_WIDTH: f32 = 904.0;
 pub(super) const SETTINGS_NAV_BREAKPOINT: f32 = 900.0;
 /// The settings container keeps at least this height; shorter windows scroll.
 pub(super) const SETTINGS_MIN_HEIGHT: f32 = 320.0;
-/// Minimum width of a dropdown.
-pub(super) const CONTROL_MIN_WIDTH: f32 = 200.0;
 /// Height of a row without a description.
 pub(super) const ROW_HEIGHT: f32 = 44.0;
 /// Height of a row that carries a description.
 pub(super) const ROW_HEIGHT_WITH_DETAIL: f32 = 60.0;
-/// Width of the control column on wide rows.
-pub(super) const CONTROL_COLUMN: f32 = 240.0;
 /// Compact vertical rhythm. Multi-line copy grows the row naturally.
 pub(super) const ROW_VERTICAL_PADDING: f32 = 6.0;
 /// Longest path shown before the middle is elided.
@@ -225,6 +221,7 @@ impl SettingsSection {
         }
     }
 
+    #[allow(dead_code)]
     pub(super) fn icon(self) -> gpui_kit::assets::IconName {
         use gpui_kit::assets::IconName;
         match self {

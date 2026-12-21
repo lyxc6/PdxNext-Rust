@@ -7,7 +7,7 @@ pub(super) use std::time::{Duration, Instant};
 
 pub(super) use gpui_kit::base::Disableable as _;
 pub(super) use gpui_kit::component::alert::Alert;
-pub(super) use gpui_kit::component::button::{Button, ButtonVariants as _};
+pub(super) use gpui_kit::component::button::Button;
 pub(super) use gpui_kit::component::progress::Progress;
 pub(super) use gpui_kit::component::spinner::Spinner;
 pub(super) use gpui_kit::component::WindowExt as _;

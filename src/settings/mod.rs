@@ -48,9 +48,6 @@ fn default_language() -> String {
 fn default_theme() -> String {
     "midnight".to_string()
 }
-fn default_acceleration() -> String {
-    "balanced".to_string()
-}
 fn default_background_mode() -> String {
     "cover".to_string()
 }

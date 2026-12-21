@@ -29,6 +29,13 @@
 *.log
 *.err
 
+# Unreviewed DLLs and patch assets (kept local, never published)
+/src/dlc/patch_assets/
+*.dll
+
+# Legacy/temporary scripts directory (put one-off scripts in local-artifacts/scripts/)
+/scripts/
+
 # Personal OS / editor state
 /.codex/
 /.idea/

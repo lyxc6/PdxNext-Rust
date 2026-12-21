@@ -1029,7 +1029,7 @@ fn enabled_lookup(ids: &[String]) -> HashMap<String, usize> {
 
 fn load_enabled_config(game: &GameInstallation) -> (Vec<String>, String, bool) {
     if crate::mods::cities1::is_cities1(game) {
-        let path = crate::mods::cities1::state_path(game);
+        let _path = crate::mods::cities1::state_path(game);
         let Ok(inventory) = crate::mods::cities1::discover_inventory(game, &[]) else {
             return (Vec::new(), "unreadable".to_string(), false);
         };

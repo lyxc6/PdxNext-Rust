@@ -595,7 +595,7 @@ impl AppView {
     }
 }
 
-fn open_external_target(target: &str) -> std::io::Result<()> {
+pub(super) fn open_external_target(target: &str) -> std::io::Result<()> {
     if target.starts_with("https://") || target.starts_with("http://") {
         std::process::Command::new("rundll32.exe")
             .args(["url.dll,FileProtocolHandler", target])

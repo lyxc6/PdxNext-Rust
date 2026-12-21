@@ -4,13 +4,6 @@ use super::super::shared::*;
 
 impl AppView {
 
-    pub(crate) fn open_confirm(&mut self, state: ConfirmState, cx: &mut Context<Self>) {
-        self.pending_confirm_action = None;
-        self.confirm = Some(state);
-        cx.notify();
-    }
-
-
     pub(crate) fn open_confirm_action(
         &mut self,
         state: ConfirmState,
@@ -61,6 +54,9 @@ impl AppView {
         }
         if route == Route::Crash {
             self.refresh_crash(cx);
+        }
+        if route == Route::Library {
+            self.warm_library_art(cx);
         }
         if route == Route::ModLibrary && self.effective.is_some() {
             self.search.update(cx, |state, cx| state.focus(window, cx));

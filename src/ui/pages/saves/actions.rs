@@ -70,24 +70,6 @@ impl AppView {
         }
     }
 
-    /// Apply the shared automatic-scan preference to this page.
-    pub(crate) fn set_save_auto_scan(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.prefs.auto_scan = enabled;
-        let resume = self.saves_page.auto_scan_gate.set_auto_scan(enabled);
-        if !enabled {
-            self.saves_page.watch_game_id = None;
-            self.saves_page.watcher = None;
-        }
-        if resume {
-            self.refresh_saves(cx);
-        } else {
-            if enabled {
-                self.ensure_saves_watch(cx);
-            }
-            cx.notify();
-        }
-    }
-
     /// Record a launched game process. Automatic scans pause until it exits,
     /// then one catch-up scan runs for the active game.
     pub(crate) fn mark_game_launched(&mut self, pid: u32, cx: &mut Context<Self>) {

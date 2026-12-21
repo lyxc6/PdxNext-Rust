@@ -68,7 +68,7 @@
 | Steam、工坊、Mod Studio、DLC | `src/steam/**`、`src/workshop/**`、`src/mod_studio/**`、`src/dlc/**`：Steam I/O、发布与 DLC，可用隔离 fixture 验证。 |
 | 存档、成就、崩溃诊断 | `src/saves/**`、`src/achievements/**`、`src/crash/**`：真实存档、Steam 成就与日志样本。 |
 | 设置、账号、MCP 与诊断 | `src/settings/**`、`src/accounts/**`、`src/mcp/**`、`src/diagnostics/**`：统一应用状态和本地命令服务。 |
-| QA、性能、安装和更新 | `fixtures/**`、`scripts/**`、`installer/**` 和跨模块 smoke：真实与 fixture 测试、性能对照、隔离安装更新。 |
+| QA、性能、安装和更新 | `fixtures/**`、`tools/**`、`installer/**` 和跨模块 smoke：真实与 fixture 测试、性能对照、隔离安装更新。 |
 
 ## 实施阶段与检查点（顺序参考，不做机械计时）
 

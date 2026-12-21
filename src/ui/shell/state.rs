@@ -12,8 +12,6 @@ pub enum LoadState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModFilter {
     All,
-    Enabled,
-    Disabled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,14 +22,6 @@ pub enum ModSort {
 }
 
 impl ModSort {
-    pub fn next(self) -> Self {
-        match self {
-            Self::NameAsc => Self::EnabledFirst,
-            Self::EnabledFirst => Self::SizeDesc,
-            Self::SizeDesc => Self::NameAsc,
-        }
-    }
-
     pub fn label(self, lang: Lang) -> &'static str {
         match (self, lang) {
             (Self::NameAsc, Lang::Zh) => "名称 A–Z",
@@ -73,8 +63,6 @@ pub enum DiagnosticsTab {
 #[derive(Clone, Debug)]
 pub struct UiPrefs {
     pub auto_scan: bool,
-    pub remember_window: bool,
-    pub details_on_hover: bool,
     pub reduced_motion: bool,
 }
 
@@ -92,8 +80,6 @@ impl Default for UiPrefs {
     fn default() -> Self {
         Self {
             auto_scan: true,
-            remember_window: true,
-            details_on_hover: true,
             reduced_motion: false,
         }
     }
@@ -218,6 +204,7 @@ pub struct AppView {
     pub(crate) library_selected_id: Option<String>,
     pub(crate) library_list_focus: FocusHandle,
     pub(crate) library_scroll: UniformListScrollHandle,
+    pub(crate) library_art: crate::ui::pages::library::GameArtCache,
 
     /// Whether the navigation sidebar is currently collapsed (56 DIP).
     pub(crate) sidebar_collapsed: bool,
@@ -261,5 +248,7 @@ pub struct AppView {
     pub(crate) settings_category: crate::ui::pages::settings::SettingsSection,
     pub(crate) diagnostics_tab: DiagnosticsTab,
     pub(crate) studio_ui: crate::ui::pages::workshop_studio::StudioUi,
+    pub(crate) selects: crate::ui::shared::SelectRegistry,
+    pub(crate) search_suggests: crate::ui::shared::SearchSuggestRegistry,
 }
 

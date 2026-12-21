@@ -738,7 +738,7 @@ fn package_title(folder_path: &Path, folder_name: &str, dlls: &[String], assets:
     });
 }
 
-pub fn add_asset_root(
+fn add_asset_root(
     root: &Path,
     raw_packages: &mut Vec<RawPackage>,
 ) -> AppResult<()> {
@@ -782,7 +782,7 @@ pub fn add_asset_root(
     Ok(())
 }
 
-pub fn add_package_or_children(
+fn add_package_or_children(
     root: &Path,
     origin: PackageOrigin,
     raw_packages: &mut Vec<RawPackage>,
@@ -1214,10 +1214,6 @@ fn process_running(game: &GameInstallation) -> AppResult<bool> {
     Ok(false)
 }
 
-pub(crate) fn process_is_running(game: &GameInstallation) -> AppResult<bool> {
-    process_running(game)
-}
-
 fn guard_not_running(game: &GameInstallation, probe: &dyn Probe) -> AppResult<()> {
     if probe.check().map_err(|error| {
         AppError::new(
@@ -1257,8 +1253,6 @@ pub struct ApplyReceipt {
     pub preview: LoadFilePreview,
     pub warnings: Vec<String>,
     pub skipped_mods: Vec<String>,
-    original: Option<Vec<u8>>,
-    written: Option<Vec<u8>>,
 }
 
 fn backup_root(app_data_root: &Path) -> PathBuf {
@@ -1580,8 +1574,6 @@ fn apply_inner(
             },
             warnings,
             skipped_mods,
-            original: original.clone(),
-            written: original,
         });
     }
     let (backup_dir, mut record) =
@@ -1662,8 +1654,6 @@ fn apply_inner(
         },
         warnings,
         skipped_mods,
-        original,
-        written: Some(written),
     })
 }
 
@@ -2045,7 +2035,7 @@ pub fn direct_save_enabled_with_service(
             )),
         };
     }
-    if let Some(active) = active_playset.as_ref() {
+    if active_playset.is_some() {
         let updates = [(package.id.clone(), enabled)];
         let sync = match service.reconcile_active_mods(&game.id, &updates) {
             Ok(Some(_)) => Ok(()),

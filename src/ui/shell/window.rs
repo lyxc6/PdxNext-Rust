@@ -67,7 +67,9 @@ fn ensure_native_double_click() {
 
 
 pub(crate) fn open_product_window(options: Option<LaunchOptions>) {
-    application().run(move |cx| {
+    application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(move |cx| {
         init(cx);
         // Kit follows the runtime palette instead of a hard-coded dark mode,
         // so system / light / dark / custom all switch the built-in controls.

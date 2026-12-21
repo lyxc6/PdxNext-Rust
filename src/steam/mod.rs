@@ -157,6 +157,10 @@ pub fn find_game_appmanifest(game: &GameInstallation, libraries: &[PathBuf]) -> 
 
 /// Read the Windows Steam install root from the registry, with environment
 /// overrides and default install locations as offline fallbacks.
+///
+/// Environment overrides are always read live so tests and portable runs can
+/// swap roots safely. The registry and default-path probe is memoized per
+/// process to avoid spawning `reg.exe` repeatedly on UI or asset paths.
 pub fn find_steam_root() -> Option<PathBuf> {
     if let Some(override_root) = std::env::var_os("PDXNEXT_STEAM_ROOT") {
         let path = PathBuf::from(override_root);
@@ -164,6 +168,11 @@ pub fn find_steam_root() -> Option<PathBuf> {
             return Some(path);
         }
     }
+    static CACHED_STEAM_ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    CACHED_STEAM_ROOT.get_or_init(probe_steam_root).clone()
+}
+
+fn probe_steam_root() -> Option<PathBuf> {
     for (key, value) in [
         (r"HKCU\Software\Valve\Steam", "SteamPath"),
         (r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),

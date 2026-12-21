@@ -4,7 +4,7 @@ use super::helpers::*;
 impl AppView {
     /// Runtime frame and cache health. Frames come from real draws only, so
     /// an idle window reads "idle" instead of a fabricated zero.
-    pub(super) fn render_runtime_perf(&mut self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_runtime_perf(&mut self, lang: Lang, _cx: &mut Context<Self>) -> AnyElement {
         let snapshot = perf::snapshot();
         let unavailable = pick(lang, "不可用", "n/a");
         let idle = snapshot.is_idle();

@@ -8,7 +8,7 @@
     backs up the old bytes, stages a temp file next to the target, re-checks the
     hash, atomically replaces the file, then verifies hash and encoding.
 .EXAMPLE
-    scripts\Safe-EditFile.ps1 -Path src\foo.rs -SnapshotDir local-artifacts\src-snapshot-... -RelativePath src/foo.rs -ContentFile new-foo.rs
+    tools\Safe-EditFile.ps1 -Path src\foo.rs -SnapshotDir local-artifacts\src-snapshot-... -RelativePath src/foo.rs -ContentFile new-foo.rs
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(

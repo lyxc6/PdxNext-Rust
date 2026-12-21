@@ -1,17 +1,39 @@
-use super::super::AppView;
+use gpui_kit::component::notification::{Notification, NotificationType};
+use gpui_kit::component::WindowExt as _;
+
 use super::super::shared::*;
+use super::super::AppView;
+
+struct AppToastNotificationId;
+
+fn notification_type_for_tone(tone: Tone) -> NotificationType {
+    match tone {
+        Tone::Green => NotificationType::Success,
+        Tone::Gold => NotificationType::Warning,
+        Tone::Red => NotificationType::Error,
+        Tone::Blue | Tone::Neutral | Tone::Accent => NotificationType::Info,
+    }
+}
+
+fn notification_key(tone: Tone, message: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    hash ^= match tone {
+        Tone::Green => 1,
+        Tone::Gold => 2,
+        Tone::Red => 3,
+        Tone::Blue => 4,
+        Tone::Neutral => 5,
+        Tone::Accent => 6,
+    };
+    hash = hash.wrapping_mul(0x100000001b3);
+    for byte in message.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
 
 impl AppView {
-
-    pub(super) fn show_toast(&mut self, message: &str, tone: Tone, cx: &mut Context<Self>) {
-        self.toast = Some(ToastState {
-            message: message.to_string(),
-            tone,
-        });
-        self.arm_toast(cx);
-    }
-
-
     pub(crate) fn notify_toast(
         &mut self,
         message: impl Into<String>,
@@ -26,53 +48,51 @@ impl AppView {
         cx.notify();
     }
 
+    /// Mark the current `self.toast` as pending delivery into the official
+    /// gpui-kit `Root` notification layer on the next render frame (where
+    /// `&mut Window` is available).
+    pub(crate) fn arm_toast(&mut self, _cx: &mut Context<Self>) {
+        if self.toast.is_none() {
+            return;
+        }
+        self.toast_generation = self.toast_generation.wrapping_add(1);
+        self.toast_paused = false;
+        self.toast_armed = None;
+    }
 
-    /// Start (or restart) the auto-dismiss timer for the current toast.
-    ///
-    /// The timer carries its generation, so a fast burst of toasts, a manual
-    /// close or a pause can never let an older timer close a newer message.
-    pub(crate) fn arm_toast(&mut self, cx: &mut Context<Self>) {
+    /// Flush any pending `self.toast` into the official gpui-kit window
+    /// notification layer (`WindowExt::push_notification`). Repeated identical
+    /// messages reuse the same id so rapid actions replace in place.
+    pub(crate) fn flush_toast_notification(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(state) = self.toast.clone() else {
             return;
         };
-        self.toast_generation = self.toast_generation.wrapping_add(1);
-        self.toast_paused = false;
-        self.toast_armed = Some(state.message.clone());
-        let generation = self.toast_generation;
-        let serial = state.message.clone();
-        let duration = crate::ui::shared::toast_timeout(state.tone);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(duration).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.toast_generation != generation || this.toast_paused {
-                    return;
-                }
-                let Some(current) = this.toast.as_ref() else {
-                    return;
-                };
-                if current.message != serial {
-                    return;
-                }
-                this.toast = None;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-
-    /// Pause on hover/focus and restart a full countdown on leave.
-    pub(crate) fn set_toast_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
-        if paused == self.toast_paused {
+        let stamped = format!("{}:{}", self.toast_generation, state.message);
+        if self.toast_armed.as_deref() == Some(stamped.as_str()) {
             return;
         }
-        self.toast_paused = paused;
-        if paused {
-            self.toast_generation = self.toast_generation.wrapping_add(1);
-            cx.notify();
-        } else if self.toast.is_some() {
-            self.arm_toast(cx);
-            cx.notify();
-        }
+        self.toast_armed = Some(stamped);
+        let key = notification_key(state.tone, &state.message);
+        let notif_type = notification_type_for_tone(state.tone);
+        let message = state.message.clone();
+        window.push_notification(
+            Notification::new()
+                .id1::<AppToastNotificationId>(("app-toast", key))
+                .with_type(notif_type)
+                .message(message)
+                .placement(gpui::Anchor::BottomRight)
+                .autohide(true),
+            cx,
+        );
+    }
+
+    pub(crate) fn clear_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toast = None;
+        self.toast_armed = None;
+        window.clear_notifications(cx);
     }
 }

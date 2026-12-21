@@ -154,7 +154,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = "${{ steps.version.outputs.version }}"
-          pwsh -NoProfile -NonInteractive -File scripts\ci\Verify-ReleaseArtifacts.ps1 -Version $version
+          pwsh -NoProfile -NonInteractive -File .github\scripts\Verify-ReleaseArtifacts.ps1 -Version $version
           if ($LASTEXITCODE -ne 0) { throw "Release artifact verification failed with exit code $LASTEXITCODE" }
 
       - name: Create draft release (never published automatically)

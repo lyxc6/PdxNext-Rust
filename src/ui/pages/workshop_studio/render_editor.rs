@@ -1,25 +1,51 @@
-use crate::ui::pages::shared_page::{segment_item, segmented_group};
+use std::ops::Range;
 use std::path::PathBuf;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Selectable as _};
+
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::button::{
+    Button, ButtonVariants as _, Toggle, ToggleGroup, ToggleVariants as _,
+};
+use gpui_kit::component::collapsible::Collapsible;
+use gpui_kit::component::dialog::Dialog;
+use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
+use gpui_kit::component::form::{field, v_form};
+use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::label::Label;
+use gpui_kit::component::list::ListItem;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::separator::Separator;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
 use crate::contracts::*;
 use crate::mod_studio;
 use crate::ui::motion::{self, MotionResolution, MotionSlot};
-use gpui_kit::base::StyledExt as _;
+use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use crate::ui::shell::AppView;
+use crate::ui::theme;
+
 use super::super::*;
 use super::actions_edit::{normalize_visibility_choice, split_tags, visibility_label};
-use super::render_publish::{draft_picture_path, studio_field, studio_input_field, studio_publish_preview, studio_row};
-use super::state::{studio_control_height, studio_row_height};
-use crate::ui::theme;
-use gpui_kit::component::label::Label;
-use std::ops::Range;
-use gpui_kit::component::alert::Alert;
-use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle, ToggleGroup};
-use gpui_kit::component::spinner::Spinner;
+use super::render_publish::{
+    draft_picture_path, studio_field, studio_input_field, studio_publish_preview, studio_row,
+};
+use super::state::{studio_control_height, studio_row_height, StudioDetailTab, StudioDraftFilter};
+
 impl AppView {
-    pub(crate) fn page_mod_studio_real(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn page_mod_studio_real(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.lang;
         let typography = theme::typography();
         let reduced_motion = self.prefs.reduced_motion;
@@ -37,125 +63,77 @@ impl AppView {
                     .into_any_element(),
             );
         };
-        let border = cx.theme().border;
         if !game.capabilities.mod_studio || !mod_studio::family_for_game(&game).can_create() {
             return self.page_shell(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(empty_state(
-                        "\u{e70f}",
-                        pick(
-                            lang,
-                            "此游戏不支持本地 Mod 草稿",
-                            "Local drafts are unavailable for this game",
-                        ),
-                        game.display_name.clone(),
-                        Some(
-                            Button::new("studio-open-library")
-                                .primary()
-                                .h(px(studio_control_height()))
-                                .tab_stop(true)
-                                .label(pick(lang, "打开游戏库", "Open game library"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.goto(Route::Library, window, cx);
-                                }))
-                                .into_any_element(),
-                        ),
-                    ))
+                Empty::new()
+                    .header(
+                        EmptyHeader::new()
+                            .title(EmptyTitle::new().child(pick(
+                                lang,
+                                "此游戏不支持本地 Mod 草稿",
+                                "Local drafts are unavailable for this game",
+                            )))
+                            .description(EmptyDescription::new().child(game.display_name.clone())),
+                    )
+                    .child(
+                        kit_button("studio-open-library", ButtonKind::Primary)
+                            .tab_stop(true)
+                            .label(pick(lang, "打开游戏库", "Open game library"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.goto(Route::Library, window, cx);
+                            })),
+                    )
                     .into_any_element(),
             );
         }
         if self.studio_ui.studio_game_id.as_deref() != Some(game.id.as_str()) {
             self.reload_studio_drafts_for(&game);
         }
-        if !self.studio_ui.studio_recovery_loaded
-            && !self.studio_ui.studio_recovery_busy
-        {
+        if !self.studio_ui.studio_recovery_loaded && !self.studio_ui.studio_recovery_busy {
             self.studio_ui.studio_recovery_loaded = true;
             self.refresh_studio_recovery(cx);
         }
-
-        // The page title lives in the window bar, so the page header is the
-        // single row of tools: create a draft, refresh the list.
-        let create_form = studio_row()
-            .pb_3()
-            .border_b_1()
-            .border_color(border)
-            .child(studio_input_field(
-                pick(lang, "文件夹名", "Folder name"),
-                &self.studio_ui.new_folder_input,
-                144.0,
-                cx,
-            ))
-            .child(studio_input_field(
-                pick(lang, "新 Mod 名称", "New mod name"),
-                &self.studio_ui.new_name_input,
-                184.0,
-                cx,
-            ))
-            .child(
-                Button::new("studio-create")
-                    .secondary()
-                    .h(px(studio_control_height()))
-                    .tab_stop(true)
-                    .label(pick(lang, "创建草稿", "Create draft"))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.create_studio_draft(window, cx)),
-                    ),
-            )
-            .child(
-                Button::new("studio-refresh")
-                    .ghost()
-                    .h(px(studio_control_height()))
-                    .tab_stop(true)
-                    .label(pick(lang, "刷新", "Refresh"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(game) = this.active_game() {
-                            this.reload_studio_drafts_for(&game);
-                            cx.notify();
-                        }
-                    })),
-            );
 
         let selected_draft = self.studio_ui.studio_selected.as_ref().and_then(|folder| {
             self.studio_ui
                 .studio_drafts
                 .iter()
                 .find(|draft| &draft.folder_name == folder)
+                .cloned()
         });
-        let editor = if let Some(draft) = selected_draft {
-            self.studio_editor(draft, cx).into_any_element()
+        let editor = if let Some(draft) = selected_draft.as_ref() {
+            self.studio_editor(draft, &game, cx).into_any_element()
         } else {
             let prompt = if self.studio_ui.studio_drafts.is_empty() {
                 pick(
                     lang,
-                    "创建草稿后即可编辑。",
-                    "Create a draft to start editing.",
+                    "点击左侧「新建」创建第一个本地 Mod 草稿。",
+                    "Click New on the left to create your first local mod draft.",
                 )
             } else {
                 pick(
                     lang,
-                    "选择草稿开始编辑。",
-                    "Select a draft to start editing.",
+                    "从左侧选择一个草稿开始编辑。",
+                    "Select a draft on the left to start editing.",
                 )
             };
-            div()
-                .py_4()
-                .text_size(px(typography.body()))
-                .text_color(cx.theme().muted_foreground)
-                .child(prompt)
+            Empty::new()
+                .header(
+                    EmptyHeader::new()
+                        .title(EmptyTitle::new().child(pick(lang, "Mod 创作工作台", "Mod Studio")))
+                        .description(EmptyDescription::new().child(prompt)),
+                )
+                .child(
+                    Button::new("studio-empty-create")
+                        .primary()
+                        .tab_stop(true)
+                        .label(pick(lang, "新建 Mod", "New Mod"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_studio_create_dialog(window, cx);
+                        })),
+                )
                 .into_any_element()
         };
-
-        let body = div()
-            .w_full()
-            .flex()
-            .gap_4()
-            .when(self.narrow, |body| body.flex_col())
-            .child(self.studio_draft_list(cx))
-            .child(div().flex_1().min_w_0().child(editor));
 
         let feedback_key = MotionSlot::key(
             "studio-feedback",
@@ -191,13 +169,12 @@ impl AppView {
                 );
             }
             if let Some(error) = self.studio_ui.studio_error.clone() {
-                panel =
-                    panel.child(Alert::error("studio-error", error).banner().on_close(
-                        cx.listener(|this, _, _, cx| {
-                            this.studio_ui.studio_error = None;
-                            cx.notify();
-                        }),
-                    ));
+                panel = panel.child(Alert::error("studio-error", error).banner().on_close(
+                    cx.listener(|this, _, _, cx| {
+                        this.studio_ui.studio_error = None;
+                        cx.notify();
+                    }),
+                ));
             }
             Some(run.animate(
                 motion::MotionSpec::fade_slide(6.0),
@@ -216,89 +193,361 @@ impl AppView {
             None
         };
 
+        let body = div()
+            .w_full()
+            .h_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .gap_4()
+            .when(self.narrow, |body| body.flex_col())
+            .child(self.studio_draft_list(window, cx))
+            .when(!self.narrow, |body| body.child(Separator::vertical()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(editor),
+            );
+
         self.page_shell(
             div()
+                .flex_1()
                 .w_full()
+                .h_full()
+                .min_h_0()
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(create_form)
                 .when_some(feedback, |page, feedback| page.child(feedback))
-                .child(self.studio_recovery_panel(cx))
                 .child(body)
                 .into_any_element(),
         )
     }
 
-    fn studio_draft_list(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn open_studio_create_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(game) = self.active_game() else {
+            return;
+        };
         let lang = self.lang;
-        let count = self.studio_ui.studio_drafts.len();
+        let name_input = self.studio_ui.new_name_input.clone();
+        let folder_input = self.studio_ui.new_folder_input.clone();
+        let view_weak = cx.entity().downgrade();
+        let mod_path = game.mod_path.clone();
+
+        window.open_dialog(cx, move |dialog: Dialog, _window, cx| {
+            let typography = theme::typography();
+            let raw_name = name_input.read(cx).value().trim().to_string();
+            let raw_folder = folder_input.read(cx).value().trim().to_string();
+            let effective_folder = if !raw_folder.is_empty() {
+                raw_folder
+            } else if !raw_name.is_empty() {
+                mod_studio::folder_slug(&raw_name)
+            } else {
+                "my_mod".to_string()
+            };
+            let target_preview = mod_path.join(&effective_folder);
+            let folder_valid = mod_studio::validate_folder_name(&effective_folder).is_ok();
+            let advanced_open = view_weak
+                .upgrade()
+                .map(|view| view.read(cx).studio_ui.create_advanced_open)
+                .unwrap_or(false);
+
+            let view_toggle = view_weak.clone();
+            let view_create = view_weak.clone();
+
+            let form = v_form()
+                .child(
+                    field()
+                        .label(pick(lang, "Mod 名称", "Mod name"))
+                        .description(pick(
+                            lang,
+                            "支持中文，显示在启动器与创意工坊中。",
+                            "Supports Unicode and is shown in the launcher and Workshop.",
+                        ))
+                        .child(
+                            Input::new(&name_input)
+                                .aria_label(pick(lang, "Mod 名称", "Mod name"))
+                                .w_full()
+                                .h(px(studio_control_height())),
+                        ),
+                )
+                .child(
+                    field()
+                        .label(pick(lang, "实际目录（纯英文安全路径）", "Target directory (ASCII-safe)"))
+                        .description(pick(
+                            lang,
+                            "自动生成纯英文/数字目录名，避免游戏无法加载中文路径。",
+                            "Generated as an ASCII folder so the game can load it reliably.",
+                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(cx.theme().background)
+                                .border_1()
+                                .border_color(if folder_valid {
+                                    cx.theme().border
+                                } else {
+                                    cx.theme().danger
+                                })
+                                .font_family(typography.mono())
+                                .text_size(px(typography.helper()))
+                                .text_color(if folder_valid {
+                                    cx.theme().foreground
+                                } else {
+                                    cx.theme().danger
+                                })
+                                .truncate()
+                                .child(target_preview.display().to_string()),
+                        ),
+                )
+                .child(
+                    field().label_indent(false).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                Button::new("studio-create-advanced-toggle")
+                                    .ghost()
+                                    .xsmall()
+                                    .tab_stop(true)
+                                    .icon(Icon::new(IconName::ChevronDown))
+                                    .label(pick(
+                                        lang,
+                                        "高级设置（自定义文件夹名）",
+                                        "Advanced (custom folder name)",
+                                    ))
+                                    .on_click(move |_, _, cx| {
+                                        let _ = view_toggle.update(cx, |this, cx| {
+                                            this.studio_ui.create_advanced_open =
+                                                !this.studio_ui.create_advanced_open;
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Collapsible::new().open(advanced_open).content(
+                                    div().pt_2().child(
+                                        field()
+                                            .label(pick(lang, "文件夹名", "Folder name"))
+                                            .description(pick(
+                                                lang,
+                                                "仅限 ASCII 字母、数字、点、下划线、连字符。",
+                                                "ASCII letters, digits, dot, underscore, hyphen only.",
+                                            ))
+                                            .child(
+                                                Input::new(&folder_input)
+                                                    .aria_label(pick(lang, "文件夹名", "Folder name"))
+                                                    .w_full()
+                                                    .h(px(studio_control_height())),
+                                            ),
+                                    ),
+                                ),
+                            ),
+                    ),
+                );
+
+            dialog
+                .w(px(500.0))
+                .title(pick(lang, "新建 Mod 草稿", "New Mod Draft"))
+                .overlay(true)
+                .overlay_closable(true)
+                .child(form)
+                .footer(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("studio-create-cancel")
+                                .outline()
+                                .tab_stop(true)
+                                .label(pick(lang, "取消", "Cancel"))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("studio-create")
+                                .primary()
+                                .disabled(!folder_valid)
+                                .tab_stop(true)
+                                .label(pick(lang, "创建草稿", "Create draft"))
+                                .on_click(move |_, window, cx| {
+                                    let _ = view_create.update(cx, |this, cx| {
+                                        this.create_studio_draft(window, cx);
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    fn studio_draft_list(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let lang = self.lang;
+        let filtered = self.filtered_studio_drafts(cx);
+        let total = self.studio_ui.studio_drafts.len();
+        let count = filtered.len();
         let typography = theme::typography();
         let meta_size = typography.helper();
         let title_size = typography.table();
-        // The name and the folder each get a line, so the row is one text
-        // line taller than the shared list density.
-        let row_height = studio_row_height() + meta_size + 6.0;
-        let thumbnail = (studio_row_height() - 8.0).clamp(20.0, 28.0);
+        let row_height = studio_row_height() + meta_size + 14.0;
+        let thumbnail = 34.0;
+        let dirty_folder = if self.studio_ui.studio_dirty {
+            self.studio_ui.studio_selected.clone()
+        } else {
+            None
+        };
+
+        let list_items = filtered.clone();
         let rows = uniform_list(
             "studio-draft-rows",
             count,
             cx.processor(move |this: &mut Self, range: Range<usize>, _, cx| {
                 range
                     .filter_map(|index| {
-                        let draft = this.studio_ui.studio_drafts.get(index)?;
+                        let draft = list_items.get(index)?;
                         let folder = draft.folder_name.clone();
+                        let path = draft.path.clone();
+                        let path_copy = path.to_string_lossy().to_string();
+                        let workshop_id =
+                            draft.workshop_id.clone().filter(|id| !id.trim().is_empty());
                         let selected = this.studio_ui.studio_selected.as_ref() == Some(&folder);
+                        let is_dirty = dirty_folder.as_deref() == Some(folder.as_str());
+                        let has_cover = draft_picture_path(draft).is_some();
                         let foreground = cx.theme().foreground;
                         let muted = cx.theme().muted_foreground;
+                        let accent = cx.theme().info;
+                        let warning = cx.theme().warning;
+                        let status_text = if is_dirty {
+                            pick(lang, "未保存修改", "Unsaved")
+                        } else if workshop_id.is_some() {
+                            pick(lang, "已绑定工坊", "Bound")
+                        } else if !has_cover {
+                            pick(lang, "未发布 · 无封面", "Draft · No cover")
+                        } else {
+                            pick(lang, "未发布草稿", "Draft")
+                        };
+                        let status_color = if is_dirty {
+                            warning
+                        } else if workshop_id.is_some() {
+                            accent
+                        } else {
+                            muted
+                        };
                         let label = format!("{} · {}", draft.name, folder);
+                        let open_path = path.clone();
+                        let ws_for_menu = workshop_id.clone();
+                        let view_weak = cx.entity().downgrade();
                         Some(
-                            Button::new(format!("studio-draft-row-{folder}"))
-                                .ghost()
-                                .selected(selected)
-                                .accessibility_id(format!("studio.row.{folder}"))
-                                .accessibility_label(label.clone())
-                                .tooltip(label)
+                            div()
+                                .id(format!("studio-draft-wrap-{folder}"))
                                 .w_full()
-                                .h(px(row_height))
-                                .overflow_hidden()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.select_studio_draft_by_folder(&folder, window, cx);
-                                }))
+                                .context_menu(move |menu: PopupMenu, _window, _cx| {
+                                    let open_path = open_path.clone();
+                                    let path_copy = path_copy.clone();
+                                    let ws_for_menu = ws_for_menu.clone();
+                                    let view_open = view_weak.clone();
+                                    let view_ws = view_weak.clone();
+                                    let menu = menu
+                                        .item(
+                                            PopupMenuItem::new(pick(lang, "打开目录", "Open folder"))
+                                                .on_click(move |_, _, cx| {
+                                                    let p = open_path.clone();
+                                                    let _ = view_open.update(cx, |this, cx| {
+                                                        this.open_studio_draft_path(&p, cx);
+                                                    });
+                                                }),
+                                        )
+                                        .item(
+                                            PopupMenuItem::new(pick(lang, "复制路径", "Copy path"))
+                                                .icon(Icon::new(IconName::Copy))
+                                                .on_click(move |_, _, cx| {
+                                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                                        path_copy.clone(),
+                                                    ));
+                                                }),
+                                        );
+                                    if let Some(id) = ws_for_menu {
+                                        menu.separator().item(
+                                            PopupMenuItem::new(pick(
+                                                lang,
+                                                "在 Steam 打开工坊页",
+                                                "Open on Steam Workshop",
+                                            ))
+                                            .icon(Icon::new(IconName::Globe))
+                                            .on_click(move |_, _, cx| {
+                                                let id = id.clone();
+                                                let _ = view_ws.update(cx, |this, cx| {
+                                                    this.open_studio_workshop_url(&id, cx);
+                                                });
+                                            }),
+                                        )
+                                    } else {
+                                        menu
+                                    }
+                                })
                                 .child(
-                                    div()
-                                        .flex()
+                                    ListItem::new(format!("studio-draft-row-{folder}"))
+                                        .selected(selected)
+                                        .accessibility_label(label)
                                         .w_full()
-                                        .min_w_0()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(studio_thumbnail(
-                                            draft_picture_path(draft),
-                                            thumbnail,
-                                            thumbnail,
-                                            true,
-                                            "\u{e70f}",
-                                            false,
-                                        ))
+                                        .h(px(row_height))
+                                        .px_2()
+                                        .rounded_md()
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.select_studio_draft_by_folder(&folder, window, cx);
+                                        }))
                                         .child(
                                             div()
-                                                .flex_1()
-                                                .min_w_0()
                                                 .flex()
-                                                .flex_col()
+                                                .w_full()
+                                                .min_w_0()
+                                                .items_center()
+                                                .gap_2p5()
+                                                .child(studio_thumbnail(
+                                                    draft_picture_path(draft),
+                                                    thumbnail,
+                                                    thumbnail,
+                                                    true,
+                                                    "\u{e70f}",
+                                                    false,
+                                                ))
                                                 .child(
                                                     div()
-                                                        .truncate()
-                                                        .text_size(px(title_size))
-                                                        .text_color(foreground)
-                                                        .child(draft.name.clone()),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .truncate()
-                                                        .text_size(px(meta_size))
-                                                        .text_color(muted)
-                                                        .child(draft.folder_name.clone()),
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap_0p5()
+                                                        .child(
+                                                            div()
+                                                                .truncate()
+                                                                .text_size(px(title_size))
+                                                                .text_color(foreground)
+                                                                .child(draft.name.clone()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .truncate()
+                                                                .text_size(px(meta_size))
+                                                                .text_color(status_color)
+                                                                .child(status_text),
+                                                        ),
                                                 ),
                                         ),
                                 ),
@@ -308,41 +557,162 @@ impl AppView {
             }),
         )
         .track_scroll(&self.studio_ui.draft_scroll)
-        .w_full()
-        .h(px(count.min(if self.narrow { 3 } else { 7 }) as f32 * row_height));
+        .size_full();
+
+        let rows_container = div()
+            .w_full()
+            .when(!self.narrow, |list| list.flex_1().min_h_0())
+            .when(self.narrow, |list| {
+                list.h(px(count.min(4) as f32 * row_height))
+            })
+            .overflow_hidden()
+            .child(rows);
+
+        let filter_bar = TabBar::new("studio-draft-filter")
+            .segmented()
+            .xsmall()
+            .w_full()
+            .selected_index(self.studio_ui.draft_filter.index())
+            .children([
+                Tab::new().label(pick(lang, "全部", "All")),
+                Tab::new().label(pick(lang, "未发布", "Draft")),
+                Tab::new().label(pick(lang, "已绑定", "Bound")),
+            ])
+            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                this.studio_ui.draft_filter = StudioDraftFilter::from_index(*index);
+                cx.notify();
+            }));
 
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .when(self.narrow, |list| list.w_full().pb_3().border_b_1())
+            .gap_2p5()
+            .min_h_0()
+            .when(self.narrow, |list| list.w_full().pb_3().border_b_1().border_color(cx.theme().border))
             .when(!self.narrow, |list| {
-                list.w(px(208.0)).flex_shrink_0().pr_3().border_r_1()
+                list.w(px(252.0)).h_full().flex_shrink_0()
             })
-            .border_color(cx.theme().border)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .text_size(px(typography.table()))
-                    .child(div().font_semibold().child(pick(lang, "草稿", "Drafts")))
+                    .gap_2()
                     .child(
                         div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(count.to_string()),
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .text_size(px(typography.table()))
+                            .child(div().font_semibold().child(pick(lang, "草稿", "Drafts")))
+                            .child(Tag::secondary().small().child(if count == total {
+                                total.to_string()
+                            } else {
+                                format!("{count}/{total}")
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("studio-refresh")
+                                    .ghost()
+                                    .xsmall()
+                                    .tab_stop(true)
+                                    .label(pick(lang, "刷新", "Refresh"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(game) = this.active_game() {
+                                            this.reload_studio_drafts_for(&game);
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new("studio-open-create")
+                                    .primary()
+                                    .xsmall()
+                                    .tab_stop(true)
+                                    .label(pick(lang, "新建", "New"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_studio_create_dialog(window, cx);
+                                    })),
+                            ),
                     ),
             )
-            .when(count > 0, |list| list.child(rows))
+            .child({
+                let draft_suggest_items: Vec<SuggestItem> = filtered
+                    .iter()
+                    .flat_map(|draft| {
+                        let mut rows = vec![SuggestItem::new(
+                            draft.name.clone(),
+                            pick(lang, "草稿", "Draft"),
+                        )];
+                        if !draft.folder_name.is_empty()
+                            && draft.folder_name != draft.name
+                        {
+                            rows.push(SuggestItem::new(
+                                draft.folder_name.clone(),
+                                pick(lang, "目录", "Folder"),
+                            ));
+                        }
+                        rows
+                    })
+                    .collect();
+                let draft_repo = self
+                    .app_data
+                    .as_ref()
+                    .map(|d| d.repos().search_history.clone());
+                let draft_suggest = search_suggest_state(
+                    &self.search_suggests,
+                    "studio_drafts",
+                    &self.studio_ui.draft_search_input,
+                    draft_repo,
+                    draft_suggest_items,
+                    lang,
+                    window,
+                    cx,
+                    None,
+                );
+                Input::new(&self.studio_ui.draft_search_input)
+                    .list(&draft_suggest)
+                    .prefix(Icon::new(IconName::Search))
+                    .aria_label(pick(lang, "搜索草稿", "Search drafts"))
+                    .w_full()
+                    .h(px(studio_control_height()))
+            })
+            .child(filter_bar)
+            .when(count > 0, |list| list.child(rows_container))
+            .when(count == 0, |list| {
+                list.child(
+                    Empty::new().header(
+                        EmptyHeader::new().description(EmptyDescription::new().child(if total == 0 {
+                            pick(lang, "还没有本地草稿。", "No local drafts yet.")
+                        } else {
+                            pick(lang, "没有匹配的草稿。", "No matching drafts.")
+                        })),
+                    ),
+                )
+            })
     }
 
-    fn studio_editor(&self, draft: &ModDraft, cx: &mut Context<Self>) -> Div {
+    fn studio_editor(
+        &self,
+        draft: &ModDraft,
+        game: &GameInstallation,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let lang = self.lang;
         let typography = theme::typography();
         let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
-        let visibility = normalize_visibility_choice(&self.studio_ui.studio_visibility);
-        let bound = draft.workshop_id.as_deref().is_some_and(|id| !id.trim().is_empty());
+        let bound_id = draft
+            .workshop_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        let bound = bound_id.is_some();
         let update_blocked = bound
             && matches!(
                 self.studio_ui.studio_ownership,
@@ -350,224 +720,155 @@ impl AppView {
                     | Some(mod_studio::WorkshopOwnership::OtherApp)
             );
         let studio = &self.studio_ui;
-        let visibility_values = ["public", "friends", "private", "unlisted"];
-        let visibility_controls = segmented_group("studio-visibility")
-            .children(
-                visibility_values
-                    .iter()
-                    .enumerate()
-                    .map(|(index, value)| {
-                        segment_item(format!("studio-visibility-{index}"), visibility == *value)
-                            .label(visibility_label(value, lang))
-                    }),
-            )
-            .on_click(cx.listener(move |this, states: &Vec<bool>, _, cx| {
-                let Some(index) = states.iter().position(|checked| *checked) else {
-                    // A single ToggleGroup can clear its selection; keep the
-                    // current visibility and repaint the derived state.
-                    cx.notify();
-                    return;
-                };
-                let Some(value) = visibility_values.get(index).copied() else {
-                    return;
-                };
-                if this.studio_ui.studio_visibility != value {
-                    this.studio_ui.studio_visibility = value.to_string();
-                    this.invalidate_studio_preview(cx);
-                }
-            }));
 
+        let cover_button = Button::new("studio-cover-pick")
+            .ghost()
+            .tab_stop(true)
+            .tooltip(pick(
+                lang,
+                "点击选择并替换主封面（小于 1 MB）",
+                "Click to choose and replace main cover (under 1 MB)",
+            ))
+            .p_0()
+            .w(px(64.0))
+            .h(px(64.0))
+            .flex_shrink_0()
+            .on_click(cx.listener(|this, _, window, cx| this.pick_studio_cover(window, cx)))
+            .child(studio_thumbnail(
+                draft_picture_path(draft),
+                64.0,
+                64.0,
+                true,
+                "\u{e8b9}",
+                true,
+            ));
 
-        div()
+        let header = div()
+            .w_full()
             .flex()
-            .flex_col()
+            .flex_wrap()
+            .items_center()
             .gap_3()
+            .pb_3()
+            .child(cover_button)
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .flex_col()
+                    .gap_1()
                     .child(
                         div()
-                            .min_w_0()
                             .flex()
-                            .flex_col()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(typography.table()))
+                                    .text_size(px(typography.section_size()))
                                     .font_semibold()
-                                    .text_color(muted)
-                                    .child(draft.folder_name.clone()),
+                                    .text_color(cx.theme().foreground)
+                                    .child(draft.name.clone()),
                             )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(typography.helper()))
-                                    .text_color(muted)
-                                    .child(format!(
-                                        "{} {}",
-                                        pick(lang, "实际路径：", "Actual path:"),
-                                        draft.path.display()
-                                    )),
-                            )
-                            .when(!draft.folder_name.is_ascii(), |column| {
-                                column.child(
-                                    div()
-                                        .text_size(px(typography.helper()))
-                                        .text_color(muted)
-                                        .child(pick(
-                                            lang,
-                                            "目录含非 ASCII 字符，保留现有路径，不会自动移动。",
-                                            "The folder has non-ASCII characters. The existing path is kept and never moved automatically.",
-                                        )),
+                            .when(studio.studio_dirty, |row| {
+                                row.child(
+                                    Tag::warning()
+                                        .outline()
+                                        .small()
+                                        .child(pick(lang, "未保存", "Unsaved")),
                                 )
+                            })
+                            .child(if bound {
+                                Tag::info()
+                                    .outline()
+                                    .small()
+                                    .child(pick(lang, "已绑定工坊", "Bound"))
+                            } else {
+                                Tag::secondary()
+                                    .outline()
+                                    .small()
+                                    .child(pick(lang, "未绑定", "Unbound"))
                             }),
                     )
                     .child(
+                        div()
+                            .truncate()
+                            .font_family(typography.mono())
+                            .text_size(px(typography.helper()))
+                            .text_color(muted)
+                            .child(draft.path.display().to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when_some(bound_id.clone(), |row, id| {
+                        row.child(
+                            Button::new("studio-open-workshop")
+                                .outline()
+                                .small()
+                                .tab_stop(true)
+                                .icon(Icon::new(IconName::Globe))
+                                .label(pick(lang, "查看工坊", "Workshop"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_studio_workshop_url(&id, cx)
+                                })),
+                        )
+                    })
+                    .child(
                         Button::new("studio-open-directory")
-                            .ghost()
-                            .h(px(studio_control_height()))
+                            .outline()
+                            .small()
                             .tab_stop(true)
                             .label(pick(lang, "打开目录", "Open folder"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_studio_directory(cx)
                             })),
                     ),
-            )
-            .when_some(studio.studio_package_path.as_ref(), |editor, path| {
-                editor.child(
-                    div()
-                        .min_w_0()
-                        .text_size(px(typography.helper()))
-                        .font_family(typography.mono())
-                        .text_color(muted)
-                        .child(path.display().to_string()),
-                )
-            })
-            .child(
-                studio_row()
-                    .items_center()
-                    .child(
-                        studio_field(pick(lang, "主封面", "Main cover"), cx)
-                            .flex_shrink_0()
-                            .child(
-                                Button::new("studio-cover-pick")
-                                    .secondary()
-                                    .h(px(studio_control_height()))
-                                    .tab_stop(true)
-                                    .label(pick(lang, "选择并替换主封面", "Choose and replace cover"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.pick_studio_cover(window, cx)
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(px(typography.helper()))
-                            .text_color(muted)
-                            .child(format!(
-                                "{} {}",
-                                pick(lang, "主封面要求：小于 1 MB 的非空图片；", "Cover: non-empty image under 1 MB;"),
-                                draft.picture.as_deref().unwrap_or("")
-                            )),
-                    ),
-            )
-            .child(
-                studio_row()
-                    .child(studio_input_field(
-                        pick(lang, "名称", "Name"),
-                        &studio.name_input,
-                        176.0,
-                        cx,
-                    ))
-                    .child(studio_input_field(
-                        pick(lang, "版本", "Version"),
-                        &studio.version_input,
-                        104.0,
-                        cx,
-                    ))
-                    .child(studio_input_field(
-                        pick(lang, "支持版本", "Supported version"),
-                        &studio.supported_input,
-                        140.0,
-                        cx,
-                    )),
-            )
-            .child(
-                studio_row()
-                    .child(studio_input_field(
-                        pick(lang, "标签（逗号分隔）", "Tags (comma separated)"),
-                        &studio.tags_input,
-                        180.0,
-                        cx,
-                    ))
-                    .child(studio_input_field(
-                        pick(lang, "YouTube 视频", "YouTube video"),
-                        &studio.youtube_input,
-                        180.0,
-                        cx,
-                    )),
-            )
-            .child(self.studio_tag_candidates(cx))
-            .child(self.studio_media_editor(draft, cx))
-            .child(self.studio_description_editor(cx))
-            .child(
-                studio_row()
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(border)
-                    .items_start()
-                    .child(
-                        studio_field(pick(lang, "可见性", "Visibility"), cx)
-                            .flex_shrink_0()
-                            .child(visibility_controls),
-                    )
-                    .child(
-                        studio_row()
-                            .w(px(248.0))
-                            .max_w(relative(1.))
-                            .flex_grow(1.0)
-                            .child(studio_input_field(
-                                pick(lang, "工坊 ID", "Workshop ID"),
-                                &studio.workshop_id_input,
-                                144.0,
-                                cx,
-                            ))
-                            .child(
-                                Button::new("studio-bind")
-                                    .secondary()
-                                    .h(px(studio_control_height()))
-                                    .tab_stop(true)
-                                    .label(pick(lang, "核验并绑定", "Verify and bind"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.bind_studio_workshop(window, cx)
-                                    })),
-                            ),
-                    ),
-            )
+            );
+
+        let tabs = TabBar::new("studio-detail-tabs")
+            .underline()
+            .w_full()
+            .selected_index(studio.detail_tab.index())
+            .children([
+                Tab::new().label(pick(lang, "基本信息", "Basic")),
+                Tab::new().label(pick(lang, "媒体与描述", "Media & Description")),
+                Tab::new().label(pick(lang, "发布与备份", "Publish & Backup")),
+            ])
+            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                this.studio_ui.detail_tab = StudioDetailTab::from_index(*index);
+                cx.notify();
+            }));
+
+        let tab_body = match studio.detail_tab {
+            StudioDetailTab::Basic => self.studio_tab_basic(draft, game, cx),
+            StudioDetailTab::Media => self.studio_tab_media(draft, cx),
+            StudioDetailTab::Publish => self.studio_tab_publish(draft, cx),
+        };
+
+        let footer = div()
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(Separator::horizontal())
             .child(
                 div()
-                    .text_size(px(typography.helper()))
-                    .text_color(muted)
-                    .child(self.studio_ownership_label(draft)),
-            )
-            .child(
-                div()
+                    .w_full()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(border)
+                    .pt_1()
                     .child(
                         Button::new("studio-save")
-                            .secondary()
-                            .h(px(studio_control_height()))
+                            .outline()
                             .tab_stop(true)
                             .label(pick(lang, "保存草稿", "Save draft"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -576,8 +877,7 @@ impl AppView {
                     )
                     .child(
                         Button::new("studio-package")
-                            .ghost()
-                            .h(px(studio_control_height()))
+                            .outline()
                             .tab_stop(true)
                             .label(pick(lang, "打包 ZIP", "Package ZIP"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -586,18 +886,24 @@ impl AppView {
                     )
                     .child(
                         Button::new("studio-preview")
-                            .ghost()
-                            .h(px(studio_control_height()))
+                            .outline()
                             .tab_stop(true)
-                            .label(pick(lang, "预览发布参数", "Preview publish payload"))
+                            .label(pick(lang, "预览发布参数", "Preview publish"))
                             .on_click(cx.listener(|this, _, _, cx| this.preview_studio_draft(cx))),
                     )
+                    .when(studio.studio_dirty, |row| {
+                        row.child(
+                            Tag::warning()
+                                .outline()
+                                .small()
+                                .child(pick(lang, "有未保存改动", "Unsaved changes")),
+                        )
+                    })
                     .child(div().flex_1().min_w(px(8.0)))
                     .child(
                         Button::new("studio-publish")
                             .primary()
                             .disabled(update_blocked)
-                            .h(px(studio_control_height()))
                             .tab_stop(true)
                             .label(if bound {
                                 pick(lang, "更新到 Steam", "Update on Steam")
@@ -607,117 +913,315 @@ impl AppView {
                             .on_click(cx.listener(|this, _, _, cx| this.request_studio_publish(cx))),
                     ),
             )
-            .when(studio.studio_publish_pending, |editor| {
-                editor.child(
+            .when(studio.studio_publish_pending, |footer| {
+                footer.child(
                     div()
-                        .id("studio-publish-pending")
+                        .w_full()
                         .flex()
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .pt_2()
-                        .border_t_1()
-                        .border_color(border)
                         .child(
-                            div()
-                                .min_w_0()
-                                .text_size(px(typography.helper()))
-                                .text_color(muted)
-                                .child(pick(
-                                    lang,
-                                    "确认把这个 Mod 上传到 Steam 工坊？",
-                                    "Upload this mod to the Steam Workshop?",
-                                )),
+                            div().flex_1().min_w(px(200.0)).child(
+                                Alert::warning(
+                                    "studio-publish-pending",
+                                    pick(
+                                        lang,
+                                        "确认把这个 Mod 上传到 Steam 工坊？",
+                                        "Upload this mod to the Steam Workshop?",
+                                    ),
+                                )
+                                .banner(),
+                            ),
                         )
                         .child(
                             Button::new("studio-publish-confirm")
                                 .primary()
-                                .h(px(studio_control_height()))
+                                .small()
                                 .tab_stop(true)
                                 .label(pick(lang, "确认上传", "Upload now"))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.confirm_studio_publish(cx)),
-                                ),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_studio_publish(cx)
+                                })),
                         )
                         .child(
                             Button::new("studio-publish-cancel")
-                                .ghost()
-                                .h(px(studio_control_height()))
+                                .outline()
+                                .small()
                                 .tab_stop(true)
                                 .label(pick(lang, "取消", "Cancel"))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.cancel_studio_publish(cx)),
-                                ),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_studio_publish(cx)
+                                })),
                         ),
                 )
-            })
-            .when_some(studio.studio_published_id.as_ref(), |editor, id| {
-                editor.child(
-                    div()
-                        .text_size(px(typography.helper()))
-                        .text_color(muted)
-                        .pt_2()
-                        .child(format!(
-                            "{} {}",
-                            pick(lang, "当前工坊条目：", "Current Workshop item:"),
-                            id
-                        )),
-                )
-            })
-            .when_some(studio.studio_preview.as_ref(), |editor, preview| {
-                editor.child(studio_publish_preview(preview, lang, cx))
-            })
-    }
-    fn studio_recovery_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let lang = self.lang;
-        let typography = theme::typography();
-        let mut panel = div()
+            });
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .h_full()
             .flex()
             .flex_col()
-            .gap_2()
-            .pt_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
+            .child(header)
+            .when(!draft.folder_name.is_ascii(), |col| {
+                col.child(
+                    div().pb_2().child(
+                        Alert::warning(
+                            "studio-non-ascii-warning",
+                            pick(
+                                lang,
+                                "此目录名含非 ASCII 字符，保留现有路径且不会自动移动。",
+                                "This folder contains non-ASCII characters; the existing path is kept.",
+                            ),
+                        )
+                        .banner(),
+                    ),
+                )
+            })
+            .child(tabs)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .py_3()
+                    .pr_2()
+                    .child(tab_body),
+            )
+            .child(footer)
+    }
+
+    fn studio_tab_basic(
+        &self,
+        _draft: &ModDraft,
+        game: &GameInstallation,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let lang = self.lang;
+        let studio = &self.studio_ui;
+
+        let metadata_group = GroupBox::new()
+            .outline()
+            .title(pick(lang, "基础信息", "Metadata"))
+            .child(
+                v_form()
+                    .child(
+                        field().label_indent(false).child(
+                            studio_row()
+                                .child(studio_input_field(
+                                    pick(lang, "名称", "Name"),
+                                    &studio.name_input,
+                                    200.0,
+                                    cx,
+                                ))
+                                .child(studio_input_field(
+                                    pick(lang, "版本", "Version"),
+                                    &studio.version_input,
+                                    108.0,
+                                    cx,
+                                ))
+                                .child(studio_input_field(
+                                    pick(lang, "支持版本", "Supported version"),
+                                    &studio.supported_input,
+                                    140.0,
+                                    cx,
+                                )),
+                        ),
+                    )
+                    .child(
+                        field()
+                            .label(pick(lang, "YouTube 视频", "YouTube video"))
+                            .child(
+                                Input::new(&studio.youtube_input)
+                                    .aria_label(pick(lang, "YouTube 视频", "YouTube video"))
+                                    .w_full()
+                                    .h(px(studio_control_height())),
+                            ),
+                    ),
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(metadata_group)
+            .child(self.studio_tag_candidates(game, cx))
+    }
+
+    fn studio_tab_media(&self, draft: &ModDraft, cx: &mut Context<Self>) -> Div {
+        let lang = self.lang;
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                GroupBox::new()
+                    .outline()
+                    .title(pick(lang, "附加预览与媒体", "Media & Previews"))
+                    .child(self.studio_media_editor(draft, cx)),
+            )
+            .child(
+                GroupBox::new()
+                    .outline()
+                    .title(pick(lang, "Mod 描述", "Description"))
+                    .child(self.studio_description_editor(cx)),
+            )
+    }
+
+    fn studio_tab_publish(&self, draft: &ModDraft, cx: &mut Context<Self>) -> Div {
+        let lang = self.lang;
+        let typography = theme::typography();
+        let muted = cx.theme().muted_foreground;
+        let studio = &self.studio_ui;
+        let visibility = normalize_visibility_choice(&studio.studio_visibility);
+        let visibility_values = ["public", "friends", "private", "unlisted"];
+        let visibility_controls = segmented_group("studio-visibility")
+            .children(visibility_values.iter().enumerate().map(|(index, value)| {
+                segment_item(format!("studio-visibility-{index}"), visibility == *value)
+                    .label(visibility_label(value, lang))
+            }))
+            .on_click(cx.listener(move |this, states: &Vec<bool>, _, cx| {
+                let Some(index) = states.iter().position(|checked| *checked) else {
+                    cx.notify();
+                    return;
+                };
+                let Some(value) = visibility_values.get(index).copied() else {
+                    return;
+                };
+                if this.studio_ui.studio_visibility != value {
+                    this.studio_ui.studio_visibility = value.to_string();
+                    this.studio_ui.studio_dirty = true;
+                    this.invalidate_studio_preview(cx);
+                }
+            }));
+
+        let publish_group = GroupBox::new()
+            .outline()
+            .title(pick(lang, "Steam 工坊发布设置", "Steam Workshop Publish"))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .flex_col()
+                    .gap_3()
                     .child(
-                        div()
-                            .text_size(px(typography.table()))
-                            .font_semibold()
-                            .child(pick(lang, "项目备份与恢复", "Project backup and recovery")),
+                        studio_row()
+                            .items_start()
+                            .child(
+                                studio_field(pick(lang, "可见性", "Visibility"), cx)
+                                    .flex_shrink_0()
+                                    .child(visibility_controls),
+                            )
+                            .child(
+                                studio_row()
+                                    .w(px(268.0))
+                                    .max_w(relative(1.))
+                                    .flex_grow(1.0)
+                                    .child(studio_input_field(
+                                        pick(lang, "工坊 ID", "Workshop ID"),
+                                        &studio.workshop_id_input,
+                                        156.0,
+                                        cx,
+                                    ))
+                                    .child(
+                                        Button::new("studio-bind")
+                                            .outline()
+                                            .tab_stop(true)
+                                            .label(pick(lang, "核验并绑定", "Verify and bind"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.bind_studio_workshop(window, cx)
+                                            })),
+                                    ),
+                            ),
                     )
                     .child(
-                        Button::new("studio-recovery-refresh")
-                            .ghost()
-                            .disabled(self.studio_ui.studio_recovery_busy)
-                            .h(px(studio_control_height()))
-                            .tab_stop(true)
-                            .label(pick(lang, "刷新恢复状态", "Refresh recovery"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.refresh_studio_recovery(cx)
-                            })),
-                    ),
+                        div()
+                            .text_size(px(typography.helper()))
+                            .text_color(muted)
+                            .child(self.studio_ownership_label(draft)),
+                    )
+                    .when_some(studio.studio_package_path.as_ref(), |col, path| {
+                        col.child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(typography.helper()))
+                                .font_family(typography.mono())
+                                .text_color(muted)
+                                .child(format!(
+                                    "{} {}",
+                                    pick(lang, "已生成 ZIP：", "Packaged ZIP:"),
+                                    path.display()
+                                )),
+                        )
+                    })
+                    .when_some(studio.studio_published_id.as_ref(), |col, id| {
+                        col.child(
+                            div()
+                                .text_size(px(typography.helper()))
+                                .text_color(muted)
+                                .child(format!(
+                                    "{} {}",
+                                    pick(lang, "当前工坊条目：", "Current Workshop item:"),
+                                    id
+                                )),
+                        )
+                    })
+                    .when_some(studio.studio_preview.as_ref(), |col, preview| {
+                        col.child(studio_publish_preview(preview, lang, cx))
+                    }),
             );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(publish_group)
+            .child(self.studio_recovery_panel(cx))
+    }
+
+    fn studio_recovery_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let lang = self.lang;
+        let typography = theme::typography();
+        let mut content = div().flex().flex_col().gap_2().child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(typography.helper()))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(if self.studio_ui.studio_recoveries.is_empty() {
+                            pick(
+                                lang,
+                                "尚无已登记项目快照；发布前会自动创建快照。",
+                                "No registered project snapshot yet; publishing creates one first.",
+                            )
+                        } else {
+                            pick(
+                                lang,
+                                "快照仅在目标目录不存在时写入，不会覆盖已有文件。",
+                                "Restore only writes when the target folder is missing.",
+                            )
+                        }),
+                )
+                .child(
+                    Button::new("studio-recovery-refresh")
+                        .outline()
+                        .small()
+                        .disabled(self.studio_ui.studio_recovery_busy)
+                        .tab_stop(true)
+                        .label(pick(lang, "刷新恢复状态", "Refresh recovery"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.refresh_studio_recovery(cx)
+                        })),
+                ),
+        );
+
         if let Some(error) = self.studio_ui.studio_recovery_error.clone() {
-            panel = panel.child(
-                div()
-                    .text_size(px(typography.helper()))
-                    .text_color(cx.theme().danger)
-                    .child(error),
-            );
-        }
-        if self.studio_ui.studio_recoveries.is_empty() {
-            panel = panel.child(
-                div()
-                    .text_size(px(typography.helper()))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(pick(lang, "尚无已登记项目快照；发布前会创建快照。", "No registered project snapshot yet; publishing creates one first.")),
-            );
+            content = content.child(Alert::error("studio-recovery-error", error).banner());
         }
         for recovery in &self.studio_ui.studio_recoveries {
             let project_id = recovery.project_id.clone();
@@ -745,7 +1249,7 @@ impl AppView {
                 mod_studio::ProjectHealth::PermissionDenied => pick(lang, "无权限", "No permission"),
             };
             let restore_id = project_id.clone();
-            panel = panel.child(
+            content = content.child(
                 div()
                     .flex()
                     .flex_wrap()
@@ -771,8 +1275,8 @@ impl AppView {
                     .when(recovery.can_restore && !offline_disk, |row| {
                         row.child(
                             Button::new(format!("studio-restore-{restore_id}"))
-                                .secondary()
-                                .h(px(studio_control_height()))
+                                .outline()
+                                .small()
                                 .tab_stop(true)
                                 .label(pick(lang, "恢复快照", "Restore snapshot"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -783,11 +1287,10 @@ impl AppView {
             );
         }
         if !self.studio_ui.studio_missing_snapshots.is_empty() {
-            panel = panel.child(
-                div()
-                    .text_size(px(typography.helper()))
-                    .text_color(cx.theme().warning)
-                    .child(format!(
+            content = content.child(
+                Alert::warning(
+                    "studio-missing-snapshots",
+                    format!(
                         "{} {}",
                         pick(lang, "检测到丢失或损坏的快照：", "Unusable snapshots detected:"),
                         self.studio_ui
@@ -796,24 +1299,36 @@ impl AppView {
                             .map(|snapshot| snapshot.reason.label())
                             .collect::<Vec<_>>()
                             .join("、")
-                    )),
+                    ),
+                )
+                .banner(),
             );
         }
         if self.studio_ui.studio_restore_pending.is_some() {
-            panel = panel.child(
+            content = content.child(
                 div()
+                    .w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .text_size(px(typography.helper()))
-                            .child(pick(lang, "恢复只会在目标不存在时写入，已有目录不会被覆盖。确认恢复？", "Restore never overwrites an existing target. Restore now?")),
+                        div().flex_1().min_w(px(200.0)).child(
+                            Alert::warning(
+                                "studio-restore-confirm-bar",
+                                pick(
+                                    lang,
+                                    "恢复只会在目标不存在时写入，已有目录不会被覆盖。确认恢复？",
+                                    "Restore never overwrites an existing target. Restore now?",
+                                ),
+                            )
+                            .banner(),
+                        ),
                     )
                     .child(
                         Button::new("studio-restore-confirm")
                             .primary()
-                            .h(px(studio_control_height()))
+                            .small()
                             .tab_stop(true)
                             .label(pick(lang, "确认恢复", "Confirm restore"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -822,32 +1337,43 @@ impl AppView {
                     )
                     .child(
                         Button::new("studio-restore-cancel")
-                            .ghost()
-                            .h(px(studio_control_height()))
+                            .outline()
+                            .small()
                             .tab_stop(true)
                             .label(pick(lang, "取消", "Cancel"))
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_studio_restore(cx))),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.cancel_studio_restore(cx)),
+                            ),
                     ),
             );
         }
         if self.studio_ui.studio_restore_can_retry {
             let last = self.studio_ui.studio_restore_last_project.clone();
-            panel = panel.child(
+            content = content.child(
                 div()
+                    .w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .text_size(px(typography.helper()))
-                            .text_color(cx.theme().warning)
-                            .child(pick(lang, "上次恢复失败（冲突或校验未通过），未改动现有目录；可重试。", "The last restore failed (conflict or verification); existing folders were not changed. Retry is available.")),
+                        div().flex_1().min_w(px(200.0)).child(
+                            Alert::warning(
+                                "studio-restore-retry-bar",
+                                pick(
+                                    lang,
+                                    "上次恢复失败（冲突或校验未通过），未改动现有目录；可重试。",
+                                    "The last restore failed (conflict or verification); existing folders were not changed. Retry is available.",
+                                ),
+                            )
+                            .banner(),
+                        ),
                     )
                     .when_some(last, |row, project_id| {
                         row.child(
                             Button::new("studio-restore-retry")
-                                .secondary()
-                                .h(px(studio_control_height()))
+                                .outline()
+                                .small()
                                 .tab_stop(true)
                                 .label(pick(lang, "重试恢复", "Retry restore"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -857,62 +1383,159 @@ impl AppView {
                     }),
             );
         }
-        panel
-            .when(!self.studio_ui.studio_own_items.is_empty(), |panel| {
-                panel.child(
-                    div()
-                        .text_size(px(typography.helper()))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!(
-                            "{} {}",
-                            pick(lang, "本人作品缓存：", "Own Workshop cache:"),
-                            self.studio_ui
-                                .studio_own_items
-                                .iter()
-                                .map(|item| item.title.clone())
-                                .collect::<Vec<_>>()
-                                .join("、")
-                        )),
-                )
-            })
+        if !self.studio_ui.studio_own_items.is_empty() {
+            content = content.child(
+                div()
+                    .text_size(px(typography.helper()))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!(
+                        "{} {}",
+                        pick(lang, "本人作品缓存：", "Own Workshop cache:"),
+                        self.studio_ui
+                            .studio_own_items
+                            .iter()
+                            .map(|item| item.title.clone())
+                            .collect::<Vec<_>>()
+                            .join("、")
+                    )),
+            );
+        }
+
+        GroupBox::new()
+            .outline()
+            .title(pick(lang, "项目备份与恢复", "Project backup and recovery"))
+            .child(content)
             .into_any_element()
     }
 
     fn studio_ownership_label(&self, draft: &ModDraft) -> String {
         let lang = self.lang;
         if self.studio_ui.studio_ownership_checking {
-            return pick(lang, "正在核验 Steam 工坊条目归属…", "Checking Steam Workshop ownership…").to_string();
+            return pick(lang, "正在核验 Steam 工坊条目归属…", "Checking Steam Workshop ownership…")
+                .to_string();
         }
-        if draft.workshop_id.as_deref().is_none_or(|id| id.trim().is_empty()) {
-            return pick(lang, "未绑定工坊条目：发布时将创建新条目。", "No Workshop item bound: publishing will create a new item.").to_string();
+        if draft
+            .workshop_id
+            .as_deref()
+            .is_none_or(|id| id.trim().is_empty())
+        {
+            return pick(
+                lang,
+                "未绑定工坊条目：发布时将创建新条目。",
+                "No Workshop item bound: publishing will create a new item.",
+            )
+            .to_string();
         }
         match self.studio_ui.studio_ownership {
-            Some(mod_studio::WorkshopOwnership::Owned) => pick(lang, "归属已核验：当前 Steam 账号与当前游戏，可更新。", "Ownership verified for the current Steam account and game; update allowed.").to_string(),
-            Some(mod_studio::WorkshopOwnership::OtherAccount) => pick(lang, "归属不符：条目属于其他 Steam 账号，不能更新。", "Ownership mismatch: the item belongs to another Steam account; update blocked.").to_string(),
-            Some(mod_studio::WorkshopOwnership::OtherApp) => pick(lang, "归属不符：条目属于其他游戏，不能更新。", "Ownership mismatch: the item belongs to another game; update blocked.").to_string(),
-            Some(mod_studio::WorkshopOwnership::Unverified) => pick(lang, "归属未核验：更新前需点击核验。", "Ownership unverified: verify before updating.").to_string(),
-            Some(mod_studio::WorkshopOwnership::Unbound) | None => pick(lang, "已有工坊 ID 尚未核验：点击“核验并绑定”后更新。", "Existing Workshop ID not verified yet: verify before updating.").to_string(),
+            Some(mod_studio::WorkshopOwnership::Owned) => pick(
+                lang,
+                "归属已核验：当前 Steam 账号与当前游戏，可更新。",
+                "Ownership verified for the current Steam account and game; update allowed.",
+            )
+            .to_string(),
+            Some(mod_studio::WorkshopOwnership::OtherAccount) => pick(
+                lang,
+                "归属不符：条目属于其他 Steam 账号，不能更新。",
+                "Ownership mismatch: the item belongs to another Steam account; update blocked.",
+            )
+            .to_string(),
+            Some(mod_studio::WorkshopOwnership::OtherApp) => pick(
+                lang,
+                "归属不符：条目属于其他游戏，不能更新。",
+                "Ownership mismatch: the item belongs to another game; update blocked.",
+            )
+            .to_string(),
+            Some(mod_studio::WorkshopOwnership::Unverified) => pick(
+                lang,
+                "归属未核验：更新前需点击核验。",
+                "Ownership unverified: verify before updating.",
+            )
+            .to_string(),
+            Some(mod_studio::WorkshopOwnership::Unbound) | None => pick(
+                lang,
+                "已有工坊 ID 尚未核验：点击“核验并绑定”后更新。",
+                "Existing Workshop ID not verified yet: verify before updating.",
+            )
+            .to_string(),
         }
     }
 
-    fn studio_tag_candidates(&self, cx: &mut Context<Self>) -> Div {
+    fn studio_tag_candidates(&self, game: &GameInstallation, cx: &mut Context<Self>) -> GroupBox {
         let lang = self.lang;
+        let zh = lang == Lang::Zh;
         let typography = theme::typography();
         let game_id = self.studio_ui.studio_game_id.as_deref().unwrap_or("");
+        let app_id = game.app_id;
         let selected = split_tags(self.studio_ui.tags_input.read(cx).value().as_ref());
         let options = mod_studio::tag_options(game_id, &selected);
-        if options.is_empty() {
-            return div();
-        }
-        // Keep every chip in one ToggleGroup so layout, hit-testing and the
-        // checked state share the same geometry; the row only wraps at the
-        // available width instead of overflowing.
+
+        let selected_section = div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(
+                div()
+                    .text_size(px(typography.helper()))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!(
+                        "{} ({})",
+                        pick(lang, "已选标签", "Selected tags"),
+                        selected.len()
+                    )),
+            )
+            .child(if selected.is_empty() {
+                div()
+                    .text_size(px(typography.helper()))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(pick(lang, "尚未选择标签", "No tags selected"))
+            } else {
+                div().flex().flex_wrap().gap_1p5().children(
+                    selected.iter().enumerate().map(|(index, tag)| {
+                        let raw = tag.clone();
+                        let display = mod_studio::tag_label(app_id, tag, zh);
+                        let tip = if display != raw {
+                            format!("{display} ({raw})")
+                        } else {
+                            raw.clone()
+                        };
+                        Tag::info().outline().child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(display)
+                                .child(
+                                    Button::new(format!("studio-selected-tag-{index}"))
+                                        .ghost()
+                                        .xsmall()
+                                        .tab_stop(true)
+                                        .tooltip(tip)
+                                        .icon(Icon::new(IconName::Close))
+                                        .accessibility_label(pick(lang, "移除标签", "Remove tag"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.toggle_studio_tag(&raw, window, cx);
+                                        })),
+                                ),
+                        )
+                    }),
+                )
+            });
+
         let group = ToggleGroup::new("studio-tag-candidates")
+            .outline()
             .flex_wrap()
             .w_full()
+            .gap_1p5()
             .children(options.iter().enumerate().map(|(index, tag)| {
+                let display = mod_studio::tag_label(app_id, tag, zh);
+                let tip = if display != *tag {
+                    format!("{display} ({tag})")
+                } else {
+                    tag.clone()
+                };
                 Toggle::new(format!("studio-tag-{index}"))
-                    .label(tag.clone())
+                    .label(display)
+                    .tooltip(tip)
                     .max_w(relative(1.))
                     .checked(selected.iter().any(|value| value.eq_ignore_ascii_case(tag)))
             }))
@@ -928,17 +1551,66 @@ impl AppView {
                     }
                 }
             }));
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
+
+        let custom_row = studio_row()
+            .child(
+                div().min_w_0().flex_1().child(
+                    Input::new(&self.studio_ui.custom_tag_input)
+                        .aria_label(pick(lang, "添加自定义标签", "Add custom tag"))
+                        .w_full()
+                        .h(px(studio_control_height())),
+                ),
+            )
+            .child(
+                Button::new("studio-add-custom-tag")
+                    .outline()
+                    .tab_stop(true)
+                    .label(pick(lang, "添加标签", "Add tag"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.add_custom_studio_tag(window, cx);
+                    })),
+            );
+
+        GroupBox::new()
+            .outline()
+            .title(pick(lang, "发布标签", "Workshop Tags"))
+            .footer(pick(
+                lang,
+                "界面显示中文，保存与发布时自动写入 Steam 英文原值。",
+                "Localized in UI; saved and published as Steam canonical values.",
+            ))
             .child(
                 div()
-                    .text_size(px(typography.helper()))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(pick(lang, "候选标签（点击加入或移除，自定义标签保留）", "Suggested tags (toggle; custom tags are kept)")),
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(selected_section)
+                    .child(Separator::horizontal())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_size(px(typography.helper()))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(pick(lang, "候选标签", "Suggested tags")),
+                            )
+                            .child(group),
+                    )
+                    .child(
+                        studio_field(
+                            pick(
+                                lang,
+                                "添加自定义标签（支持输入中文或英文，回车添加）",
+                                "Custom tag (Enter to add)",
+                            ),
+                            cx,
+                        )
+                        .child(custom_row),
+                    ),
             )
-            .child(group)
     }
 
     fn studio_media_editor(&self, draft: &ModDraft, cx: &mut Context<Self>) -> Div {
@@ -950,71 +1622,100 @@ impl AppView {
             .clone()
             .unwrap_or_else(|| draft.attachments.clone());
         let media = mod_studio::describe_media_paths(&attachments);
-        let mut list = div().flex().flex_col().gap_1();
-        for (index, item) in media.iter().enumerate() {
-            let bad = item.problem.is_some();
-            let meta = if item.is_preview {
-                format!(
-                    "{} · {} KB{}",
-                    pick(lang, "附加预览图片", "Additional preview image"),
-                    item.bytes / 1024,
-                    item.problem.as_ref().map(|problem| format!(" · {problem}")).unwrap_or_default()
+        let preview_count = media
+            .iter()
+            .filter(|item| item.is_preview && item.problem.is_none())
+            .count();
+
+        let grid = if media.is_empty() {
+            Empty::new()
+                .header(
+                    EmptyHeader::new().description(EmptyDescription::new().child(pick(
+                        lang,
+                        "尚未添加媒体文件。",
+                        "No media files yet.",
+                    ))),
                 )
-            } else {
-                format!(
-                    "{} · {} KB{}",
-                    pick(lang, "附加文件", "Additional file"),
-                    item.bytes / 1024,
-                    item.problem.as_ref().map(|problem| format!(" · {problem}")).unwrap_or_default()
-                )
-            };
-            let file_name = item.file_name.clone();
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(typography.body()))
-                                    .text_color(if bad { cx.theme().danger } else { cx.theme().foreground })
-                                    .child(file_name),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(typography.helper()))
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(meta),
-                            ),
-                    )
-                    .child(
-                        Button::new(format!("studio-media-remove-{index}"))
-                            .ghost()
-                            .h(px(studio_control_height()))
-                            .tab_stop(true)
-                            .label(pick(lang, "移除", "Remove"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.remove_studio_media(index, cx)
-                            })),
-                    ),
-            );
-        }
-        let preview_count = media.iter().filter(|item| item.is_preview && item.problem.is_none()).count();
-        if media.is_empty() {
-            list = list.child(
-                div()
-                    .text_size(px(typography.helper()))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(pick(lang, "尚未添加媒体文件。", "No media files yet.")),
-            );
-        }
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(media.iter().enumerate().map(|(index, item)| {
+                    let bad = item.problem.is_some();
+                    let path = attachments.get(index).cloned();
+                    let meta = if item.is_preview {
+                        format!("{} KB", item.bytes / 1024)
+                    } else {
+                        format!("{} · {} KB", pick(lang, "附件", "File"), item.bytes / 1024)
+                    };
+                    div()
+                        .w(px(152.0))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .p_2()
+                        .rounded_md()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(if bad {
+                            cx.theme().danger
+                        } else {
+                            cx.theme().border
+                        })
+                        .child(studio_thumbnail(
+                            if item.is_preview { path } else { None },
+                            134.0,
+                            80.0,
+                            true,
+                            "\u{e8a5}",
+                            false,
+                        ))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(typography.helper()))
+                                .text_color(if bad {
+                                    cx.theme().danger
+                                } else {
+                                    cx.theme().foreground
+                                })
+                                .child(item.file_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(typography.helper()))
+                                        .text_color(if bad {
+                                            cx.theme().danger
+                                        } else {
+                                            cx.theme().muted_foreground
+                                        })
+                                        .child(item.problem.clone().unwrap_or(meta)),
+                                )
+                                .child(
+                                    Button::new(format!("studio-media-remove-{index}"))
+                                        .ghost()
+                                        .xsmall()
+                                        .tab_stop(true)
+                                        .icon(Icon::new(IconName::Close))
+                                        .accessibility_label(pick(lang, "移除", "Remove"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.remove_studio_media(index, cx)
+                                        })),
+                                ),
+                        )
+                }))
+                .into_any_element()
+        };
+
         div()
             .flex()
             .flex_col()
@@ -1023,18 +1724,13 @@ impl AppView {
                 studio_row()
                     .items_center()
                     .child(
-                        studio_field(pick(lang, "媒体与预览", "Media and previews"), cx)
-                            .flex_shrink_0()
-                            .child(
-                                Button::new("studio-media-pick")
-                                    .secondary()
-                                    .h(px(studio_control_height()))
-                                    .tab_stop(true)
-                                    .label(pick(lang, "添加媒体文件", "Add media files"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.pick_studio_media(window, cx)
-                                    })),
-                            ),
+                        Button::new("studio-media-pick")
+                            .outline()
+                            .tab_stop(true)
+                            .label(pick(lang, "添加媒体文件", "Add media files"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.pick_studio_media(window, cx)
+                            })),
                     )
                     .child(
                         div()
@@ -1045,14 +1741,14 @@ impl AppView {
                                 "{} {}/8",
                                 pick(
                                     lang,
-                                    "PNG/JPG/GIF 会作为附加预览（每张小于 1 MB 且非空）；其他文件仅随草稿保留。当前预览：",
-                                    "PNG/JPG/GIF become extra previews (each non-empty and under 1 MB); other files stay draft-only. Current previews:",
+                                    "PNG/JPG/GIF 会作为附加预览（每张小于 1 MB）；当前有效预览：",
+                                    "PNG/JPG/GIF become extra previews (under 1 MB each); valid:",
                                 ),
                                 preview_count.min(8)
                             )),
                     ),
             )
-            .child(list)
+            .child(grid)
     }
 }
 

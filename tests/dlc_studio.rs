@@ -1,7 +1,10 @@
 use pdxnext_rust::contracts::{
     Capabilities, ErrorKind, GameInstallation, ModLocalization, SupportLevel,
 };
-use pdxnext_rust::dlc::{apply_patch, patch_status, restore_patch, scan_dlc, set_dlc_enabled};
+use pdxnext_rust::dlc::{
+    apply_patch, apply_patch_confirmed, patch_status, restore_patch, scan_dlc, set_dlc_enabled,
+    DlcPatchState,
+};
 use pdxnext_rust::mod_studio::{
     bind_workshop_id, create_draft, descriptor_family, list_drafts, load_draft, package_draft,
     preview_publish, publish_draft, save_draft, CreateModDraftRequest, ModDescriptorFamily,
@@ -406,7 +409,7 @@ fn manifest_depot_marks_content_installed_but_unknown_ownership_stays_none() {
 }
 
 #[test]
-fn patch_status_is_read_only_and_patch_writes_are_explicitly_unsupported() {
+fn patch_applies_with_confirmation_and_restores_the_exact_original_bytes() {
     let temp = TempDir::new();
     let install = temp.path().join("install");
     let mods = temp.path().join("mod");
@@ -417,9 +420,8 @@ fn patch_status_is_read_only_and_patch_writes_are_explicitly_unsupported() {
     let api = install.join("steam_api64.dll");
     let backup = install.join("steam_api64_o.dll");
     let ini = install.join("cream_api.ini");
-    fs::write(&api, b"patched-loader-bytes").unwrap();
-    fs::write(&backup, b"original-steam-bytes").unwrap();
-    fs::write(&ini, "; PdxNext 自动生成\n[dlc]\n2071470=1\n").unwrap();
+    let original = b"original-steam-bytes-for-current-game";
+    fs::write(&api, original).unwrap();
     let game = make_game(
         "victoria3",
         "1.1",
@@ -431,30 +433,96 @@ fn patch_status_is_read_only_and_patch_writes_are_explicitly_unsupported() {
     );
     let status = patch_status(&game);
     assert!(status.supported);
-    assert!(status.loader_present);
-    assert!(status.backup_present);
-    assert!(status.configured);
-    assert!(status.patched_files.contains(&api));
-    assert!(status.patched_files.contains(&ini));
-    assert_eq!(status.backups, vec![backup.clone()]);
-    assert!(status.note.contains("只读"));
-
-    let api_before = fs::read(&api).unwrap();
-    let backup_before = fs::read(&backup).unwrap();
-    let ini_before = fs::read(&ini).unwrap();
-    assert_eq!(apply_patch(&game).unwrap_err().kind, ErrorKind::Unsupported);
+    assert_eq!(status.state, DlcPatchState::UnverifiedVersion);
+    assert!(!status.loader_present);
+    assert!(!status.backup_present);
+    assert_eq!(apply_patch(&game).unwrap_err().kind, ErrorKind::Conflict);
     assert_eq!(
-        restore_patch(&game).unwrap_err().kind,
-        ErrorKind::Unsupported
+        fs::read(&api).unwrap(),
+        original,
+        "unconfirmed apply writes nothing"
     );
-    assert_eq!(fs::read(&api).unwrap(), api_before);
-    assert_eq!(fs::read(&backup).unwrap(), backup_before);
-    assert_eq!(fs::read(&ini).unwrap(), ini_before);
+
+    let applied = apply_patch_confirmed(&game).expect("confirmed apply");
+    assert_eq!(applied.state, DlcPatchState::Patched);
+    assert!(applied.loader_present);
+    assert!(applied.backup_present);
+    assert!(applied.configured);
+    assert!(applied.can_revert);
+    assert!(applied.patched_files.contains(&api));
+    assert!(applied.patched_files.contains(&ini));
+    assert_eq!(applied.backups, vec![backup.clone()]);
+    assert_eq!(fs::read(&backup).unwrap(), original);
+    let configured = fs::read_to_string(&ini).unwrap();
+    assert!(configured.starts_with("; PdxNext"));
+    assert!(configured.contains("appid = 529340"));
+    assert!(configured.contains("4314660 = Victoria 3: State and Revolution - Immersion Pack"));
+
+    let again = apply_patch_confirmed(&game).expect("idempotent re-apply");
+    assert_eq!(again.state, DlcPatchState::Patched);
+    assert_eq!(fs::read(&backup).unwrap(), original);
+
+    let restored = restore_patch(&game).expect("restore");
+    assert_eq!(restored.state, DlcPatchState::UnverifiedVersion);
+    assert_eq!(fs::read(&api).unwrap(), original);
+    assert!(!backup.exists());
+    assert!(!ini.exists());
 
     let empty_install = temp.path().join("empty-install");
     fs::create_dir_all(&empty_install).unwrap();
     let mut empty_game = game.clone();
     empty_game.install_root = empty_install;
+    empty_game.exe_path = empty_game.install_root.join("game.exe");
+    let empty_status = patch_status(&empty_game);
+    assert!(!empty_status.supported);
+    assert!(empty_status.patched_files.is_empty());
+}
+
+#[test]
+fn patch_never_replaces_a_third_party_loader_backup_or_unmarked_config() {
+    let temp = TempDir::new();
+    let install = temp.path().join("install");
+    fs::create_dir_all(&install).unwrap();
+    let api = install.join("steam_api64.dll");
+    let backup = install.join("steam_api64_o.dll");
+    let ini = install.join("cream_api.ini");
+    fs::write(&api, b"third-party-loader").unwrap();
+    fs::write(&backup, b"third-party-backup").unwrap();
+    fs::write(&ini, b"; user config\n[steam]\nappid = 1\n").unwrap();
+    let game = make_game(
+        "victoria3",
+        "1.1",
+        &install,
+        &temp.path().join("mod"),
+        &install.join("dlc"),
+        &temp.path().join("user"),
+        Some(529340),
+    );
+    let status = patch_status(&game);
+    assert_eq!(status.state, DlcPatchState::PatchedOther);
+    assert!(!status.can_apply);
+    assert_eq!(
+        apply_patch_confirmed(&game).unwrap_err().kind,
+        ErrorKind::Conflict
+    );
+    assert_eq!(fs::read(&api).unwrap(), b"third-party-loader");
+    assert_eq!(fs::read(&backup).unwrap(), b"third-party-backup");
+    assert_eq!(
+        fs::read(&ini).unwrap(),
+        b"; user config\n[steam]\nappid = 1\n"
+    );
+    assert_eq!(restore_patch(&game).unwrap_err().kind, ErrorKind::Conflict);
+    assert_eq!(fs::read(&backup).unwrap(), b"third-party-backup");
+    assert_eq!(
+        fs::read(&ini).unwrap(),
+        b"; user config\n[steam]\nappid = 1\n"
+    );
+
+    let empty_install = temp.path().join("empty-install");
+    fs::create_dir_all(&empty_install).unwrap();
+    let mut empty_game = game.clone();
+    empty_game.install_root = empty_install;
+    empty_game.exe_path = empty_game.install_root.join("game.exe");
     let empty_status = patch_status(&empty_game);
     assert!(!empty_status.supported);
     assert!(empty_status.patched_files.is_empty());
@@ -887,7 +955,11 @@ fn attachments_cannot_escape_the_draft_directory() {
     let mut sidecar: Value =
         serde_json::from_str(&fs::read_to_string(&sidecar_path).unwrap()).unwrap();
     sidecar["attachments"] = serde_json::json!([outside.to_string_lossy()]);
-    fs::write(&sidecar_path, serde_json::to_string_pretty(&sidecar).unwrap()).unwrap();
+    fs::write(
+        &sidecar_path,
+        serde_json::to_string_pretty(&sidecar).unwrap(),
+    )
+    .unwrap();
     let loaded = load_draft(&game, "safe_attachments").expect("load draft");
     assert!(
         loaded.attachments.is_empty(),

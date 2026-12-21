@@ -169,7 +169,7 @@ impl AppView {
         .detach();
         let achievement_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("搜索成就名称、描述或 API 名…")
+                .placeholder("搜索名称、描述或 API 名…")
         });
         let achievement_input_for_sub = achievement_input.clone();
         cx.subscribe_in(
@@ -324,6 +324,7 @@ impl AppView {
             library_selected_id: None,
             library_list_focus: cx.focus_handle(),
             library_scroll: UniformListScrollHandle::new(),
+            library_art: crate::ui::pages::library::GameArtCache::default(),
 
             sidebar_collapsed: sidebar_pref.unwrap_or(false),
             sidebar_anim_epoch: 0,
@@ -348,6 +349,8 @@ impl AppView {
             settings_category: crate::ui::pages::settings::SettingsSection::General,
             diagnostics_tab: DiagnosticsTab::Performance,
             studio_ui,
+            selects: crate::ui::shared::SelectRegistry::new(),
+            search_suggests: crate::ui::shared::SearchSuggestRegistry::new(),
         };
         if view.settings.startup_logging {
             let _ = crate::diagnostics::write_startup_marker(&view.data_root);

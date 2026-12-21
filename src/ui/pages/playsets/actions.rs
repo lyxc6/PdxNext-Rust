@@ -3,7 +3,6 @@
 //! Playset operations, sort preview, drag state and shared list metrics.
 
 use crate::ui::pages::shared_page::{segment_item, segmented_group};
-use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -43,12 +42,23 @@ impl AppView {
             return;
         };
         let service = crate::playsets::PlaySetService::new(&self.data_root);
-        let result = operation(&service, &game, &self.mods).and_then(|detail| {
-            if service.get_active_for_game(&game.id)?.is_some() {
-                service.sync_active(&game, &self.mods)?;
+        let cities = crate::mods::cities1::is_cities1(&game);
+        let result = (|| {
+            let before = if cities { service.get_active_for_game(&game.id)? } else { None };
+            let detail = operation(&service, &game, &self.mods)?;
+            if let Some(active) = service.get_active_for_game(&game.id)? {
+                // Activation writes CGSF itself. Only edits to the active set need a sync.
+                if !cities || before.is_some_and(|old| old.id == active.id && old.mods != active.mods) {
+                    if let Err(error) = service.sync_active(&game, &self.mods) {
+                        let _ = self.reload_playsets_sync();
+                        self.start_load_active(cx);
+                        return Err(AppError::new(error.kind.clone(), format!("{} {error}", pick(self.lang,
+                            "播放集已保存，写入游戏失败。", "Playset saved. Game write failed."))));
+                    }
+                }
             }
-            Ok(detail)
-        });
+            Ok::<_, AppError>(detail)
+        })();
         match result {
             Ok(detail) => {
                 let _ = self.reload_playsets_sync();
@@ -73,6 +83,119 @@ impl AppView {
         cx.notify();
     }
 
+    /// Reorder a mod immediately in memory and persist to the local playset
+    /// store, while debouncing the heavier game-config sync and reload so
+    /// rapid clicks or drags stay responsive.
+    pub(crate) fn reorder_playset_mod_optimistic(
+        &mut self,
+        set_id: String,
+        mod_id: String,
+        target_pos: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(game) = self.active_game() else {
+            self.notify_toast(
+                pick(self.lang, "当前没有活动游戏", "No active game"),
+                Tone::Red,
+                cx,
+            );
+            return;
+        };
+        let mut moved = false;
+        let mut is_active_set = false;
+        if let Some(set) = self.playsets.iter_mut().find(|set| set.id == set_id) {
+            is_active_set = set.active;
+            if let Some(current) = set
+                .mods
+                .iter()
+                .position(|item| item.mod_id.eq_ignore_ascii_case(&mod_id))
+            {
+                let clamped = target_pos.min(set.mods.len().saturating_sub(1));
+                if clamped != current {
+                    let item = set.mods.remove(current);
+                    set.mods.insert(clamped, item);
+                    for (idx, entry) in set.mods.iter_mut().enumerate() {
+                        entry.position = idx;
+                    }
+                    moved = true;
+                }
+            }
+        }
+        if !moved {
+            self.playset_page.drag_hover_target = None;
+            cx.notify();
+            return;
+        }
+        self.playset_page.drag_hover_target = None;
+        let service = crate::playsets::PlaySetService::new(&self.data_root);
+        match service.move_mod_to(&set_id, &mod_id, target_pos) {
+            Ok(saved) => {
+                if let Some(slot) = self.playsets.iter_mut().find(|set| set.id == set_id) {
+                    *slot = saved;
+                }
+                self.toast = Some(ToastState {
+                    message: pick(self.lang, "顺序已更新", "Order updated").to_string(),
+                    tone: Tone::Green,
+                });
+                if is_active_set {
+                    self.playset_page.sync_generation =
+                        self.playset_page.sync_generation.wrapping_add(1);
+                    let generation = self.playset_page.sync_generation;
+                    let data_root = self.data_root.clone();
+                    let mods = self.mods.clone();
+                    let game_clone = game.clone();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(250))
+                            .await;
+                        let should_sync = this
+                            .read_with(cx, |view, _| {
+                                view.playset_page.sync_generation == generation
+                            })
+                            .unwrap_or(false);
+                        if !should_sync {
+                            return;
+                        }
+                        let sync_result = cx
+                            .background_executor()
+                            .spawn(async move {
+                                let svc = crate::playsets::PlaySetService::new(&data_root);
+                                svc.sync_active(&game_clone, &mods)
+                            })
+                            .await;
+                        let _ = this.update(cx, |view, cx| {
+                            if let Err(error) = sync_result {
+                                view.toast = Some(ToastState {
+                                    message: format!(
+                                        "{} {error}",
+                                        pick(
+                                            view.lang,
+                                            "播放集已保存，写入游戏失败。",
+                                            "Playset saved. Game write failed.",
+                                        )
+                                    ),
+                                    tone: Tone::Red,
+                                });
+                            } else {
+                                view.start_load_active(cx);
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+            }
+            Err(error) => {
+                let _ = self.reload_playsets_sync();
+                self.toast = Some(ToastState {
+                    message: error.to_string(),
+                    tone: Tone::Red,
+                });
+            }
+        }
+        cx.notify();
+    }
+
     /// Save the mods the game's load file actually enables, in their load
     /// order, as a new local playset. The game config and the official
     /// launcher database are only read.
@@ -85,26 +208,24 @@ impl AppView {
             );
             return;
         };
-        let Some(snapshot) = self.snapshot.clone() else {
-            self.notify_toast(
-                pick(self.lang, "加载配置尚未读取", "The load configuration is not loaded yet"),
-                Tone::Gold,
-                cx,
-            );
+        let cities = crate::mods::cities1::is_cities1(&game);
+        let plan = if cities {
+            if self.config_read_only() || !matches!(self.load_state, crate::ui::shell::LoadState::Ready) {
+                self.notify_toast(pick(self.lang, "插件状态不可用，请重新读取", "Reload plugin states first"), Tone::Gold, cx);
+                return;
+            }
+            super::layout::cities_plan(&self.mods)
+        } else if let Some(snapshot) = &self.snapshot {
+            snapshot.rows.iter().filter(|row| row.enabled).enumerate()
+                .map(|(position, row)| PlaySetMod { mod_id: row.id.as_str().to_string(), enabled: true, position })
+                .collect()
+        } else {
+            self.notify_toast(pick(self.lang, "加载配置尚未读取", "Load configuration unavailable"), Tone::Gold, cx);
             return;
         };
-        let ordered: Vec<String> = snapshot
-            .rows
-            .iter()
-            .filter(|row| row.enabled)
-            .map(|row| row.id.as_str().to_string())
-            .collect();
-        if ordered.is_empty() {
-            self.notify_toast(
-                pick(self.lang, "当前加载配置没有启用的 Mod", "The load order has no enabled mods"),
-                Tone::Gold,
-                cx,
-            );
+        if plan.is_empty() {
+            self.notify_toast(if cities { pick(self.lang, "没有可保存的插件", "No plugins to save") }
+                else { pick(self.lang, "当前加载配置没有启用的 Mod", "No enabled mods") }, Tone::Gold, cx);
             return;
         }
         let service = crate::playsets::PlaySetService::new(&self.data_root);
@@ -112,34 +233,25 @@ impl AppView {
             .list_for_game(&game.id)
             .map(|sets| sets.into_iter().map(|set| set.name).collect())
             .unwrap_or_default();
-        let base = pick(self.lang, "当前加载配置", "Loaded configuration");
+        let base = if cities { pick(self.lang, "当前插件状态", "Current plugin states") } else { pick(self.lang, "当前加载配置", "Loaded configuration") };
         let mut name = base.to_string();
         let mut suffix = 2;
         while existing.iter().any(|known| known.eq_ignore_ascii_case(&name)) {
             name = format!("{base} ({suffix})");
             suffix += 1;
         }
-        let created = service.create(&game.id, &name).and_then(|set| {
-            let id = set.id.clone();
-            match service.add_mods(&id, &ordered) {
-                Ok(saved) => Ok(saved),
-                Err(error) => {
-                    let _ = service.delete(&id);
-                    Err(error)
-                }
-            }
-        });
+        let created = service.create_from_plan(&game.id, &name, plan);
         match created {
             Ok(saved) => {
                 self.selected_playset_id = Some(saved.id.clone());
                 self.playset_action = PlaysetAction::Create;
                 let _ = self.reload_playsets_sync();
                 self.notify_toast(
-                    pick(
+                    if cities { pick(self.lang, "已保存插件启停状态", "Saved plugin states") } else { pick(
                         self.lang,
                         "已把当前加载配置另存为播放集",
                         "Saved the current load order as a playset",
-                    ),
+                    ) },
                     Tone::Green,
                     cx,
                 );
@@ -622,7 +734,7 @@ impl AppView {
                     return;
                 }
                 service
-                    .import(PathBuf::from(&draft).as_path(), &self.mods, None)
+                    .import_for_game(PathBuf::from(&draft).as_path(), &self.mods, &game.id)
                     .map(|imported| {
                         self.selected_playset_id = Some(imported.play_set_id.clone());
                         (
@@ -645,6 +757,7 @@ impl AppView {
         };
         match result {
             Ok((lang_now, message_zh, message_en)) => {
+                self.playset_page.action_open = false;
                 self.playset_draft.clear();
                 self.playset_action = PlaysetAction::Create;
                 self.playset_input
@@ -663,132 +776,5 @@ impl AppView {
         }
     }
 
-
-    /// Builds the "可添加的 Mod" candidate list.
-    ///
-    /// The list is rendered in two mutually exclusive places (the dedicated
-    /// left pane in `two_column` layout and the inline card in the default
-    /// layout), so it is produced on demand from the same source data instead
-    /// of being shared as a single element value.
-    pub(crate) fn playset_candidate_rows(
-        &self,
-        cx: &Context<Self>,
-        candidates: Vec<ModEntry>,
-        ps_id: String,
-    ) -> AnyElement {
-        let lang = self.lang;
-        if candidates.is_empty() {
-            return div()
-                .py_5()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(muted(pick(
-                    lang,
-                    "没有匹配的候选 Mod",
-                    "No matching candidate mods",
-                )))
-                .into_any_element();
-        }
-        let count = candidates.len();
-        let metrics = playset_list_metrics();
-        let typography = theme::typography();
-        let table_size = typography.table();
-        let helper_size = typography.helper();
-        let ui_font = typography.font_family.clone();
-        let viewport = playset_viewport_height(metrics.row_height, 2.0, 9.0, count as f32);
-        uniform_list(
-            "playset-available-mods",
-            count,
-            cx.processor(move |_this, range: Range<usize>, _, cx| {
-                range
-                    .filter_map(|index| candidates.get(index).map(|entry| (index, entry.clone())))
-                    .map(|(index, entry)| {
-                        let ps_id_add = ps_id.clone();
-                        let mod_id_add = entry.id.clone();
-                        let meta_text = ellipsize(
-                            &format!(
-                                "v{} · {} {}",
-                                entry.version,
-                                pick(lang, "支持", "for"),
-                                entry.supported_version
-                            ),
-                            if metrics.two_line { 30 } else { 18 },
-                        );
-                        let display_name = ellipsize(
-                            &entry.name,
-                            if metrics.two_line { 36 } else { 24 },
-                        );
-                        let primary_text = if metrics.two_line {
-                            display_name.clone()
-                        } else {
-                            ellipsize(&format!("{display_name} · {meta_text}"), 42)
-                        };
-                        div()
-                            .id(("ps-available-row", index))
-                            .w_full()
-                            .h(px(metrics.row_height))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .border_b_1()
-                            .border_color(gpui::rgb(theme::BORDER_SOFT()))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .overflow_hidden()
-                                    .gap_1()
-                                    .child(div().overflow_hidden().child(
-                                        playset_typography_label(
-                                            primary_text,
-                                            table_size,
-                                            &ui_font,
-                                            theme::TEXT(),
-                                            true,
-                                        ),
-                                    ))
-                                    .when(metrics.two_line, |this| {
-                                        this.child(div().overflow_hidden().child(
-                                            playset_typography_label(
-                                                meta_text,
-                                                helper_size,
-                                                &ui_font,
-                                                theme::MUTED(),
-                                                false,
-                                            ),
-                                        ))
-                                    }),
-                            )
-                            .child(playset_text_button(
-                                ("ps-add-mod", index),
-                                pick(lang, "添加", "Add"),
-                                pick(lang, "添加此 Mod 到播放集", "Add this mod to the playset"),
-                                PlaysetButtonTone::Secondary,
-                                cx.listener(move |this, _, _, cx| {
-                                    let id = ps_id_add.clone();
-                                    let mod_id = mod_id_add.clone();
-                                    this.apply_playset_op(
-                                        cx,
-                                        move |service, _, _| {
-                                            service.add_mod(&id, &mod_id)?;
-                                            Ok(String::new())
-                                        },
-                                        "已添加到播放集",
-                                        "Added to playset",
-                                    );
-                                }),
-                            ))
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .w_full()
-        .h(px(viewport))
-        .into_any_element()
-    }
 
 }

@@ -57,30 +57,6 @@ impl AppView {
     }
 
 
-    pub(crate) fn move_library_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let games = self.filtered_games();
-        if games.is_empty() {
-            return;
-        }
-        let current = self
-            .library_selected_id
-            .as_ref()
-            .and_then(|id| games.iter().position(|game| &game.id == id))
-            .unwrap_or(0);
-        let next = if delta > 0 {
-            (current + 1).min(games.len() - 1)
-        } else if current == 0 {
-            games.len() - 1
-        } else {
-            current - 1
-        };
-        self.library_selected_id = Some(games[next].id.clone());
-        self.library_scroll
-            .scroll_to_item(next, ScrollStrategy::Nearest);
-        cx.notify();
-    }
-
-
     pub(crate) fn set_library_selection(&mut self, id: String, cx: &mut Context<Self>) {
         self.library_selected_id = Some(id);
         cx.notify();

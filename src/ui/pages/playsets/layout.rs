@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::contracts::{ModEntry, ModSource, PlaySet, PlaySetMod};
 use gpui_kit::*;
-use crate::ui::shared::Lang;
+use crate::ui::shared::{Lang, pick};
 
 pub(crate) const SPLIT_MIN_RATIO: f32 = 0.32;
 pub(crate) const SPLIT_MAX_RATIO: f32 = 0.68;
@@ -60,7 +60,6 @@ pub(crate) fn section_cap_for(
 /// move listener does not need to re-measure during the gesture.
 #[derive(Clone, Debug)]
 pub(crate) struct PlaysetSplitDrag {
-    pub(crate) total_width: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -94,6 +93,7 @@ impl PlaysetLayoutMode {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn toggle(self) -> Self {
         match self {
             Self::Single => Self::TwoColumn,
@@ -136,12 +136,76 @@ pub(crate) struct PlaysetPageState {
     /// Narrow windows hide the toolbar search behind an icon; this remembers
     /// whether the user unfolded it. Reset when leaving the page.
     pub(crate) search_open: bool,
+    /// Active drag-reorder drop indicator: `(target_position, insert_after)`.
+    pub(crate) drag_hover_target: Option<(usize, bool)>,
+    /// Monotonic counter used to debounce game-config sync after rapid reorders.
+    pub(crate) sync_generation: u64,
+    /// Inline row-order editor target mod id (1-based position input).
+    pub(crate) order_edit_mod_id: Option<String>,
+    /// Lazy-initialized input state shared by inline row-order editing.
+    pub(crate) order_edit_input: Option<Entity<gpui_kit::component::input::InputState>>,
+    /// Filter applied to candidate mods in both the Add Mods subpage and the
+    /// left pane of two-column mode.
+    pub(crate) candidate_filter: CandidateFilter,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PlaysetRowSide {
-    Left,
-    Right,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CandidateFilter {
+    #[default]
+    All,
+    Local,
+    Workshop,
+    Compatible,
+    Selected,
+}
+
+impl CandidateFilter {
+    pub(crate) fn label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (Self::All, Lang::Zh) => "全部",
+            (Self::All, Lang::En) => "All",
+            (Self::Local, Lang::Zh) => "本地",
+            (Self::Local, Lang::En) => "Local",
+            (Self::Workshop, Lang::Zh) => "工坊",
+            (Self::Workshop, Lang::En) => "Workshop",
+            (Self::Compatible, Lang::Zh) => "兼容",
+            (Self::Compatible, Lang::En) => "Compatible",
+            (Self::Selected, Lang::Zh) => "已选",
+            (Self::Selected, Lang::En) => "Selected",
+        }
+    }
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Local => "local",
+            Self::Workshop => "workshop",
+            Self::Compatible => "compatible",
+            Self::Selected => "selected",
+        }
+    }
+
+    pub(crate) fn matches_entry(
+        self,
+        entry: &ModEntry,
+        game_version: &str,
+        checked: bool,
+    ) -> bool {
+        match self {
+            Self::All => true,
+            Self::Local => entry.source == ModSource::Local,
+            Self::Workshop => {
+                entry.source == ModSource::Workshop && pdx_source_id(&entry.id).is_none()
+            }
+            Self::Compatible => {
+                !crate::ui::pages::mod_library::helpers::mod_supported_mismatch(
+                    &entry.supported_version,
+                    game_version,
+                )
+            }
+            Self::Selected => checked,
+        }
+    }
 }
 
 impl PlaysetPageState {
@@ -170,13 +234,9 @@ impl PlaysetPageState {
         self.split_drag_origin_x = 0.0;
         self.split_drag_start_ratio = SPLIT_DEFAULT_RATIO;
         self.split_drag_total_width = 0.0;
-    }
-
-    pub(crate) fn reset_all(&mut self) {
-        self.reset_for_playset();
-        self.search_open = false;
-        self.history.clear();
-        self.history_error = None;
+        self.drag_hover_target = None;
+        self.order_edit_mod_id = None;
+        self.candidate_filter = CandidateFilter::All;
     }
 
     pub(crate) fn enter_add_mods(&mut self) {
@@ -195,6 +255,7 @@ impl PlaysetPageState {
         self.pending_add.clear();
     }
 
+    #[cfg(test)]
     pub(crate) fn toggle_layout(&mut self) -> PlaysetLayoutMode {
         self.layout_pref = self.layout_pref.toggle();
         self.layout_pref
@@ -205,25 +266,6 @@ impl PlaysetPageState {
         self.split_ratio
     }
 
-    pub(crate) fn toggle_pending_add(&mut self, mod_id: &str) {
-        let key = mod_id.to_ascii_lowercase();
-        if let Some(existing) = self
-            .pending_add
-            .iter()
-            .find(|candidate| candidate.to_ascii_lowercase() == key)
-            .cloned()
-        {
-            self.pending_add.remove(&existing);
-        } else {
-            self.pending_add.insert(mod_id.to_string());
-        }
-    }
-
-    pub(crate) fn pending_add_ids(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.pending_add.iter().cloned().collect();
-        ids.sort_by_key(|id| id.to_ascii_lowercase());
-        ids
-    }
 }
 
 pub(crate) fn clamp_split_ratio(ratio: f32) -> f32 {
@@ -264,6 +306,7 @@ pub(crate) fn split_pane_widths(total_width: f32, ratio: f32) -> (f32, f32) {
 }
 
 /// Ratio matching a divider drag at `pointer_x` within `total_width`.
+#[cfg(test)]
 pub(crate) fn split_ratio_at_pointer(total_width: f32, pointer_x: f32) -> f32 {
     if !total_width.is_finite() || total_width <= 0.0 || !pointer_x.is_finite() {
         return SPLIT_DEFAULT_RATIO;
@@ -288,10 +331,6 @@ pub(crate) fn split_ratio_after_drag(
     }
     clamp_split_ratio(start_ratio + pointer_delta_x / total_width)
 }
-pub(crate) fn default_playset_layout_hint() -> &'static str {
-    "single"
-}
-
 /// Strict disjoint partition of the local library for the two-column view.
 /// The right side keeps an entry when the playset contains it even if the
 /// entry is disabled; the left side only has entries absent from the playset.
@@ -500,6 +539,60 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
     }
 }
 
+pub(crate) fn cities_meta(entry: &ModEntry, lang: Lang) -> String {
+    let kind = if cities_required(entry) {
+        pick(lang, "必需前置", "Required")
+    } else if !cities_plugin(entry) {
+        pick(lang, "非插件", "Non-plugin")
+    } else if entry.tags.iter().any(|tag| tag == "asset") {
+        pick(lang, "插件及资产", "Plugin + assets")
+    } else {
+        pick(lang, "插件", "Plugin")
+    };
+    format!("{} · {} · {}", kind, if entry.enabled {
+        pick(lang, "游戏中已启用", "On in game")
+    } else {
+        pick(lang, "游戏中已停用", "Off in game")
+    }, row_size(Some(entry)))
+}
+
+pub(crate) fn cities_plugin(entry: &ModEntry) -> bool {
+    entry.tags.iter().any(|tag| tag == "plugin")
+}
+
+pub(crate) fn cities_required(entry: &ModEntry) -> bool {
+    entry.tags.iter().any(|tag| tag == "required")
+}
+
+pub(crate) fn can_add(entry: &ModEntry) -> bool {
+    !crate::mods::cities1::is_supported_id(&entry.game_id) || cities_plugin(entry)
+}
+
+// Unlisted plugins keep their previous state, so a snapshot needs off entries too.
+pub(crate) fn cities_plan(library: &[ModEntry]) -> Vec<PlaySetMod> {
+    library.iter()
+        .filter(|entry| crate::mods::cities1::is_supported_id(&entry.game_id) && cities_plugin(entry))
+        .enumerate()
+        .map(|(position, entry)| PlaySetMod {
+            mod_id: entry.id.clone(),
+            enabled: entry.enabled || cities_required(entry),
+            position,
+        })
+        .collect()
+}
+
+pub(crate) fn cities_bulk(set: &mut PlaySet, library: &[ModEntry], enabled: bool) {
+    let index: HashMap<_, _> = library.iter()
+        .filter(|entry| cities_plugin(entry))
+        .map(|entry| (entry.id.to_ascii_lowercase(), entry))
+        .collect();
+    for item in &mut set.mods {
+        if let Some(entry) = index.get(&item.mod_id.to_ascii_lowercase()) {
+            item.enabled = enabled || cities_required(entry);
+        }
+    }
+}
+
 pub(crate) fn filter_candidates<'a>(
     library: &'a [ModEntry],
     set: &PlaySet,
@@ -508,6 +601,7 @@ pub(crate) fn filter_candidates<'a>(
 ) -> Vec<&'a ModEntry> {
     let (left, _) = partition_library(library, set);
     left.into_iter()
+        .filter(|entry| can_add(entry))
         .filter(|entry| matches_query(entry, query, translations.get(&entry.name).map(String::as_str)))
         .collect()
 }
@@ -537,6 +631,44 @@ pub(crate) fn playset_empty_hint(two_column: bool, lang: Lang) -> &'static str {
         (true, Lang::Zh) => "使用“添加模组”，或在双列视图从左侧添加。",
         (true, Lang::En) => "Use Add mods, or add from the left pane in two-column view.",
     }
+}
+
+pub(crate) fn parse_order_input(raw: &str, total: usize) -> Option<usize> {
+    if total == 0 {
+        return None;
+    }
+    let parsed = raw.trim().parse::<usize>().ok()?;
+    Some(parsed.clamp(1, total) - 1)
+}
+
+pub(crate) fn stable_row_key(mod_id: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in mod_id.as_bytes() {
+        hash ^= u64::from(byte.to_ascii_lowercase());
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Computes the final zero-based index for `remove(source_pos)` followed by
+/// `insert(result, item)` when dropping onto `target_pos` (above or below its
+/// midpoint).
+pub(crate) fn compute_reorder_target(
+    source_pos: usize,
+    target_pos: usize,
+    insert_after: bool,
+    len: usize,
+) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let raw_insert = target_pos + usize::from(insert_after);
+    let adjusted = if source_pos < raw_insert {
+        raw_insert.saturating_sub(1)
+    } else {
+        raw_insert
+    };
+    adjusted.min(len - 1)
 }
 
 #[cfg(test)]
@@ -584,6 +716,26 @@ mod playset_layout_tests {
             disabled_dlcs: Vec::new(),
             updated_at: String::new(),
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn cities1_snapshot_and_bulk_preserve_off_and_required_plugins() {
+        let mut library = vec![entry("a", "Asset", true), entry("p", "Plugin", false), entry("r", "Required", false)];
+        for row in &mut library { row.game_id = "cities_skylines".into(); }
+        library[0].tags = vec!["asset".into()];
+        library[1].tags = vec!["plugin".into(), "asset".into()];
+        library[2].tags = vec!["plugin".into(), "required".into()];
+        let mut set = playset(&[]);
+        set.game_id = "cities_skylines".into();
+        let candidates = filter_candidates(&library, &set, "", &HashMap::new());
+        assert_eq!(candidates, vec![&library[1], &library[2]]);
+        set.mods = cities_plan(&library);
+        assert_eq!(set.mods, playset(&[("p", false), ("r", true)]).mods);
+        cities_bulk(&mut set, &library, true);
+        assert!(set.mods.iter().all(|item| item.enabled));
+        cities_bulk(&mut set, &library, false);
+        assert_eq!(set.mods, cities_plan(&library));
+        assert!(filter_candidates(&library, &set, "", &HashMap::new()).is_empty());
     }
 
     #[::core::prelude::v1::test]
@@ -875,5 +1027,62 @@ mod playset_layout_tests {
             section_cap_for(640.0, f32::INFINITY, PlaysetSectionKind::Detail, 2.0),
             PLAYSET_DETAIL_MAX_HEIGHT
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn compute_reorder_target_handles_before_and_after_midpoint() {
+        // Dragging index 0 down: before row 2 -> lands at 1; after row 2 -> lands at 2.
+        assert_eq!(compute_reorder_target(0, 2, false, 4), 1);
+        assert_eq!(compute_reorder_target(0, 2, true, 4), 2);
+        // Dragging index 3 up: before row 1 -> lands at 1; after row 1 -> lands at 2.
+        assert_eq!(compute_reorder_target(3, 1, false, 4), 1);
+        assert_eq!(compute_reorder_target(3, 1, true, 4), 2);
+        // Dropping onto self stays in place.
+        assert_eq!(compute_reorder_target(1, 1, false, 4), 1);
+        assert_eq!(compute_reorder_target(1, 1, true, 4), 1);
+        // Bounds clamp safely.
+        assert_eq!(compute_reorder_target(0, 99, true, 4), 3);
+        assert_eq!(compute_reorder_target(0, 0, false, 0), 0);
+    }
+
+    #[::core::prelude::v1::test]
+    fn stable_row_key_is_case_insensitive_and_distinct() {
+        assert_eq!(stable_row_key("mod/Alpha.mod"), stable_row_key("MOD/alpha.MOD"));
+        assert_ne!(stable_row_key("mod/alpha.mod"), stable_row_key("mod/beta.mod"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn parse_order_input_clamps_to_playset_bounds() {
+        assert_eq!(parse_order_input("1", 5), Some(0));
+        assert_eq!(parse_order_input(" 3 ", 5), Some(2));
+        assert_eq!(parse_order_input("0", 5), Some(0));
+        assert_eq!(parse_order_input("99", 5), Some(4));
+        assert_eq!(parse_order_input("abc", 5), None);
+        assert_eq!(parse_order_input("1", 0), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn candidate_filter_matches_local_workshop_compatible_and_selected() {
+        let mut local = entry("local_a", "Local A", true);
+        local.source = ModSource::Local;
+        local.supported_version = "1.21.*".to_string();
+
+        let mut ws = entry("mod/ugc_1.mod", "WS A", true);
+        ws.source = ModSource::Workshop;
+        ws.supported_version = "1.18.*".to_string();
+
+        let mut pdx = entry("pdx:12345", "PDX A", true);
+        pdx.source = ModSource::Workshop;
+        pdx.supported_version = "1.21.*".to_string();
+
+        assert!(CandidateFilter::All.matches_entry(&local, "1.21.0", false));
+        assert!(CandidateFilter::Local.matches_entry(&local, "1.21.0", false));
+        assert!(!CandidateFilter::Local.matches_entry(&ws, "1.21.0", false));
+        assert!(CandidateFilter::Workshop.matches_entry(&ws, "1.21.0", false));
+        assert!(!CandidateFilter::Workshop.matches_entry(&pdx, "1.21.0", false));
+        assert!(CandidateFilter::Compatible.matches_entry(&local, "1.21.0", false));
+        assert!(!CandidateFilter::Compatible.matches_entry(&ws, "1.21.0", false));
+        assert!(CandidateFilter::Selected.matches_entry(&ws, "1.21.0", true));
+        assert!(!CandidateFilter::Selected.matches_entry(&ws, "1.21.0", false));
     }
 }

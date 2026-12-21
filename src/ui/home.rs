@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::contracts::{GameInstallation, SupportLevel};
+use crate::contracts::GameInstallation;
+#[cfg(test)]
+use crate::contracts::SupportLevel;
 use crate::store::Store;
 
 use super::shared::Lang;
@@ -252,7 +254,7 @@ fn json_string_value(value: &str) -> Option<String> {
 fn theme_dirs(game: &GameInstallation) -> Vec<PathBuf> {
     let root = game.install_root.clone();
     let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut push = |relative: &str, dirs: &mut Vec<PathBuf>| {
+    let push = |relative: &str, dirs: &mut Vec<PathBuf>| {
         let path = root.join(relative);
         if path.is_dir() && !dirs.contains(&path) {
             dirs.push(path);
@@ -271,40 +273,6 @@ fn theme_dirs(game: &GameInstallation) -> Vec<PathBuf> {
         }
     }
     dirs
-}
-
-/// Very small JSON reader: enough for the flat `theme-settings.json` shape
-/// without pulling in a parser dependency.
-fn json_string(source: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let start = source.find(&needle)? + needle.len();
-    let rest = &source[start..];
-    let colon = rest.find(':')? + 1;
-    let rest = rest[colon..].trim_start();
-    if !rest.starts_with('"') {
-        return None;
-    }
-    let body = &rest[1..];
-    let mut out = String::new();
-    let mut escaped = false;
-    for ch in body.chars() {
-        if escaped {
-            out.push(match ch {
-                'n' => '\n',
-                't' => '\t',
-                'r' => '\r',
-                other => other,
-            });
-            escaped = false;
-            continue;
-        }
-        match ch {
-            '\\' => escaped = true,
-            '"' => return Some(out),
-            other => out.push(other),
-        }
-    }
-    None
 }
 
 /// Parse `#rgb`, `#rrggbb`, `#rrggbbaa` into packed RGBA.
@@ -893,6 +861,7 @@ pub(crate) fn home_theme(game: &GameInstallation) -> HomeTheme {
 /// Callers use this to distinguish "still loading" from "resolved with no
 /// artwork", so a pending switch can keep the previous artwork on screen
 /// instead of blinking to the plain stage colour.
+#[cfg(test)]
 pub(crate) fn home_theme_ready(game: &GameInstallation) -> bool {
     cached_theme(&theme_key(game)).is_some()
 }
@@ -1056,6 +1025,7 @@ fn local_default_theme(game: &GameInstallation) -> HomeTheme {
     theme
 }
 
+#[cfg(test)]
 pub(crate) fn home_default_background(game: &GameInstallation) -> Option<PathBuf> {
     local_default_theme(game).background
 }
@@ -1760,21 +1730,6 @@ fn accent_for(game: &GameInstallation, theme: &HomeTheme) -> u32 {
     }
 }
 
-/// Official or local launcher background art for the active game.
-pub(crate) fn home_background(game: &GameInstallation) -> Option<PathBuf> {
-    home_theme(game).background
-}
-
-/// Official wordmark for the active game, when the installation ships one.
-pub(crate) fn home_logo(game: &GameInstallation) -> Option<PathBuf> {
-    home_theme(game).logo
-}
-
-/// Themed button artwork, if the game provides it.
-pub(crate) fn home_button_art(game: &GameInstallation) -> Option<PathBuf> {
-    home_theme(game).button_art
-}
-
 /// Victoria-style serif face for official themed titles and buttons.
 pub(crate) fn home_display_font(game: &GameInstallation) -> &'static str {
     match game.id.as_str() {
@@ -1829,21 +1784,6 @@ pub(crate) fn home_logo_aspect(game: &GameInstallation, theme: &HomeTheme, fallb
     explicit
 }
 
-/// Brand colour used behind themed button art, derived from installation
-/// assets rather than the shell's generic accent.
-pub(crate) fn home_button_surface(game: &GameInstallation, light: bool) -> u32 {
-    match game.id.as_str() {
-        "victoria3" => 0x4a1830ff,
-        "ck3" => 0x4a1d1bff,
-        "hoi4" => 0x26323dff,
-        "stellaris" => 0x142934ff,
-        "cities_skylines" => 0x12333dff,
-        "cities_skylines_2" => 0x162f4cff,
-        _ if light => 0x243045ff,
-        _ => 0x1b2430ff,
-    }
-}
-
 /// The cropped home stage geometry for a given window size. GPUI's `Cover`
 /// centers the image, so we render an oversized crop inside a clipped box to
 /// keep each game's visible subject in frame.
@@ -1878,11 +1818,6 @@ pub(crate) fn home_stage_image(
     )
 }
 
-/// True when the game's artwork needs a light scrim instead of a dark one.
-pub(crate) fn home_prefers_light_mist(game: &GameInstallation) -> bool {
-    home_theme(game).light_backdrop
-}
-
 /// Low-weight version line shown once on the Home page. Platform and support
 /// level live in the Game Library instead.
 pub(crate) fn home_version_line(lang: Lang, game: &GameInstallation) -> String {
@@ -1894,45 +1829,6 @@ pub(crate) fn home_version_line(lang: Lang, game: &GameInstallation) -> String {
         };
     }
     version.to_string()
-}
-
-/// Backwards-compatible alias used by the current Home renderer; returns only
-/// the low-weight version string.
-pub(crate) fn home_meta_line(lang: Lang, game: &GameInstallation) -> String {
-    home_version_line(lang, game)
-}
-
-/// Support level label, kept for the Game Library detail pane.
-pub(crate) fn home_support_label(lang: Lang, support: SupportLevel) -> &'static str {
-    match (lang, support) {
-        (Lang::Zh, SupportLevel::Full) => "完整支持",
-        (Lang::Zh, SupportLevel::LaunchOnly) => "仅启动",
-        (Lang::Zh, SupportLevel::Unsupported) => "未适配",
-        (Lang::En, SupportLevel::Full) => "Full support",
-        (Lang::En, SupportLevel::LaunchOnly) => "Launch only",
-        (Lang::En, SupportLevel::Unsupported) => "Unsupported",
-    }
-}
-
-/// Announcement artwork that ships with the game install, when present.
-///
-/// Paradox ships a news placeholder background with some games; it is real
-/// artwork from the install, so it can back the announcement row without
-/// inventing content.
-pub(crate) fn home_announcement_art(game: &GameInstallation) -> Option<PathBuf> {
-    let candidates: &[&str] = match game.id.as_str() {
-        "ck3" => &["launcher/assets/news-placeholder-background.png"],
-        _ => &[],
-    };
-    candidates
-        .iter()
-        .map(|relative| game.install_root.join(relative))
-        .find(|path| path.is_file())
-}
-
-/// True when the path exists and can back an image element.
-pub(crate) fn is_readable_file(path: &Path) -> bool {
-    path.is_file()
 }
 
 /// One nine-slice cell: the source rectangle in the texture and the target
@@ -2041,6 +1937,7 @@ mod home_shell_tests {
         theme_cache().lock().unwrap().remove(&key);
     }
 }
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2272,7 +2169,7 @@ mod theme_online_tests {
     fn png_image(width: u32, height: u32) -> Vec<u8> {
         use image::ImageEncoder as _;
         let mut bytes = Vec::new();
-        let mut encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+        let encoder = image::codecs::png::PngEncoder::new(&mut bytes);
         let pixels = vec![0u8; (width * height * 4) as usize];
         encoder
             .write_image(&pixels, width, height, image::ExtendedColorType::Rgba8)

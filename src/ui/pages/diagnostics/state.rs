@@ -41,7 +41,6 @@ pub(crate) struct DiagnosticsView {
     pub(super) process_gpu_gap: Option<crate::diagnostics::system::MetricGap>,
     pub(super) monitor_pid: Option<u32>,
     /// Drives the shared enter transition of the monitor grid.
-    pub(super) motion: MotionSlot,
     pub(super) tab_swap: crate::ui::shared::TabSwap,
     pub(super) sample: Option<ProcessSample>,
     pub(super) cpu_percent: Option<f64>,
@@ -95,7 +94,6 @@ impl Default for DiagnosticsView {
             process_gpu: None,
             process_gpu_gap: Some(crate::diagnostics::system::MetricGap::AwaitingSample),
             monitor_pid: None,
-            motion: MotionSlot::new("diagnostics-monitor"),
             tab_swap: crate::ui::shared::TabSwap::new(),
             sample: None,
             cpu_percent: None,

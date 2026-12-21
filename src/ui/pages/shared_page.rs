@@ -4,11 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _, Toggle as KitToggle, ToggleGroup as KitToggleGroup};
+use gpui_kit::component::button::{Toggle as KitToggle, ToggleGroup as KitToggleGroup};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{Disableable as _, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::*;
 
 use crate::contracts::*;
@@ -51,78 +48,7 @@ impl AppView {
         )
         .into_any_element()
     }
-    pub(crate) fn pending_note(&self, text_zh: &'static str, text_en: &'static str) -> AnyElement {
-        info_banner(pick(self.lang, text_zh, text_en), Tone::Gold).into_any_element()
-    }
-    pub(crate) fn language_chips(&self, cx: &mut Context<Self>) -> AnyElement {
-        let lang = self.lang;
-        segmented_group("language")
-            .child(segment_item("lang-zh", lang == Lang::Zh).label("中文"))
-            .child(segment_item("lang-en", lang == Lang::En).label("English"))
-            .on_click(cx.listener(|this, states: &Vec<bool>, _, cx| {
-                let Some(index) = states.iter().position(|on| *on) else { return };
-                let next = if index == 0 { Lang::Zh } else { Lang::En };
-                if this.lang != next {
-                    this.set_language(next, cx);
-                }
-            }))
-            .into_any_element()
-    }
 }
-
-pub(crate) fn capability_chips(capabilities: &Capabilities, lang: Lang) -> Div {
-    let items = [
-        (capabilities.launch, pick(lang, "启动", "Launch")),
-        (capabilities.playsets, pick(lang, "播放集", "Playsets")),
-        (
-            capabilities.mod_library,
-            pick(lang, "Mod 库", "Mod library"),
-        ),
-        (capabilities.workshop, pick(lang, "工坊", "Workshop")),
-        (capabilities.mod_studio, pick(lang, "创作", "Mod Studio")),
-        (capabilities.dlc, "DLC"),
-        (capabilities.saves, pick(lang, "存档", "Saves")),
-        (
-            capabilities.achievements,
-            pick(lang, "成就", "Achievements"),
-        ),
-        (capabilities.diagnostics, pick(lang, "诊断", "Diagnostics")),
-        (false, pick(lang, "补丁（只读）", "Patches (read-only)")),
-    ];
-    div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap_2()
-        .children(items.into_iter().map(|(available, label)| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(gpui::rgb(if available {
-                    theme::SURFACE_HI()
-                } else {
-                    theme::SURFACE()
-                }))
-                .border_1()
-                .border_color(gpui::rgb(if available {
-                    theme::BORDER()
-                } else {
-                    theme::BORDER_SOFT()
-                }))
-                .child(dot(if available { theme::TEAL() } else { theme::DIM() }, 6.0))
-                .child(styled_text(
-                    label,
-                    TextKind::Tiny,
-                    if available { theme::TEXT() } else { theme::MUTED() },
-                    available,
-                ))
-        }))
-}
-
 
 pub(crate) fn dense_button<F>(
     id: impl Into<ElementId>,
@@ -134,37 +60,12 @@ pub(crate) fn dense_button<F>(
 where
     F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 {
-    let button = KitButton::new(id)
-        .small()
+    kit_button(id, kind)
         .label(label)
-        .accessibility_label(aria_label);
-    let button = match kind {
-        ButtonKind::Primary => button.primary(),
-        ButtonKind::Secondary => button.secondary(),
-        ButtonKind::Danger => button.danger(),
-        ButtonKind::Ghost | ButtonKind::SoftAccent => button.ghost(),
-    };
-    button.on_click(on_click).into_any_element()
-}
-
-
-pub(crate) fn dense_disabled_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    kind: ButtonKind,
-) -> AnyElement {
-    let label: SharedString = label.into();
-    let button = KitButton::new(id)
-        .small()
-        .label(label)
-        .disabled(true);
-    let button = match kind {
-        ButtonKind::Primary => button.primary(),
-        ButtonKind::Secondary => button.secondary(),
-        ButtonKind::Danger => button.danger(),
-        ButtonKind::Ghost | ButtonKind::SoftAccent => button.ghost(),
-    };
-    button.into_any_element()
+        .accessibility_label(aria_label)
+        .tab_stop(true)
+        .on_click(on_click)
+        .into_any_element()
 }
 
 
@@ -191,23 +92,6 @@ pub(crate) fn support_level_label(support: SupportLevel, lang: Lang) -> &'static
         (SupportLevel::Full, Lang::En) => "Full support",
         (SupportLevel::LaunchOnly, Lang::En) => "Launch only",
         (SupportLevel::Unsupported, Lang::En) => "Unsupported",
-    }
-}
-
-
-pub(crate) fn format_updated_at(value: &str) -> String {
-    let trimmed = value.trim();
-    if trimmed.len() >= 16 {
-        let mut text = trimmed.chars().take(16).collect::<String>();
-        if let Some((date, time)) = text.split_once('T') {
-            text = format!("{date} {time}");
-        }
-        return text;
-    }
-    if trimmed.is_empty() {
-        "…".to_string()
-    } else {
-        trimmed.to_string()
     }
 }
 
@@ -244,27 +128,6 @@ pub(crate) fn format_version_label(game: &GameInstallation, lang: Lang) -> Strin
         "0" => pick(lang, "旧版（dlc_load.json）", "Legacy (dlc_load.json)").to_string(),
         version => version.to_string(),
     }
-}
-
-
-pub(crate) fn load_format_label(game: &GameInstallation) -> String {
-    match game.id.as_str() {
-        "cities_skylines_2" => "playset_config.json".to_string(),
-        "eu5" => "playsets.json".to_string(),
-        "hoi4" | "eu4" | "ck3" | "victoria3" | "stellaris" => {
-            if game.format_version.trim() == "2" {
-                "playsets.json / content_load".to_string()
-            } else {
-                "dlc_load.json".to_string()
-            }
-        }
-        _ => format!("{} · format {}", game.format_version, game.id),
-    }
-}
-
-
-pub(crate) fn support_tone_color(tone: Tone) -> u32 {
-    tone.colors().1
 }
 
 
@@ -368,82 +231,23 @@ pub(crate) fn game_cover_fallback(monogram: &'static str) -> AnyElement {
 pub(crate) fn bundled_game_art(game_id: &str) -> Option<Arc<gpui::Image>> {
     match game_id {
         "eu5" => {
-            const EU5_BACKGROUND: &[u8] =
-                include_bytes!("../../assets/themes/eu5/background.jpg");
-            Some(Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Jpeg,
-                EU5_BACKGROUND.to_vec(),
-            )))
+            static EU5_IMAGE: std::sync::OnceLock<Arc<gpui::Image>> = std::sync::OnceLock::new();
+            Some(
+                EU5_IMAGE
+                    .get_or_init(|| {
+                        const EU5_BACKGROUND: &[u8] =
+                            include_bytes!("../../assets/themes/eu5/background.jpg");
+                        Arc::new(gpui::Image::from_bytes(
+                            gpui::ImageFormat::Jpeg,
+                            EU5_BACKGROUND.to_vec(),
+                        ))
+                    })
+                    .clone(),
+            )
         }
         _ => None,
     }
 }
-
-pub(crate) fn setting_row(
-    title_text: impl Into<SharedString>,
-    desc: impl Into<SharedString>,
-    control: AnyElement,
-) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .py_3()
-        .border_b_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .flex_1()
-                .min_w_0()
-                .child(styled_text(title_text, TextKind::Small, theme::TEXT(), true))
-                .child(styled_text(desc, TextKind::Tiny, theme::MUTED(), false)),
-        )
-        .child(control)
-}
-
-
-pub(crate) fn switch<F>(id: impl Into<ElementId>, on: bool, on_click: F) -> AnyElement
-where
-    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-{
-    div()
-        .id(id)
-        .role(gpui_kit::accesskit::Role::Button)
-        .w(px(46.0))
-        .h(px(26.0))
-        .flex_shrink_0()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_end()
-        .when(!on, |this| this.justify_start())
-        .px(px(3.0))
-        .rounded_full()
-        .bg(gpui::rgb(if on {
-            theme::ACCENT()
-        } else {
-            theme::SURFACE_ACTIVE()
-        }))
-        .border_1()
-        .border_color(gpui::rgb(if on { theme::ACCENT() } else { theme::BORDER() }))
-        .cursor_pointer()
-        .on_click(on_click)
-        .child(
-            div()
-                .w(px(18.0))
-                .h(px(18.0))
-                .rounded_full()
-                .bg(gpui::rgb(if on { theme::TEXT() } else { theme::MUTED() })),
-        )
-        .into_any_element()
-}
-
 
 /// Keep native single selection and focus while sharing the frame across pages.
 pub(crate) fn segmented_group(id: impl Into<ElementId>) -> KitToggleGroup {
@@ -587,6 +391,3 @@ pub(crate) fn open_external_target(target: &str) -> std::io::Result<()> {
     }
 }
 
-pub(crate) fn enabled_mods_len_hint(mods: &[ModEntry]) -> usize {
-    mods.iter().filter(|entry| entry.enabled).count()
-}

@@ -79,7 +79,7 @@ impl AppView {
                 if folded {
                     let key = group.key.clone();
                     let hidden = group.items.len() - FOLD_LIMIT;
-                    let already_hidden = self.crash_page.expanded_evidence.contains(&key);
+                    let _already_hidden = self.crash_page.expanded_evidence.contains(&key);
                     list = list.child(
                         div()
                             .flex()
@@ -620,7 +620,7 @@ impl AppView {
         &self,
         report: &RecordAnalysis,
         record: &CrashRecord,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.lang;
         let runtime = self.crash_page.runtime.as_ref();

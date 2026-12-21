@@ -3,12 +3,6 @@
 use super::model::*;
 use super::prelude::*;
 
-pub(super) fn table_head(width: f32, label: impl Into<SharedString>) -> TableHead {
-    TableHead::new()
-        .w(px(width))
-        .child(styled_text(label, TextKind::Tiny, theme::MUTED(), true))
-}
-
 /// A single-line label that never pushes its parent wider than the viewport.
 pub(super) fn clipped_line(text: impl Into<SharedString>, tone: u32, mono: bool, strong: bool) -> Div {
     let label = if mono {
@@ -33,26 +27,6 @@ pub(super) fn section_label(lang: Lang, zh: &'static str, en: &'static str) -> L
 /// a visible copy action so keyboard users never depend on hovering.
 pub(super) fn short_hint(full: String) -> SharedString {
     ellipsize(&full, 140).into()
-}
-
-/// The log line, shortened on screen with a bounded tooltip for full text.
-pub(super) fn excerpt_line(item: &RecordEvidence) -> AnyElement {
-    let full = item.excerpt.clone();
-    div()
-        .id(format!("crash-excerpt:{}", item.id))
-        .min_w_0()
-        .w_full()
-        .when(!full.trim().is_empty(), |cell| {
-            cell.tooltip(move |window, cx| Tooltip::new(short_hint(full.clone())).build(window, cx))
-        })
-        .child(
-            mono_text(ellipsize(&item.excerpt, 180))
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis(),
-        )
-        .into_any_element()
 }
 
 /// The mods one evidence item points at, as one bounded line.
@@ -383,11 +357,6 @@ pub(super) fn conflict_summary(runtime: Option<&CrashRuntime>, lang: Lang) -> Op
         pick(lang, "版本不同", "version diff"), diff.version_mismatch,
         pick(lang, "无法判断", "unknown"), diff.unknown,
     ))
-}
-
-/// The fold/panel transition: a 120 ms fade with horizontal 8 DIP travel.
-pub(super) fn fold_spec() -> motion::MotionSpec {
-    motion::MotionSpec::fade_slide(6.0)
 }
 
 pub(super) fn panel_spec() -> motion::MotionSpec {

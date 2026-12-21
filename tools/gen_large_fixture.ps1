@@ -50,7 +50,7 @@ $config = [ordered]@{
     disabled_dlc = @('dlc_benchmark')
     enabled_mods = $enabled
     benchmark = [ordered]@{
-        generated_by = 'scripts/gen_large_fixture.ps1'
+        generated_by = 'tools/gen_large_fixture.ps1'
         count = $Count
         order = @(3, 2, 1)
     }

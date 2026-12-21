@@ -12,7 +12,7 @@ pub(super) use gpui_kit::component::button::{
 };
 pub(super) use gpui_kit::component::collapsible::Collapsible;
 pub(super) use gpui_kit::component::label::Label;
-pub(super) use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+pub(super) use crate::ui::shared::{kit_select, SelectOption};
 pub(super) use gpui_kit::component::switch::Switch;
 pub(super) use gpui_kit::component::WindowExt as _;
 

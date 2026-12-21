@@ -16,6 +16,48 @@ use super::localization_refs::humanize_identifier;
 use super::time::format_unix_seconds;
 
 
+/// Fast cache-only preview used to paint the achievements list immediately
+/// before scanning the game install and Steam client cache.
+///
+/// Never touches game scripts, localization files, icon indexes, or Steam.
+pub fn load_achievements_cached_preview(
+    game: &GameInstallation,
+    data_root: &Path,
+) -> Option<AchievementLoad> {
+    if !game.capabilities.achievements {
+        return None;
+    }
+    let (found_cache_path, cached) = read_cache(game, data_root);
+    if cached.is_empty() {
+        return None;
+    }
+    let requested_language = detect_language(game);
+    let mut entries = Vec::with_capacity(cached.len());
+    let mut unknown = HashSet::new();
+    for item in &cached {
+        if !item.state_known {
+            unknown.insert(item.api_name.clone());
+        }
+        entries.push(entry_from_cache(item));
+    }
+    Some(AchievementLoad {
+        game_id: game.id.clone(),
+        entries,
+        availability: AchievementAvailability::Cached,
+        language: requested_language.clone(),
+        requested_language,
+        cache_path: found_cache_path,
+        warning: Some("正在同步最新成就定义与 Steam 状态…".to_string()),
+        warning_en: Some("Syncing latest achievement definitions and Steam state…".to_string()),
+        source: AchievementSource::LauncherCache,
+        issue: None,
+        unknown,
+        complete: false,
+        source_detail: None,
+        details: HashMap::new(),
+    })
+}
+
 /// Load local definitions, localization and cached unlock state in one call.
 pub fn load_achievements_state(
     game: &GameInstallation,

@@ -33,6 +33,8 @@ impl AppView {
             .wrapping_add(1);
         ui.detail_closing = false;
         ui.media_open = false;
+        ui.media_index = 0;
+        ui.media_source = MediaSource::Gallery;
         ui.detail_scroll = ScrollHandle::new();
         let id = item.id.clone();
         ui.detail = Some(ItemDetail {
@@ -44,9 +46,6 @@ impl AppView {
             detail_error: None,
             account: None,
             account_error: None,
-            translation: None,
-            translation_loading: false,
-            translation_error: None,
             segment_translations: HashMap::new(),
             segment_errors: HashMap::new(),
             translation_busy: false,
@@ -95,13 +94,14 @@ impl AppView {
                     }
                     match result {
                         Ok(online) => {
-                            // Prefetch the summary preview plus every real
-                            // Steam gallery image. The gallery renders exactly
-                            // `online.value.images`, so truncating here would
-                            // leave later tiles as skeletons forever.
-                            let urls = workshop_gallery_urls(
+                            // Prefetch the summary preview, every real Steam
+                            // gallery image, and every inline description image
+                            // in order so neither the showcase nor embedded
+                            // description images stay stuck on skeletons.
+                            let urls = workshop_detail_image_urls(
                                 &online.value.item.preview_url,
                                 &online.value.images,
+                                &online.value.blocks,
                             );
                             detail.online = Some(online);
                             let start_comments = should_load_comments(
@@ -382,21 +382,40 @@ impl AppView {
     }
 }
 
-/// URLs to prefetch for the detail view: the summary preview once, then every
-/// gallery image in order. Empty entries are skipped. Every non-empty entry of
-/// `images` is kept (including repeats) so the prefetched set is exactly what
-/// the gallery renders; the loader deduplicates concurrent work by URL.
-fn workshop_gallery_urls(preview_url: &str, images: &[String]) -> Vec<String> {
+/// URLs to prefetch for the detail view: the summary preview, every gallery
+/// image, and every inline description image in order. Empty entries and
+/// duplicates are skipped so each image downloads once.
+pub(super) fn workshop_detail_image_urls(
+    preview_url: &str,
+    images: &[String],
+    blocks: &[crate::workshop::online::DescriptionBlock],
+) -> Vec<String> {
     let mut urls = Vec::new();
-    if !preview_url.is_empty() {
-        urls.push(preview_url.to_owned());
-    }
+    let mut seen = HashSet::new();
+    let mut push = |url: &str| {
+        if !url.is_empty() && seen.insert(url.to_owned()) {
+            urls.push(url.to_owned());
+        }
+    };
+    push(preview_url);
     for url in images {
-        if !url.is_empty() {
-            urls.push(url.clone());
+        push(url);
+    }
+    for block in blocks {
+        if block
+            .url
+            .as_deref()
+            .is_some_and(|url| url == block.text.as_str())
+        {
+            push(&block.text);
         }
     }
     urls
+}
+
+#[cfg(test)]
+fn workshop_gallery_urls(preview_url: &str, images: &[String]) -> Vec<String> {
+    workshop_detail_image_urls(preview_url, images, &[])
 }
 
 fn open_external_target(target: &str) -> std::io::Result<()> {
@@ -452,6 +471,44 @@ mod gallery_prefetch_tests {
             [
                 "https://images.steamusercontent.com/ugc/1/a",
                 "https://images.steamusercontent.com/ugc/1/b"
+            ]
+        );
+    }
+
+    #[test]
+    fn detail_prefetch_includes_inline_description_images_and_deduplicates() {
+        use super::workshop_detail_image_urls;
+        use crate::workshop::online::{DescriptionBlock, DescriptionKind};
+
+        let images = vec!["https://images.steamusercontent.com/ugc/1/shot".to_string()];
+        let blocks = vec![
+            DescriptionBlock {
+                kind: DescriptionKind::Paragraph,
+                text: "Intro text".into(),
+                url: None,
+            },
+            DescriptionBlock {
+                kind: DescriptionKind::Paragraph,
+                text: "https://images.steamusercontent.com/ugc/1/inline".into(),
+                url: Some("https://images.steamusercontent.com/ugc/1/inline".into()),
+            },
+            DescriptionBlock {
+                kind: DescriptionKind::Paragraph,
+                text: "https://images.steamusercontent.com/ugc/1/shot".into(),
+                url: Some("https://images.steamusercontent.com/ugc/1/shot".into()),
+            },
+        ];
+        let urls = workshop_detail_image_urls(
+            "https://images.steamusercontent.com/ugc/1/cover",
+            &images,
+            &blocks,
+        );
+        assert_eq!(
+            urls,
+            [
+                "https://images.steamusercontent.com/ugc/1/cover",
+                "https://images.steamusercontent.com/ugc/1/shot",
+                "https://images.steamusercontent.com/ugc/1/inline",
             ]
         );
     }

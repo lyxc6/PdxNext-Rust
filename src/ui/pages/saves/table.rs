@@ -1,29 +1,46 @@
-//! Saves inventory table row rendering.
+//! Saves inventory table row rendering using GPUI Kit Table components.
 
-
-use gpui_kit::component::menu::{ContextMenuExt as _};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::table::{TableCell, TableHead, TableRow};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::*;
 
-use crate::ui::shell::{AppView};
 use crate::ui::shared::{pick, styled_text, Lang, TextKind};
+use crate::ui::shell::AppView;
 use crate::ui::theme;
 
+use super::interactions::*;
 use super::rows::*;
 use super::state::*;
 use super::util::*;
-use super::interactions::*;
+
+/// Width the flexible name column keeps before a secondary column is dropped.
+pub(super) const NAME_FLOOR: f32 = 160.0;
+/// Two icon buttons plus cell padding: the icon-only actions column.
+pub(super) const COLUMN_ACTIONS_COMPACT: f32 = 84.0;
+/// Width of the wide detail pane plus the gap before it.
+const DETAIL_DOCK: f32 = 392.0;
+/// Width assumed before the shell reports a real content width.
+const ASSUMED_WIDTH: f32 = 1200.0;
 
 /// The header row of the inventory table.
 pub(super) fn header_row(section: Section, columns: Columns, lang: Lang, row_height: f32) -> TableRow {
-    let head = |label: &'static str| styled_text(label, TextKind::Tiny, theme::MUTED(), false);
+    let head = |label: &'static str| styled_text(label, TextKind::Tiny, theme::MUTED(), true);
     let mut cells: Vec<TableHead> = Vec::new();
-    cells.push(TableHead::new().flex_1().child(head(pick(lang, "存档", "Save"))));
+    cells.push(
+        TableHead::new()
+            .flex_1()
+            .min_w(px(NAME_FLOOR))
+            .overflow_hidden()
+            .child(head(pick(lang, "存档", "Save"))),
+    );
     if columns.owner {
         cells.push(
             TableHead::new()
+                .flex_none()
                 .w(px(COLUMN_OWNER))
+                .overflow_hidden()
                 .child(head(pick(lang, "玩家 / 国家", "Player / country"))),
         );
     }
@@ -35,20 +52,25 @@ pub(super) fn header_row(section: Section, columns: Columns, lang: Lang, row_hei
     if columns.date {
         cells.push(
             TableHead::new()
+                .flex_none()
                 .w(px(COLUMN_DATE))
+                .overflow_hidden()
                 .child(head(date_title)),
         );
     }
     if columns.version {
         cells.push(
             TableHead::new()
+                .flex_none()
                 .w(px(COLUMN_VERSION))
+                .overflow_hidden()
                 .child(head(pick(lang, "版本", "Version"))),
         );
     }
     if columns.size {
         cells.push(
             TableHead::new()
+                .flex_none()
                 .w(px(COLUMN_SIZE))
                 .text_right()
                 .child(head(pick(lang, "大小", "Size"))),
@@ -57,17 +79,31 @@ pub(super) fn header_row(section: Section, columns: Columns, lang: Lang, row_hei
     if columns.status {
         cells.push(
             TableHead::new()
+                .flex_none()
                 .w(px(COLUMN_STATUS))
                 .child(head(pick(lang, "状态", "State"))),
         );
     }
     cells.push(
         TableHead::new()
-            .w(px(if columns.compact_actions { COLUMN_ACTIONS_COMPACT } else { COLUMN_ACTIONS }))
+            .flex_none()
+            .w(px(if columns.compact_actions {
+                COLUMN_ACTIONS_COMPACT
+            } else {
+                COLUMN_ACTIONS
+            }))
             .text_right()
             .child(head(pick(lang, "操作", "Actions"))),
     );
-    TableRow::new().h(px(row_height)).children(cells)
+    TableRow::new()
+        .id("saves-header-row")
+        .w_full()
+        .h(px(row_height))
+        .px_2()
+        .border_b_1()
+        .border_color(gpui::rgb(theme::BORDER_SOFT()))
+        .bg(gpui::rgb(theme::SURFACE_HI()))
+        .children(cells)
 }
 
 /// One data row of the inventory table.
@@ -87,34 +123,77 @@ pub(super) fn body_row(
 ) -> TableRow {
     let name = truncate(
         row.name.trim(),
-        if columns.compact_actions { NAME_LIMIT_NARROW } else { NAME_LIMIT },
+        if columns.compact_actions {
+            NAME_LIMIT_NARROW
+        } else {
+            NAME_LIMIT
+        },
     );
     let (state_label, state_text, state_dot) = row_state(row, section, lang);
+    let row_icon = match section {
+        Section::Local => IconName::FileText,
+        Section::Backups => IconName::HardDrive,
+        Section::Trash => IconName::Inbox,
+    };
+    let icon_color = if selected {
+        theme::ACCENT()
+    } else if row.damaged {
+        theme::RED()
+    } else if row.backed_up {
+        theme::GREEN()
+    } else {
+        theme::MUTED()
+    };
 
     let mut cells: Vec<TableCell> = Vec::new();
     let menu_builder = row_menu(row, section, selected, lang, cx);
     let open_id = row.id.clone();
     cells.push(
-        TableCell::new().flex_1().min_w(px(NAME_FLOOR)).overflow_hidden().child(
-            div().w_full().child(
+        TableCell::new()
+            .flex_1()
+            .min_w(px(NAME_FLOOR))
+            .overflow_hidden()
+            .child(
                 div()
                     .id(("saves-row-open", index))
                     .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_save_preview(&open_id, cx)
                     }))
                     .context_menu(menu_builder)
                     .child(
-                        styled_text(name, TextKind::Small, theme::TEXT(), false)
-                            .whitespace_nowrap()
-                            .text_ellipsis(),
+                        Icon::new(row_icon)
+                            .xsmall()
+                            .flex_shrink_0()
+                            .text_color(gpui::rgb(icon_color)),
+                    )
+                    .child(
+                        styled_text(
+                            name,
+                            TextKind::Small,
+                            if selected {
+                                theme::TEXT()
+                            } else {
+                                theme::TEXT()
+                            },
+                            selected,
+                        )
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .text_ellipsis(),
                     ),
             ),
-        ),
     );
     if columns.owner {
         cells.push(
             TableCell::new()
+                .flex_none()
                 .w(px(COLUMN_OWNER))
                 .overflow_hidden()
                 .child(
@@ -127,34 +206,41 @@ pub(super) fn body_row(
     if columns.date {
         cells.push(
             TableCell::new()
+                .flex_none()
                 .w(px(COLUMN_DATE))
                 .overflow_hidden()
-                .child(styled_text(
-                    truncate(&row.date_column(section), 19),
-                    TextKind::Tiny,
-                    theme::MUTED(),
-                    false,
-                )
-                .whitespace_nowrap()),
+                .child(
+                    styled_text(
+                        truncate(&row.date_column(section), 19),
+                        TextKind::Tiny,
+                        theme::MUTED(),
+                        false,
+                    )
+                    .whitespace_nowrap(),
+                ),
         );
     }
     if columns.version {
         cells.push(
             TableCell::new()
+                .flex_none()
                 .w(px(COLUMN_VERSION))
                 .overflow_hidden()
-                .child(styled_text(
-                    truncate(&version_or_dash(&row.version), 14),
-                    TextKind::Tiny,
-                    theme::MUTED(),
-                    false,
-                )
-                .whitespace_nowrap()),
+                .child(
+                    styled_text(
+                        truncate(&version_or_dash(&row.version), 14),
+                        TextKind::Tiny,
+                        theme::MUTED(),
+                        false,
+                    )
+                    .whitespace_nowrap(),
+                ),
         );
     }
     if columns.size {
         cells.push(
             TableCell::new()
+                .flex_none()
                 .w(px(COLUMN_SIZE))
                 .text_right()
                 .child(styled_text(
@@ -168,6 +254,7 @@ pub(super) fn body_row(
     if columns.status {
         cells.push(
             TableCell::new()
+                .flex_none()
                 .w(px(COLUMN_STATUS))
                 .child(state_cell(state_label, state_text, state_dot)),
         );
@@ -175,7 +262,11 @@ pub(super) fn body_row(
     cells.push(
         TableCell::new()
             .flex_none()
-            .w(px(if columns.compact_actions { COLUMN_ACTIONS_COMPACT } else { COLUMN_ACTIONS }))
+            .w(px(if columns.compact_actions {
+                COLUMN_ACTIONS_COMPACT
+            } else {
+                COLUMN_ACTIONS
+            }))
             .justify_end()
             .child(row_actions(
                 row,
@@ -193,11 +284,18 @@ pub(super) fn body_row(
 
     let table_row = TableRow::new()
         .id(("saves-row", index))
+        .w_full()
         .h(px(row_height))
+        .px_2()
+        .border_b_1()
+        .border_color(gpui::rgb(theme::BORDER_SOFT()))
         .hover(|this| this.bg(gpui::rgb(theme::SURFACE_HI())))
         .children(cells);
     if selected {
-        table_row.bg(gpui::rgb(theme::SURFACE_ACTIVE()))
+        table_row
+            .bg(gpui::rgb(theme::SURFACE_ACTIVE()))
+            .border_l_2()
+            .border_color(gpui::rgb(theme::ACCENT()))
     } else {
         table_row
     }
@@ -208,7 +306,7 @@ pub(super) fn state_cell(label: &'static str, color: u32, dot: u32) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_2()
+        .gap_1p5()
         .child(
             div()
                 .w(px(6.0))
@@ -217,16 +315,8 @@ pub(super) fn state_cell(label: &'static str, color: u32, dot: u32) -> Div {
                 .rounded_full()
                 .bg(gpui::rgb(dot)),
         )
-        .child(styled_text(label, TextKind::Tiny, color, false))
+        .child(styled_text(label, TextKind::Tiny, color, false).whitespace_nowrap())
 }
-/// Width the flexible name column keeps before a secondary column is dropped.
-pub(super) const NAME_FLOOR: f32 = 150.0;
-/// Two icon buttons plus cell padding: the icon-only actions column.
-pub(super) const COLUMN_ACTIONS_COMPACT: f32 = 84.0;
-/// Width of the wide detail pane plus the gap before it.
-const DETAIL_DOCK: f32 = 392.0;
-/// Width assumed before the shell reports a real content width.
-const ASSUMED_WIDTH: f32 = 1200.0;
 
 /// Which fixed columns fit beside the name column and the inline actions at
 /// the current width and interface scale. Name and actions are never dropped;
@@ -259,7 +349,11 @@ impl Columns {
     /// order: date, size, version, state, owner. A column is admitted only if
     /// the name column keeps its floor afterwards.
     pub(super) fn for_width(available: f32, scale: f32) -> Self {
-        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
         let available = if available.is_finite() && available > 0.0 {
             available
         } else {

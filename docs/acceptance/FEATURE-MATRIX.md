@@ -73,7 +73,7 @@
 | UI-02 | 紧凑视觉、真实图片、窄窗、键盘与 DPI | `src/ui/**` | PARTIAL | 默认、窄窗、键盘和真实图片已验证；中英切换、IME 与高 DPI 未逐项完成；单一 36 DIP 窗口栏与 Windows 外壳行为未实机复测。 |
 | UI-03 | 单一 36 DIP 自绘窗口栏、Windows 外壳行为与 DPI | `src/ui/shell/**` | NOT_RUN | 规范：单一 36 DIP 窗口栏，全路由使用统一不透明 `TOPBAR`；无独立顶栏、路由页名与全局游戏选择器，左侧固定品牌。折叠键位于侧栏首行且展开/折叠两态均可点击；首页原画仅在顶栏下、侧栏右的内容容器内按实际宽高填充、居中并裁剪。拖动/双击/右键系统菜单/四边缩放/边缘贴靠/Win11 Snap Layouts/DWM 圆角投影/置顶/关闭悬停红待完整实机验收（100%/150%/200%）。 |
 | QA-01 | 回归测试、真实数据只读与写入验收 | `cargo test --locked`, 独立脚本 | PASS | `evidence/logs/test/integration-test-final.log` 全绿；真实探针 COMPLETE；可逆 HOI4 写入 PASS。 |
-| QA-02 | 同机 WinUI 与 Rust Release 帧级性能对照 | `scripts/perf-bench.ps1` | NOT_RUN | `evidence/perf/results.md`：`PERF_RESULT=UNKNOWN`，无 PresentMon，未采集帧或滚动 p95。 |
+| QA-02 | 同机 WinUI 与 Rust Release 帧级性能对照 | `tools/perf-bench.ps1` | NOT_RUN | `evidence/perf/results.md`：`PERF_RESULT=UNKNOWN`，无 PresentMon，未采集帧或滚动 p95。 |
 | QA-03 | Release 无参数实机启动、逐页导航与打包 smoke | Release 与 installer | PARTIAL | 窗口级导航、创建播放集、搜索、滚动、安装烟测通过；GUI subsystem 验证只弹应用窗口。真实游戏进程与游戏内验证未跑。 |
 
 ## 游戏 × 能力矩阵

@@ -10,6 +10,7 @@ mod mods;
 mod official;
 mod playsets;
 mod scan;
+mod search_history;
 mod studio;
 mod themes;
 mod updates;
@@ -31,6 +32,7 @@ pub use playsets::{
     LaunchSession, OfficialImport, OfficialImportOutcome, PlaySetHistoryEntry, PlaySetRepo,
 };
 pub use scan::{ScanRepo, ScanState};
+pub use search_history::{SearchHistoryRepo, MAX_HISTORY_PER_SCOPE, SEARCH_HISTORY_SCHEMA_SQL};
 pub use studio::{
     FileFingerprint, RestoreTask, StudioImport, StudioImportOutcome, StudioPreferences,
     StudioProject, StudioPublication, StudioRepo, StudioSnapshot, RESTORE_MAX_ATTEMPTS,
@@ -55,6 +57,7 @@ pub struct StoreRepos {
     pub mcp: McpRepo,
     pub images: ImageRepo,
     pub scan: ScanRepo,
+    pub search_history: SearchHistoryRepo,
     pub studio: StudioRepo,
     pub themes: ThemeRepo,
     pub crash_index: CrashIndexRepo,
@@ -74,6 +77,7 @@ impl StoreRepos {
             mcp: McpRepo::new(store.clone()),
             images: ImageRepo::new(store.clone()),
             scan: ScanRepo::new(store.clone()),
+            search_history: SearchHistoryRepo::new(store.clone()),
             studio: StudioRepo::new(store.clone()),
             themes: ThemeRepo::new(store.clone()),
             crash_index: CrashIndexRepo::new(store.clone()),

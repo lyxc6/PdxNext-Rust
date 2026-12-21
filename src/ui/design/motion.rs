@@ -15,6 +15,7 @@
 //! Durations are the shared ladder in milliseconds: 0 / 80 / 120 / 160 /
 //! 200 / 280 / 350. Offsets are DIP. Opacity is 0..=1.
 
+
 use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -33,7 +34,7 @@ pub use gpui_kit::base::motion::{
 };
 
 /// The canonical duration ladder in milliseconds.
-pub const DURATION_LADDER_MS: [u64; 7] = [0, 80, 120, 160, 200, 280, 350];
+pub const DURATION_LADDER_MS: [u64; 4] = [0, 80, 120, 160];
 
 /// Semantic duration presets mapped onto [`DURATION_LADDER_MS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -46,12 +47,6 @@ pub enum MotionPreset {
     Quick,
     /// 160 ms: standard content and sidebar transition.
     Standard,
-    /// 200 ms: page-level or overlay emphasis.
-    Emphasized,
-    /// 280 ms: large surface expansion.
-    Slow,
-    /// 350 ms: the longest allowed transition.
-    Deliberate,
 }
 
 impl MotionPreset {
@@ -69,8 +64,6 @@ impl MotionPreset {
 /// Easing curves available to motion specs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Easing {
-    Linear,
-    EaseIn,
     #[default]
     EaseOut,
     EaseInOut,
@@ -81,8 +74,6 @@ impl Easing {
     pub fn apply(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
         match self {
-            Self::Linear => t,
-            Self::EaseIn => t * t,
             Self::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
             Self::EaseInOut => {
                 if t < 0.5 {
@@ -179,12 +170,6 @@ pub struct MotionSpec {
     pub opacity: (f32, f32),
     /// Vertical/horizontal offset from/to in DIP.
     pub offset: ((f32, f32), (f32, f32)),
-    /// Scale from/to.
-    pub scale: (f32, f32),
-    /// Optional colour from/to as `0xRRGGBB` tokens.
-    pub color: Option<(u32, u32)>,
-    /// Optional size from/to in DIP.
-    pub size: Option<(f32, f32)>,
 }
 
 impl MotionSpec {
@@ -196,9 +181,6 @@ impl MotionSpec {
             delay: Duration::ZERO,
             opacity: (0.0, 1.0),
             offset: ((0.0, 0.0), (0.0, 0.0)),
-            scale: (1.0, 1.0),
-            color: None,
-            size: None,
         }
     }
 
@@ -230,6 +212,7 @@ impl MotionSpec {
     }
 
     /// Replace the delay.
+    #[cfg(test)]
     pub fn delay(mut self, delay: Duration) -> Self {
         self.delay = delay;
         self
@@ -247,24 +230,6 @@ impl MotionSpec {
         self
     }
 
-    /// Set the scale range.
-    pub fn scale(mut self, from: f32, to: f32) -> Self {
-        self.scale = (from, to);
-        self
-    }
-
-    /// Set the colour range as `0xRRGGBB` tokens.
-    pub fn color(mut self, from: u32, to: u32) -> Self {
-        self.color = Some((from, to));
-        self
-    }
-
-    /// Set the size range in DIP.
-    pub fn size(mut self, from: f32, to: f32) -> Self {
-        self.size = Some((from, to));
-        self
-    }
-
     /// Apply the resolution rules and return the concrete transition.
     pub fn resolve(self, resolution: MotionResolution) -> ResolvedMotion {
         match resolution {
@@ -276,9 +241,6 @@ impl MotionSpec {
                     easing: self.easing,
                     opacity: self.opacity,
                     offset: ((0.0, 0.0), (0.0, 0.0)),
-                    scale: (1.0, 1.0),
-                    color: self.color,
-                    size: None,
                 },
             ),
             MotionResolution::Snap => ResolvedMotion::from(MotionSpec {
@@ -301,9 +263,6 @@ pub struct ResolvedMotion {
     easing: Easing,
     opacity: (f32, f32),
     offset: ((f32, f32), (f32, f32)),
-    scale: (f32, f32),
-    color: Option<(u32, u32)>,
-    size: Option<(f32, f32)>,
 }
 
 impl From<MotionSpec> for ResolvedMotion {
@@ -314,9 +273,6 @@ impl From<MotionSpec> for ResolvedMotion {
             easing: spec.easing,
             opacity: spec.opacity,
             offset: spec.offset,
-            scale: spec.scale,
-            color: spec.color,
-            size: spec.size,
         }
     }
 }
@@ -363,35 +319,10 @@ impl ResolvedMotion {
     pub fn offset_y(&self, raw: f32) -> f32 {
         self.offset(raw).1
     }
-
-    /// Interpolated scale.
-    pub fn scale(&self, raw: f32) -> f32 {
-        lerp(self.scale.0, self.scale.1, self.progress(raw))
-    }
-
-    /// Interpolated colour as `0xRRGGBB`, if configured.
-    pub fn color(&self, raw: f32) -> Option<u32> {
-        self.color
-            .map(|(from, to)| lerp_color(from, to, self.progress(raw)))
-    }
-
-    /// Interpolated size in DIP, if configured.
-    pub fn size(&self, raw: f32) -> Option<f32> {
-        self.size.map(|(from, to)| lerp(from, to, self.progress(raw)))
-    }
 }
 
 fn lerp(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
-}
-
-fn lerp_color(from: u32, to: u32, t: f32) -> u32 {
-    let channel = |shift: u32| {
-        let a = ((from >> shift) & 0xff) as f32;
-        let b = ((to >> shift) & 0xff) as f32;
-        (lerp(a, b, t).round() as u32).min(0xff) << shift
-    };
-    channel(16) | channel(8) | channel(0)
 }
 
 /// A stable animation slot owned by a page or shared component.
@@ -457,6 +388,7 @@ impl MotionSlot {
     }
 
     /// The generation currently displayed; useful for tests.
+    #[cfg(test)]
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -478,6 +410,7 @@ pub struct MotionRun {
 
 impl MotionRun {
     /// The stable element id: slot name plus generation.
+    #[cfg(test)]
     pub fn id(&self) -> (&'static str, u64) {
         self.id
     }
@@ -493,6 +426,7 @@ impl MotionRun {
     }
 
     /// Interpolated slot value at eased progress `t`.
+    #[cfg(test)]
     pub fn value(&self, t: f32) -> f32 {
         lerp(self.from, self.target, t)
     }
@@ -632,11 +566,6 @@ impl Collapsible {
         }
     }
 
-    /// Current generation, for element ids and stale-callback checks.
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
     fn current(&self, now: Instant, resolved: &ResolvedMotion) -> f32 {
         let target = if self.open { 1.0 } else { 0.0 };
         let Some(started) = self.started else {
@@ -672,9 +601,6 @@ mod tests {
             MotionPreset::Micro,
             MotionPreset::Quick,
             MotionPreset::Standard,
-            MotionPreset::Emphasized,
-            MotionPreset::Slow,
-            MotionPreset::Deliberate,
         ]
         .iter()
         .map(|preset| preset.duration_ms())
@@ -685,8 +611,6 @@ mod tests {
     #[test]
     fn easing_endpoints_are_stable() {
         for easing in [
-            Easing::Linear,
-            Easing::EaseIn,
             Easing::EaseOut,
             Easing::EaseInOut,
         ] {
@@ -708,7 +632,7 @@ mod tests {
 
     #[test]
     fn reduced_drops_movement_and_caps_duration() {
-        let motion = MotionSpec::preset(MotionPreset::Slow)
+        let motion = MotionSpec::preset(MotionPreset::Standard)
             .offset((0.0, 12.0), (0.0, 0.0))
             .resolve(MotionResolution::Essential);
         assert_eq!(motion.offset_y(0.0), 0.0);

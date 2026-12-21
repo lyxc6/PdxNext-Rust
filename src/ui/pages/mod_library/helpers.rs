@@ -8,12 +8,12 @@ use std::path::PathBuf;
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::label::Label;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::contracts::*;
 
 use crate::ui::shared::*;
+#[cfg(test)]
 use crate::ui::shell::ModFilter;
 use crate::ui::theme;
 
@@ -326,10 +326,11 @@ pub(crate) struct ModListMetrics {
     pub(crate) row_height: f32,
     pub(crate) header_height: f32,
     pub(crate) thumb: f32,
-    pub(crate) indicator: f32,
+    #[cfg(test)]
     pub(crate) version: f32,
-    pub(crate) supported: f32,
+    #[cfg(test)]
     pub(crate) action: f32,
+    pub(crate) supported: f32,
     pub(crate) dense: bool,
 }
 
@@ -366,10 +367,11 @@ pub(crate) fn mod_list_metrics(compact_lists: bool) -> ModListMetrics {
         row_height,
         header_height: (row_height - 6.0).clamp(24.0, 34.0),
         thumb: (row_height - 8.0).clamp(20.0, 38.0),
-        indicator: (row_height - 8.0).clamp(12.0, 34.0),
+        #[cfg(test)]
         version: 54.0,
-        supported: 82.0,
+        #[cfg(test)]
         action: 62.0,
+        supported: 82.0,
         dense: row_height <= 32.0,
     }
 }
@@ -389,6 +391,7 @@ pub(crate) fn mod_list_metrics_for(compact_lists: bool, translation_enabled: boo
 
 /// The three empty-table states: the game really has no Mod descriptors, the
 /// query has no hits, or the active category hides every entry.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ModLibraryEmpty {
     Empty,
@@ -397,6 +400,7 @@ pub(crate) enum ModLibraryEmpty {
 }
 
 /// The action that leaves an empty table; `None` keeps the rescan entry.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ModLibraryReset {
     None,
@@ -404,6 +408,7 @@ pub(crate) enum ModLibraryReset {
     ClearSearchAndFilter,
 }
 
+#[cfg(test)]
 pub(crate) fn mod_library_empty_kind(
     total: usize,
     query_empty: bool,
@@ -420,6 +425,7 @@ pub(crate) fn mod_library_empty_kind(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn mod_library_reset_action(
     total: usize,
     query_empty: bool,
@@ -519,15 +525,15 @@ mod mod_library_layout_tests {
             ModLibraryEmpty::NoMatch
         );
         assert_eq!(
-            mod_library_empty_kind(12, false, ModFilter::Disabled),
+            mod_library_empty_kind(12, false, ModFilter::All),
             ModLibraryEmpty::NoMatch
         );
         assert_eq!(
-            mod_library_empty_kind(12, true, ModFilter::Enabled),
+            mod_library_empty_kind(12, true, ModFilter::All),
             ModLibraryEmpty::Filtered
         );
         assert_eq!(
-            mod_library_empty_kind(12, true, ModFilter::Disabled),
+            mod_library_empty_kind(12, true, ModFilter::All),
             ModLibraryEmpty::Filtered
         );
     }
@@ -535,15 +541,15 @@ mod mod_library_layout_tests {
     #[::core::prelude::v1::test]
     fn filter_empty_state_keeps_clear_filter_entry() {
         assert_eq!(
-            mod_library_reset_action(12, true, ModFilter::Enabled),
+            mod_library_reset_action(12, true, ModFilter::All),
             ModLibraryReset::ClearFilter
         );
         assert_eq!(
-            mod_library_reset_action(12, true, ModFilter::Disabled),
+            mod_library_reset_action(12, true, ModFilter::All),
             ModLibraryReset::ClearFilter
         );
         assert_eq!(
-            mod_library_reset_action(12, false, ModFilter::Disabled),
+            mod_library_reset_action(12, false, ModFilter::All),
             ModLibraryReset::ClearSearchAndFilter
         );
         assert_eq!(

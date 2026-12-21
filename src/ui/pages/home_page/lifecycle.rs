@@ -3,7 +3,11 @@ use super::model::*;
 use super::helpers::*;
 
 impl AppView {
-    pub(crate) fn page_home(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn page_home(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.lang;
         let Some(game) = self.active_game() else {
             return if matches!(self.load_state, LoadState::Loading) {
@@ -83,7 +87,6 @@ impl AppView {
                 pick(lang, "继续游戏", "Continue Game"),
                 has_continue,
                 continue_tip,
-                ink,
                 action_layout.button_width,
                 action_height,
                 cx,
@@ -171,7 +174,7 @@ impl AppView {
             )
             .child(div().w_full().mt(px(40.0)).child(launch_group))
             .when(game.capabilities.playsets, |this| {
-                this.child(self.home_playset_switcher(lang, &game, cx))
+                this.child(self.home_playset_switcher(lang, &game, window, cx))
             });
         let motion_resolution = motion::resolution(
             &self.settings.ui_motion,

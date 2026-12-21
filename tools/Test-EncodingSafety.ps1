@@ -8,7 +8,7 @@
     curly quotes: strict validation, snapshot + verify, guarded edit, refusal on
     concurrent change, and single-file restore.
 .EXAMPLE
-    scripts\Test-EncodingSafety.ps1 -Keep
+    tools\Test-EncodingSafety.ps1 -Keep
 #>
 [CmdletBinding()]
 param(

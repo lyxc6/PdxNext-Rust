@@ -262,14 +262,14 @@
         let live = theme_to_palette(&theme);
         let restored = palette_from_theme(&theme.colors);
         assert_eq!(live, restored);
-        assert_eq!(restored.bg, 0x15_20_2b_ff);
-        assert_eq!(restored.sidebar, 0x1b_27_33_ff);
-        assert_eq!(restored.topbar, 0x1b_27_33_ff);
-        assert_eq!(restored.surface, 0x22_30_3d_ff);
-        assert_eq!(restored.text, 0xf0_f3_f6_ff);
-        assert_eq!(restored.muted, 0xb9_c2_cc_ff);
-        assert_eq!(restored.accent, 0xe0_a6_4b_ff);
-        assert_eq!(restored.border, 0x4c_5d_70_ff);
+        assert_eq!(restored.bg, 0x15_20_2b);
+        assert_eq!(restored.sidebar, 0x1b_27_33);
+        assert_eq!(restored.topbar, 0x1b_27_33);
+        assert_eq!(restored.surface, 0x22_30_3d);
+        assert_eq!(restored.text, 0xf0_f3_f6);
+        assert_eq!(restored.muted, 0xb9_c2_cc);
+        assert_eq!(restored.accent, 0xe0_a6_4b);
+        assert_eq!(restored.border, 0x4c_5d_70);
     }
     #[test]
     fn derived_restart_colours_match_a_non_default_live_preview() {
@@ -320,13 +320,13 @@
         assert_eq!(restored, theme_to_palette(&theme));
         assert_eq!(
             restored.text,
-            parse_theme_color(ThemeToken::Text.fallback()).map(|c| (c << 8) | 0xff).unwrap()
+            parse_theme_color(ThemeToken::Text.fallback()).unwrap()
         );
         theme.colors.insert("bg".to_string(), "not-a-color".to_string());
         let malformed = palette_from_theme(&theme.colors);
         assert_eq!(
             malformed.bg,
-            parse_theme_color(ThemeToken::Background.fallback()).map(|c| (c << 8) | 0xff).unwrap()
+            parse_theme_color(ThemeToken::Background.fallback()).unwrap()
         );
     }
 
@@ -394,7 +394,7 @@
         for token in ThemeToken::ALL {
             let key = token.key();
             assert_eq!(
-                (restored_field(&restored, key) >> 8) & 0x00FF_FFFF,
+                restored_field(&restored, key) & 0x00FF_FFFF,
                 parse_theme_color(token.color(&reopened))
                     .map(|c| c & 0x00FF_FFFF)
                     .unwrap_or(0),

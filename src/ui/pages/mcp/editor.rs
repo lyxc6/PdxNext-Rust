@@ -105,7 +105,12 @@ pub(super) fn apply_draft(view: &mut AppView, cx: &mut Context<AppView>) {
     );
 }
 
-pub(super) fn key_editor(view: &AppView, layout: &Layout, cx: &mut Context<AppView>) -> AnyElement {
+pub(super) fn key_editor(
+    view: &AppView,
+    layout: &Layout,
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
     let lang = view.lang;
     let editing = view.mcp_page.editing.clone();
     let mut capability_rows = div().w_full().flex().flex_col();
@@ -151,9 +156,9 @@ pub(super) fn key_editor(view: &AppView, layout: &Layout, cx: &mut Context<AppVi
     let expiries = [Expiry::Never, Expiry::Days7, Expiry::Days30, Expiry::Days90];
     let shown_expiry = view.mcp_page.draft_expiry();
     let expiry_control = select_menu(
+        &view.selects,
         "mcp-expiry",
         pick(lang, "有效期", "Expiry"),
-        shown_expiry.label(lang),
         expiries
             .iter()
             .map(|expiry| {
@@ -163,8 +168,10 @@ pub(super) fn key_editor(view: &AppView, layout: &Layout, cx: &mut Context<AppVi
                 )
             })
             .collect(),
-        cx.listener(move |this, index: &usize, _, cx| {
-            if let Some(expiry) = expiries.get(*index) {
+        window,
+        cx,
+        move |index, this, _, cx| {
+            if let Some(expiry) = expiries.get(index) {
                 let before = this.mcp_page.draft_expires_at;
                 this.mcp_page.set_draft_expiry(*expiry);
                 if this.mcp_page.draft_expires_at == before {
@@ -174,7 +181,7 @@ pub(super) fn key_editor(view: &AppView, layout: &Layout, cx: &mut Context<AppVi
                 apply_draft(this, cx);
                 cx.notify();
             }
-        }),
+        },
     );
 
     let mut actions = div().flex().flex_row().flex_wrap().gap_2();

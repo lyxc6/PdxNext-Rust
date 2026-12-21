@@ -7,7 +7,7 @@
     reports drift, missing files and extra files in the live source tree, which
     is how concurrent changes are detected before an edit.
 .EXAMPLE
-    scripts\Verify-SourceSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-20261219-104255 -CheckSource
+    tools\Verify-SourceSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-20261219-104255 -CheckSource
 #>
 [CmdletBinding()]
 param(

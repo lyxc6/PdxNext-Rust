@@ -14,6 +14,7 @@ impl AppView {
         &mut self,
         lang: Lang,
         content_width: f32,
+        ui_window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let target = self.diagnostics_view.monitor_target;
@@ -69,6 +70,7 @@ impl AppView {
             window,
             paused,
             interval,
+            ui_window,
             cx,
         );
 
@@ -212,9 +214,9 @@ impl AppView {
         window: MonitorWindow,
         paused: bool,
         interval: SampleInterval,
+        ui_window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let weak = cx.weak_entity();
         let inline = toolbar_inline_at(content_width, type_scale);
         let pid_text = match target {
             MonitorTarget::Machine => pick(lang, "无单一 PID", "no single PID").to_string(),
@@ -236,31 +238,36 @@ impl AppView {
                 cx,
             )
         } else {
-            let weak = weak.clone();
-            Button::new("diagnostics-monitor-target")
-                .secondary()
-                .xsmall()
-                .min_w(px(compact_toolbar_min_width()))
-                .dropdown_caret(true)
-                .label(target.label(lang))
-                .dropdown_menu_with_anchor(gpui::Anchor::BottomLeft, move |menu, _, _| {
-                    MonitorTarget::ALL
-                        .iter()
-                        .fold(menu, |menu, value| {
-                            let weak = weak.clone();
-                            let value = *value;
-                            menu.item(
-                                PopupMenuItem::new(value.label(lang))
-                                    .checked(value == target)
-                                    .on_click(move |_, _, app| {
-                                        let _ = weak.update(app, |this, cx| {
-                                            this.set_monitor_target(value, cx)
-                                        });
-                                    }),
-                            )
-                        })
+            let items: Vec<crate::ui::shared::SelectOption> = MonitorTarget::ALL
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    crate::ui::shared::SelectOption::new(index.to_string(), value.label(lang))
                 })
-                .into_any_element()
+                .collect();
+            let selected = MonitorTarget::ALL
+                .iter()
+                .position(|value| *value == target)
+                .map(|index| index.to_string());
+            crate::ui::shared::kit_select(
+                &self.selects,
+                "diagnostics-monitor-target",
+                items,
+                selected,
+                ui_window,
+                cx,
+                move |value, this, _, cx| {
+                    if let Ok(index) = value.parse::<usize>() {
+                        if let Some(target) = MonitorTarget::ALL.get(index).copied() {
+                            this.set_monitor_target(target, cx);
+                        }
+                    }
+                },
+            )
+            .xsmall()
+            .min_w(px(compact_toolbar_min_width()))
+            .accessibility_label(pick(lang, "监控对象", "Monitor target"))
+            .into_any_element()
         };
         let window_control: AnyElement = if inline {
             segmented_choice(
@@ -273,31 +280,36 @@ impl AppView {
                 cx,
             )
         } else {
-            let weak = weak.clone();
-            Button::new("diagnostics-monitor-window")
-                .secondary()
-                .xsmall()
-                .min_w(px(compact_toolbar_min_width()))
-                .dropdown_caret(true)
-                .label(window.label(lang))
-                .dropdown_menu_with_anchor(gpui::Anchor::BottomRight, move |menu, _, _| {
-                    MonitorWindow::ALL
-                        .iter()
-                        .fold(menu, |menu, value| {
-                            let weak = weak.clone();
-                            let value = *value;
-                            menu.item(
-                                PopupMenuItem::new(value.label(lang))
-                                    .checked(value == window)
-                                    .on_click(move |_, _, app| {
-                                        let _ = weak.update(app, |this, cx| {
-                                            this.set_monitor_window(value, cx)
-                                        });
-                                    }),
-                            )
-                        })
+            let items: Vec<crate::ui::shared::SelectOption> = MonitorWindow::ALL
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    crate::ui::shared::SelectOption::new(index.to_string(), value.label(lang))
                 })
-                .into_any_element()
+                .collect();
+            let selected = MonitorWindow::ALL
+                .iter()
+                .position(|value| *value == window)
+                .map(|index| index.to_string());
+            crate::ui::shared::kit_select(
+                &self.selects,
+                "diagnostics-monitor-window",
+                items,
+                selected,
+                ui_window,
+                cx,
+                move |value, this, _, cx| {
+                    if let Ok(index) = value.parse::<usize>() {
+                        if let Some(window) = MonitorWindow::ALL.get(index).copied() {
+                            this.set_monitor_window(window, cx);
+                        }
+                    }
+                },
+            )
+            .xsmall()
+            .min_w(px(compact_toolbar_min_width()))
+            .accessibility_label(pick(lang, "时间窗口", "Monitor window"))
+            .into_any_element()
         };
         let interval_control: AnyElement = if inline {
             segmented_choice(
@@ -318,36 +330,38 @@ impl AppView {
                 cx,
             )
         } else {
-            let weak = weak.clone();
-            Button::new("diagnostics-perf-interval")
-                .secondary()
-                .xsmall()
-                .min_w(px(compact_toolbar_min_width()))
-                .dropdown_caret(true)
-                .label(format!("{} {}", interval.label(), pick(lang, "秒", "s")))
-                .dropdown_menu_with_anchor(gpui::Anchor::BottomRight, move |menu, _, _| {
-                    SampleInterval::ALL
-                        .iter()
-                        .fold(menu, |menu, value| {
-                            let weak = weak.clone();
-                            let value = *value;
-                            menu.item(
-                                PopupMenuItem::new(format!(
-                                    "{} {}",
-                                    value.label(),
-                                    pick(lang, "秒", "s")
-                                ))
-                                .checked(value == interval)
-                                .on_click(move |_, _, app| {
-                                    let _ = weak.update(app, |this, cx| {
-                                        perf::set_interval(value);
-                                        cx.notify();
-                                    });
-                                }),
-                            )
-                        })
+            let items: Vec<crate::ui::shared::SelectOption> = SampleInterval::ALL
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    crate::ui::shared::SelectOption::new(
+                        index.to_string(),
+                        format!("{} {}", value.label(), pick(lang, "秒", "s")),
+                    )
                 })
-                .into_any_element()
+                .collect();
+            let selected = SampleInterval::ALL
+                .iter()
+                .position(|value| *value == interval)
+                .map(|index| index.to_string());
+            crate::ui::shared::kit_select(
+                &self.selects,
+                "diagnostics-perf-interval",
+                items,
+                selected,
+                ui_window,
+                cx,
+                move |value, _this, _, cx| {
+                    if let Ok(index) = value.parse::<usize>() {
+                        perf::set_interval(SampleInterval::from_index(index));
+                        cx.notify();
+                    }
+                },
+            )
+            .xsmall()
+            .min_w(px(compact_toolbar_min_width()))
+            .accessibility_label(pick(lang, "采样间隔", "Sampling interval"))
+            .into_any_element()
         };
         let pause = action_button(
             "diagnostics-monitor-pause",
@@ -578,7 +592,6 @@ fn monitor_specs(lang: Lang, scope: MonitorScope) -> [MonitorSeries; 5] {
             format: percent_format,
             ceiling: Some(100.0),
             scope,
-            counter: "processor time",
         },
         MonitorSeries {
             id: "diagnostics-monitor-memory",
@@ -589,7 +602,6 @@ fn monitor_specs(lang: Lang, scope: MonitorScope) -> [MonitorSeries; 5] {
             format: memory_format,
             ceiling: None,
             scope,
-            counter: "working set / physical memory",
         },
         MonitorSeries {
             id: "diagnostics-monitor-disk",
@@ -600,7 +612,6 @@ fn monitor_specs(lang: Lang, scope: MonitorScope) -> [MonitorSeries; 5] {
             format: rate_format,
             ceiling: None,
             scope,
-            counter: "disk read + write bytes/sec",
         },
         MonitorSeries {
             id: "diagnostics-monitor-network",
@@ -611,7 +622,6 @@ fn monitor_specs(lang: Lang, scope: MonitorScope) -> [MonitorSeries; 5] {
             format: rate_format,
             ceiling: None,
             scope,
-            counter: "bytes received + sent/sec",
         },
         MonitorSeries {
             id: "diagnostics-monitor-gpu",
@@ -622,7 +632,6 @@ fn monitor_specs(lang: Lang, scope: MonitorScope) -> [MonitorSeries; 5] {
             format: percent_format,
             ceiling: Some(100.0),
             scope,
-            counter: "GPU engine utilization",
         },
     ]
 }

@@ -103,6 +103,7 @@ impl Typography {
     ///
     /// `font_size` of `0` follows the density preset. The scale is clamped to
     /// a readable range and never multiplies the system DPI factor.
+    #[cfg(test)]
     pub fn resolve(
         density: &str,
         font_size: u32,
@@ -269,8 +270,6 @@ pub fn GOLD_SOFT() -> u32 { crate::ui::palette::effective().gold_soft }
 #[allow(non_snake_case)]
 pub fn TEAL() -> u32 { crate::ui::palette::effective().teal }
 #[allow(non_snake_case)]
-pub fn TEAL_SOFT() -> u32 { crate::ui::palette::effective().teal_soft }
-#[allow(non_snake_case)]
 pub fn BLUE() -> u32 { crate::ui::palette::effective().blue }
 #[allow(non_snake_case)]
 pub fn BLUE_SOFT() -> u32 { crate::ui::palette::effective().blue_soft }
@@ -287,15 +286,8 @@ pub fn PURPLE() -> u32 { crate::ui::palette::effective().purple }
 #[allow(non_snake_case)]
 pub fn PURPLE_SOFT() -> u32 { crate::ui::palette::effective().purple_soft }
 #[allow(non_snake_case)]
-pub fn OVERLAY() -> u32 { crate::ui::palette::effective().overlay }
-#[allow(non_snake_case)]
 pub fn SELECTED() -> u32 { crate::ui::palette::effective().selected }
 
 // Ink used on light Home artwork. The shell picks these instead of the
 // near-white text tokens when the backdrop is bright, so navigation stays
 // readable without a dark plate behind it.
-#[allow(non_snake_case)]
-pub fn ON_LIGHT() -> u32 { crate::ui::palette::effective().on_light }
-#[allow(non_snake_case)]
-pub fn ON_LIGHT_MUTED() -> u32 { crate::ui::palette::effective().on_light_muted }
-

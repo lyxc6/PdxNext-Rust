@@ -242,6 +242,108 @@ pub fn toggle_tag(tags: &mut Vec<String>, tag: &str) {
     *tags = clean_tags(tags);
 }
 
+fn fallback_tag_label_zh(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "alternative history" => Some("架空历史"),
+        "balance" => Some("平衡性"),
+        "character focuses" => Some("角色重心"),
+        "character interactions" => Some("角色互动"),
+        "characters" => Some("角色"),
+        "culture" => Some("文化"),
+        "cultures and religions" => Some("文化与宗教"),
+        "decisions" => Some("决议"),
+        "diplomacy" => Some("外交"),
+        "economy and buildings" => Some("经济与建筑"),
+        "events" => Some("事件"),
+        "expansion" => Some("扩展"),
+        "fixes" => Some("修复"),
+        "flags" => Some("旗帜"),
+        "gameplay" => Some("游戏玩法"),
+        "graphics" => Some("图形"),
+        "historical" => Some("历史"),
+        "interest groups" => Some("利益集团"),
+        "interface" => Some("界面"),
+        "journal entries" => Some("日志条目"),
+        "map" => Some("地图"),
+        "megastructures" => Some("巨型结构"),
+        "missions" => Some("任务树"),
+        "new nations" => Some("新国家"),
+        "pops" => Some("人口"),
+        "religion" => Some("宗教"),
+        "ships" => Some("舰船"),
+        "sound" => Some("音效"),
+        "species" => Some("物种"),
+        "submod" => Some("子模组"),
+        "technologies" => Some("科技"),
+        "total conversion" | "total conversions" => Some("完全转换"),
+        "trade" => Some("贸易"),
+        "translation" => Some("翻译"),
+        "units" => Some("兵种"),
+        "utilities" => Some("实用工具"),
+        "warfare" => Some("战争"),
+        _ => None,
+    }
+}
+
+/// Display label for a canonical Workshop tag value. Reuses the verified
+/// `workshop::catalog` mapping first so Studio stays aligned with the browser.
+pub fn tag_label(app_id: Option<u32>, value: &str, zh: bool) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Some(app_id) = app_id {
+        if let Some(game) = crate::workshop::catalog::game(app_id) {
+            for group in game.groups {
+                for option in group.options {
+                    if option.value.eq_ignore_ascii_case(trimmed) {
+                        let candidate = if zh { option.label_zh } else { option.label_en };
+                        if !zh || candidate != option.value {
+                            return candidate.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if zh {
+        if let Some(label) = fallback_tag_label_zh(trimmed) {
+            return label.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Resolve user input (Chinese display label or English value) back to the
+/// canonical English Workshop tag value. Unknown custom tags are kept as-is.
+pub fn resolve_tag_value(game_id: &str, app_id: Option<u32>, input: &str) -> String {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    for value in workshop_tag_catalog(game_id) {
+        if value.eq_ignore_ascii_case(trimmed) {
+            return (*value).to_string();
+        }
+        let zh = tag_label(app_id, value, true);
+        if zh == trimmed {
+            return (*value).to_string();
+        }
+    }
+    if let Some(app_id) = app_id {
+        if let Some(game) = crate::workshop::catalog::game(app_id) {
+            for group in game.groups {
+                for option in group.options {
+                    if option.value.eq_ignore_ascii_case(trimmed) || option.label_zh == trimmed {
+                        return option.value.to_string();
+                    }
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
 
 use crate::contracts::{
     AppError, AppResult, ErrorKind, GameInstallation, ModDraft, ModLocalization, PublishPreview,

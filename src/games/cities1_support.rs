@@ -79,7 +79,7 @@ fn installation(install_root: &Path, app_id: Option<u32>) -> AppResult<GameInsta
 /// exists, so this never manufactures a library entry for a machine without
 /// Cities: Skylines 1. It probes paths and metadata only; it never launches.
 pub fn discover() -> Option<GameInstallation> {
-    let mut roots: Vec<PathBuf> = steam_roots()
+    let roots: Vec<PathBuf> = steam_roots()
         .into_iter()
         .map(|root| root.join("steamapps").join("common").join("Cities_Skylines"))
         .collect();

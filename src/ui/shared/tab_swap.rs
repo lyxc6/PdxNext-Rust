@@ -6,7 +6,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::Tabs;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -123,21 +122,19 @@ impl TabSwap {
         }
     }
 
+    #[cfg(test)]
     pub fn epoch(&self) -> u64 {
         self.state.borrow().epoch
     }
 
-    /// Index that was selected before the current transition.
-    pub fn previous(&self) -> usize {
-        self.state.borrow().previous
-    }
-
     /// Opacity painted by the latest frame, retained for interruption checks.
+    #[cfg(test)]
     pub fn painted(&self) -> f32 {
         self.painted_opacity.get()
     }
 
     /// Horizontal position painted by the latest frame, in DIP.
+    #[cfg(test)]
     pub fn painted_offset(&self) -> f32 {
         self.painted_offset.get()
     }
@@ -230,29 +227,18 @@ impl TabSwap {
             .child(layer)
             .into_any_element()
     }
-    /// Drop a pending transition without replaying it, used when leaving a route.
-    pub fn finish(&self) {
-        self.settle();
-    }
-
     /// The source index for the transition currently on screen.
+    #[cfg(test)]
     pub fn source(&self) -> usize {
         self.state.borrow().previous
     }
 
     /// The target index for the transition currently on screen.
+    #[cfg(test)]
     pub fn target(&self) -> usize {
         self.state.borrow().selected
     }
 
-    /// Whether a transition still needs frames for the current resolution.
-    pub fn is_active(&self, resolution: MotionResolution) -> bool {
-        if self.epoch() == 0 {
-            return false;
-        }
-        let state = *self.state.borrow();
-        !swap_spec(state.from_opacity, state.from_offset).resolve(resolution).is_static()
-    }
 }
 
 impl Default for TabSwap {
@@ -382,11 +368,11 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn direction_follows_the_selected_index() {
-        let mut swap = TabSwap::new();
+        let swap = TabSwap::new();
         swap.sync(0);
         swap.select(2, 1.0);
         assert!(frame(&swap, 0.0).1 > 0.0);
-        let mut back = TabSwap::new();
+        let back = TabSwap::new();
         back.sync(2);
         back.select(1, -1.0);
         assert!(frame(&back, 0.0).1 < 0.0);
@@ -396,11 +382,11 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn direction_is_derived_from_the_selected_index() {
-        let mut down = TabSwap::new();
+        let down = TabSwap::new();
         down.sync(2);
         down.select(1, 1.0);
         assert!(frame(&down, 0.0).1 < 0.0, "caller direction cannot invert index order");
-        let mut up = TabSwap::new();
+        let up = TabSwap::new();
         up.sync(1);
         up.select(4, -1.0);
         assert!(frame(&up, 0.0).1 > 0.0);
@@ -408,7 +394,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn same_index_select_and_sync_do_not_restart_or_clear_a_transition() {
-        let mut swap = TabSwap::new();
+        let swap = TabSwap::new();
         swap.sync(1);
         let epoch = swap.select(2, 1.0);
         let painted = frame(&swap, 0.35);
@@ -424,7 +410,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn settled_selection_enters_from_the_target_side_without_a_retired_layer() {
-        let mut swap = TabSwap::new();
+        let swap = TabSwap::new();
         let epoch = swap.select(3, -1.0);
         let resolved = spec(&swap).resolve(MotionResolution::Animate);
         assert_eq!((resolved.opacity(0.0), resolved.offset(0.0).0), (0.0, TAB_SWAP_TRAVEL));
@@ -442,7 +428,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn third_selection_replaces_the_run_without_queueing_or_jumping() {
-        let mut swap = TabSwap::new();
+        let swap = TabSwap::new();
         swap.select(1, 1.0);
         let (before_opacity, before_offset) = frame(&swap, 0.4);
         let epoch = swap.select(2, 1.0);
@@ -464,7 +450,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn stale_frame_callbacks_cannot_overwrite_a_newer_run() {
-        let mut swap = TabSwap::new();
+        let swap = TabSwap::new();
         swap.select(1, 1.0);
         let old_epoch = swap.epoch();
         swap.select(2, 1.0);
@@ -478,7 +464,7 @@ mod tests {
     fn rapid_reversal_keeps_the_previous_frame_position_and_opacity() {
         for raw in [0.0_f32, 0.1, 0.25, 0.4, 0.6, 0.75, 0.9, 0.99] {
             for (first, reverse) in [(1usize, -1.0_f32), (2usize, 1.0_f32)] {
-                let mut swap = TabSwap::new();
+                let swap = TabSwap::new();
                 swap.select(first, 1.0);
                 let (before_opacity, before_offset) = frame(&swap, raw);
                 let epoch = swap.select(if first == 1 { 2 } else { 1 }, reverse);
@@ -500,7 +486,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_sample_reaches_rest_once_after_animation_ends() {
         for raw in [0.0_f32, 0.1, 0.25, 0.4, 0.6, 0.75, 0.9, 0.99, 1.0] {
-            let mut swap = TabSwap::new();
+            let swap = TabSwap::new();
             swap.select(2, 0.0);
             let _ = frame(&swap, raw);
             assert_eq!(swap.epoch() == 0, raw == 1.0, "raw={raw}");
@@ -509,7 +495,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn reversal_moves_from_the_painted_position_toward_zero() {
-        let mut swap = TabSwap::new();
+        let swap = TabSwap::new();
         swap.select(1, 1.0);
         let (o40, x40) = frame(&swap, 0.4);
         assert!(x40 > 0.0 && x40 < TAB_SWAP_TRAVEL && o40 > 0.0 && o40 < 1.0);
@@ -526,7 +512,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn reduced_motion_is_a_short_fade_without_travel() {
-        let mut swap = TabSwap::new();
+        let swap = TabSwap::new();
         swap.select(1, 1.0);
         assert_eq!(resolution("reduced", false), MotionResolution::Essential);
         let resolved = spec(&swap).resolve(MotionResolution::Essential);
@@ -545,7 +531,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn motion_off_clears_the_epoch_and_cannot_replay_when_reenabled() {
-        let mut swap = TabSwap::new();
+        let swap = TabSwap::new();
         swap.select(3, 1.0);
         assert_eq!(resolution("off", false), MotionResolution::Snap);
         let resolved = spec(&swap).resolve(MotionResolution::Snap);

@@ -119,11 +119,6 @@ pub(super) fn theme_hsla(value: &str) -> gpui::Hsla {
     gpui::Hsla::from(gpui::rgb(parse_theme_color(value).unwrap_or(0)))
 }
 
-/// Add an opaque alpha channel to `0xRRGGBB`.
-pub(super) fn opaque(color: u32) -> u32 {
-    (color << 8) | 0xFF
-}
-
 /// Blend two `0xRRGGBB` colours.
 pub(super) fn mix(left: u32, right: u32, amount: f32) -> u32 {
     let amount = amount.clamp(0.0, 1.0);
@@ -166,32 +161,32 @@ pub(crate) fn palette_from_theme(colors: &BTreeMap<String, String>) -> palette::
     let border = color(ThemeToken::Border);
     // Pick the base from the real background so untouched semantic colours
     // (status colours, ink on light artwork) match the theme's brightness.
-    let mut result = if palette::luminance(opaque(background)) < 0.35 {
+    let mut result = if palette::luminance(background) < 0.35 {
         palette::Palette::dark()
     } else {
         palette::Palette::light()
     };
-    result.bg = opaque(background);
-    result.sidebar = opaque(sidebar);
-    result.surface = opaque(card);
-    result.surface_hi = opaque(mix(card, text, 0.08));
-    result.surface_active = opaque(mix(card, accent, 0.18));
-    result.selected = opaque(mix(card, accent, 0.28));
-    result.border = opaque(border);
-    result.border_soft = opaque(mix(border, background, 0.35));
-    result.text = opaque(text);
-    result.muted = opaque(muted);
-    result.dim = opaque(mix(muted, background, 0.30));
-    result.accent = opaque(accent);
-    result.accent_hover = opaque(mix(accent, text, 0.18));
-    result.accent_soft = opaque(mix(accent, background, 0.75));
-    result.topbar = opaque(sidebar);
+    result.bg = background;
+    result.sidebar = sidebar;
+    result.surface = card;
+    result.surface_hi = mix(card, text, 0.08);
+    result.surface_active = mix(card, accent, 0.18);
+    result.selected = mix(card, accent, 0.28);
+    result.border = border;
+    result.border_soft = mix(border, background, 0.35);
+    result.text = text;
+    result.muted = muted;
+    result.dim = mix(muted, background, 0.30);
+    result.accent = accent;
+    result.accent_hover = mix(accent, text, 0.18);
+    result.accent_soft = mix(accent, background, 0.75);
+    result.topbar = sidebar;
     result
 }
 
 /// The seven semantic colours of a runtime palette, ready for `ThemeRepo`.
 pub(super) fn palette_theme_colors(value: &palette::Palette) -> BTreeMap<String, String> {
-    let hex = |color: u32| format!("#{:06x}", (color >> 8) & 0x00FF_FFFF);
+    let hex = |color: u32| format!("#{:06x}", color & 0x00FF_FFFF);
     let mut colors = BTreeMap::new();
     for (token, color) in [
         (ThemeToken::Background, value.bg),
@@ -225,7 +220,7 @@ pub(super) fn theme_contrast_warnings(theme: &CustomTheme) -> Vec<ThemeContrastW
                      foreground: u32,
                      background: u32,
                      minimum: f32| {
-        let ratio = palette::contrast_ratio(opaque(foreground), opaque(background));
+        let ratio = palette::contrast_ratio(foreground, background);
         if ratio + 0.05 < minimum {
             warnings.push(ThemeContrastWarning {
                 pair,
@@ -332,7 +327,7 @@ pub(super) fn normalize_theme_draft(
         token.set(&mut draft, format!("#{color:06x}"));
     }
     let background = parse_theme_color(ThemeToken::Background.color(&draft)).unwrap_or(0);
-    draft.mode = if palette::luminance(opaque(background)) < 0.35 {
+    draft.mode = if palette::luminance(background) < 0.35 {
         ThemeMode::Dark
     } else {
         ThemeMode::Light

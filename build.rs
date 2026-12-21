@@ -9,12 +9,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-changed=scripts/build.rs");
+    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/assets/pdxnext.ico");
     println!("cargo:rerun-if-env-changed=PDXNEXT_RC");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
+    }
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // GPUI builder chains in unoptimized debug builds can consume most of
+        // Windows' default 1 MB main-thread stack. Reserve 8 MB (matching
+        // typical Linux/macOS defaults) so debug sessions never overflow.
+        println!("cargo:rustc-link-arg-bin=pdxnext-rust=/STACK:8388608");
     }
     let Some(compiler) = find_resource_compiler() else {
         println!(
@@ -29,7 +35,7 @@ fn main() {
     let icon = manifest.join("src").join("assets").join("pdxnext.ico");
     if !icon.is_file() {
         println!(
-            "cargo:warning=missing {}; run scripts/generate-icon.ps1",
+            "cargo:warning=missing {}; run tools/generate-icon.ps1",
             icon.display()
         );
         return;

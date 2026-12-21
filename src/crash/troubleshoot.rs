@@ -112,15 +112,6 @@ pub enum PlanAction {
     Stop,
 }
 
-impl PlanAction {
-    fn trial(&self) -> Option<&TrialPlan> {
-        match self {
-            Self::Trial(plan) => Some(plan),
-            _ => None,
-        }
-    }
-}
-
 /// Dependency-derived units. Unknown dependency tokens are kept as warnings
 /// and do not silently disappear from the trial membership.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2274,7 +2265,7 @@ mod tests {
             ..evidence
         };
         assert_eq!(classify_evidence(&failed), TrialVerdict::StillCrashes);
-        let current = clear_baseline();
+        let _current = clear_baseline();
         let no_history = baseline_for_run("hoi4", &[]);
         assert!(matches!(no_history, BaselineDiff::MissingBaseline { .. }));
     }

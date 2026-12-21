@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn switching_games_drops_tags_the_new_catalog_does_not_verify() {
-        let ck3 = filter_groups(1158310, true);
+        let _ck3 = filter_groups(1158310, true);
         let mut tags = vec!["Balance".into(), "Culture".into(), "Overhaul".into()];
         let mut days = Some(30);
         retain_valid_selection_for(1158310, &mut tags, &mut days);

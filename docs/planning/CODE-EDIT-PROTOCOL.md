@@ -14,7 +14,7 @@
 每批次在 `local-artifacts/` 下建立一次可复用的 `src` 原字节快照（不覆盖旧快照）：
 
 ```powershell
-scripts\New-SourceSnapshot.ps1 -Reason '改码前快照：<任务说明>'
+tools\New-SourceSnapshot.ps1 -Reason '改码前快照：<任务说明>'
 ```
 
 - 快照是递归全量字节复制，包含未跟踪文件（git 不可用时无法区分跟踪状态，全量复制是其超集）。
@@ -24,7 +24,7 @@ scripts\New-SourceSnapshot.ps1 -Reason '改码前快照：<任务说明>'
 批次开始时核对一次源树未漂移；同一快照不重复校验：
 
 ```powershell
-scripts\Verify-SourceSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-<时间戳> -CheckSource
+tools\Verify-SourceSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-<时间戳> -CheckSource
 ```
 
 ## 2. 批改前清单
@@ -44,7 +44,7 @@ scripts\Verify-SourceSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-<时
 用 `Safe-EditFile.ps1` 修改单个文件，必须提供预改哈希（直接给哈希或从快照清单取）：
 
 ```powershell
-scripts\Safe-EditFile.ps1 -Path src\foo.rs -SnapshotDir local-artifacts\src-snapshot-<时间戳> -RelativePath src/foo.rs -ContentFile new-foo.rs
+tools\Safe-EditFile.ps1 -Path src\foo.rs -SnapshotDir local-artifacts\src-snapshot-<时间戳> -RelativePath src/foo.rs -ContentFile new-foo.rs
 ```
 
 - 当前哈希 ≠ 预改哈希时立即拒绝覆盖（说明文件被并发修改）。
@@ -55,7 +55,7 @@ scripts\Safe-EditFile.ps1 -Path src\foo.rs -SnapshotDir local-artifacts\src-snap
 ## 5. 严格 UTF-8 校验
 
 ```powershell
-scripts\Test-StrictUtf8.ps1 -Path src -Detailed
+tools\Test-StrictUtf8.ps1 -Path src -Detailed
 ```
 
 判定为失败的情形：非法 UTF-8 序列、UTF-8 BOM（未显式允许）、UTF-16/32 BOM、NUL 字节、U+FFFD 替换符。
@@ -66,7 +66,7 @@ scripts\Test-StrictUtf8.ps1 -Path src -Detailed
 某个文件损坏时，只恢复该文件：
 
 ```powershell
-scripts\Restore-FileFromSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-<时间戳> -RelativePath src\foo.rs
+tools\Restore-FileFromSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-<时间戳> -RelativePath src\foo.rs
 ```
 
 - 先校验快照文件与其清单哈希一致，再备份当前文件，最后原子恢复并校验。
@@ -76,7 +76,7 @@ scripts\Restore-FileFromSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-<
 ## 7. 隔离测试
 
 ```powershell
-scripts\Test-EncodingSafety.ps1 -Keep
+tools\Test-EncodingSafety.ps1 -Keep
 ```
 
 - 只在 `local-artifacts/` 的临时目录中运行，覆盖中文、直引号、弯引号。
@@ -90,6 +90,6 @@ scripts\Test-EncodingSafety.ps1 -Keep
 清单哈希：<MANIFEST.sha256.sha256>
 修改文件：
   - src/foo.rs  前 <hash>  后 <hash>  备份 local-artifacts/edit-backups/<file>
-校验输出：scripts\Test-StrictUtf8.ps1 通过（n 文件）
-恢复命令：scripts\Restore-FileFromSnapshot.ps1 -SnapshotDir <快照> -RelativePath src/foo.rs
+校验输出：tools\Test-StrictUtf8.ps1 通过（n 文件）
+恢复命令：tools\Restore-FileFromSnapshot.ps1 -SnapshotDir <快照> -RelativePath src/foo.rs
 ```

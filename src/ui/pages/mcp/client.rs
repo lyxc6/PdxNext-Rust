@@ -10,6 +10,7 @@ pub(super) fn client_group(
     program: &std::path::Path,
     keys: &[KeyInfo],
     layout: &Layout,
+    window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let lang = view.lang;
@@ -26,18 +27,20 @@ pub(super) fn client_group(
     let template = mcp::client_config(client_name, program, &view.data_root, with_key);
 
     let client_control = select_menu(
+        &view.selects,
         "mcp-client",
         pick(lang, "客户端", "Client"),
-        client_name,
         clients
             .iter()
             .enumerate()
             .map(|(index, name)| (name.to_string(), client == index))
             .collect(),
-        cx.listener(move |this, index: &usize, _, cx| {
-            this.mcp_page.client = *index;
+        window,
+        cx,
+        move |index, this, _, cx| {
+            this.mcp_page.client = index;
             cx.notify();
-        }),
+        },
     );
 
     let mode_control = segmented(

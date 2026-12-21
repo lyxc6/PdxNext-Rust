@@ -69,7 +69,6 @@ impl<'a, S: StudioPublishService> StudioPublishWorkflow<'a, S> {
 
 pub(super) trait StudioRecoveryService {
     fn list(&mut self, game_id: &str, account_id: &str) -> AppResult<Vec<ProjectRecovery>>;
-    fn detect_missing(&mut self) -> AppResult<Vec<mod_studio::MissingSnapshot>>;
     fn restore(
         &mut self,
         game_id: &str,
@@ -234,10 +233,6 @@ impl StudioRecoveryService for RealStudioService {
         mod_studio::project_recoveries(&self.store, game_id, account_id)
     }
 
-    fn detect_missing(&mut self) -> AppResult<Vec<mod_studio::MissingSnapshot>> {
-        mod_studio::detect_missing(&self.store)
-    }
-
     fn restore(
         &mut self,
         game_id: &str,
@@ -379,9 +374,6 @@ mod tests {
     impl StudioRecoveryService for FakeRecovery {
         fn list(&mut self, _: &str, _: &str) -> AppResult<Vec<ProjectRecovery>> {
             Ok(self.recoveries.clone())
-        }
-        fn detect_missing(&mut self) -> AppResult<Vec<mod_studio::MissingSnapshot>> {
-            Ok(vec![])
         }
         fn restore(
             &mut self,

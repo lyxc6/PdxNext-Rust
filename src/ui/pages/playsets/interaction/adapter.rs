@@ -1,11 +1,11 @@
 //! Persistence adapter: turns an interaction `PlaysetChange` into one
 //! `PlaySetService` write and maps failures back into the state machine.
 
-use crate::contracts::{AppError, AppResult, ErrorKind, GameInstallation, ModEntry, PlaySet};
+
+use crate::contracts::{AppError, AppResult, ErrorKind, PlaySet};
 use crate::playsets::PlaySetService;
 
 use super::model::{key, normalize_set, ordered_mods};
-use super::sort_preview::compute_sort_preview;
 use super::state::{PlaysetChange, PlaysetInteraction};
 
 /// Persist `change.after` only if the stored playset still equals
@@ -93,44 +93,6 @@ pub fn commit_interaction(
     }
 }
 
-/// Local write whose raw payload is already validated (used by drag/drop,
-/// multi-select keyboard moves and sort apply). It uses the same optimistic
-/// check and full-set commit as `persist_change`.
-pub fn commit_after_edit(
-    service: &PlaySetService,
-    state: &mut PlaysetInteraction,
-) -> AppResult<Option<PlaySet>> {
-    let Some(change) = state.pending_change() else {
-        return Ok(None);
-    };
-    commit_interaction(service, state, &change).map(Some)
-}
-
-/// Refresh a selected set from the service after an external change. Used on
-/// page reload, successful activation, or after another page updates an
-/// active playset. Keeps the interaction's new selection semantics.
-pub fn reload_selected(
-    service: &PlaySetService,
-    state: &mut PlaysetInteraction,
-    set_id: &str,
-) -> AppResult<PlaySet> {
-    let set = service.get(set_id)?;
-    state.select_set(&set);
-    Ok(set)
-}
-
-/// Recompute sort preview from a pure snapshot without mutable state; useful
-/// for the background worker while the UI keeps rendering the old draft.
-pub fn preview_sort_snapshot(
-    game: Option<&GameInstallation>,
-    library: &[ModEntry],
-    index: &super::model::LibraryIndex,
-    set: &PlaySet,
-    mode: crate::mods::AutoSortMode,
-) -> super::sort_preview::SortPreview {
-    compute_sort_preview(game, library, index, set, mode)
-}
-
 #[cfg(test)]
 mod interaction_adapter_tests {
     use super::*;
@@ -193,6 +155,40 @@ mod interaction_adapter_tests {
     }
 
     #[test]
+    fn cities1_import_checks_game_and_plugin_identity_and_picker_keeps_indexes() {
+        let temp = TempRoot::new("cities-import");
+        let service = PlaySetService::new(temp.path());
+        let game = "cities_skylines";
+        let mut library = vec![entry("asset", "Asset"), entry("plugin", "Plugin")];
+        for (i, row) in library.iter_mut().enumerate() {
+            row.game_id = game.into();
+            row.workshop_id = Some((i + 1).to_string());
+        }
+        library[0].tags = vec!["asset".into()];
+        library[1].tags = vec!["plugin".into(), "required".into()];
+        let file = temp.path().join("share.json");
+        std::fs::write(&file, r#"{"game":"cities_skylines","name":"Set","mods":[
+            {"steamId":"1"},{"steamId":"2","enabled":false},{"steamId":"3","displayName":"Plugin"}
+        ]}"#).unwrap();
+        assert!(service.import_for_game(&file, &library, "ck3").is_err());
+        assert!(service.list_for_game(game).unwrap().is_empty());
+        let empty = service.create(game, "Empty").unwrap();
+        let mut state = PlaysetInteraction::new();
+        state.select_set(&empty);
+        state.load_library(library.clone(), |_| Vec::new());
+        state.open_add_picker().unwrap();
+        let rows = state.picker_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].local_index, 1);
+        let imported = service.import_for_game(&file, &library, game).unwrap();
+        assert_eq!(imported.missing.len(), 2);
+        let set = service.get(&imported.play_set_id).unwrap();
+        assert_eq!(set.mods.len(), 1);
+        assert_eq!(set.mods[0].mod_id, "plugin");
+        assert!(set.mods[0].enabled);
+    }
+
+    #[test]
     fn persists_enabled_flag_and_membership_through_the_service() {
         let root = TempRoot::new("persist");
         let service = PlaySetService::new(root.path());
@@ -230,7 +226,8 @@ mod interaction_adapter_tests {
         assert!(state.mark_write_failed(change.generation, error.to_string()));
         assert_eq!(state.working_set().unwrap().mods.len(), 2);
         assert!(state.last_write_error().is_some());
-        reload_selected(&service, &mut state, &set.id).unwrap();
+        let refreshed = service.get(&set.id).unwrap();
+        state.select_set(&refreshed);
         assert_eq!(state.working_set().unwrap().mods.len(), 3);
     }
 }

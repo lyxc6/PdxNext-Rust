@@ -1,7 +1,7 @@
 //! Read-only inventory probe against the real local game installations.
 //!
 //! This test is ignored by default so the normal suite never performs a broad
-//! filesystem scan. Run it through `scripts/real-data-probe.ps1` or:
+//! filesystem scan. Run it through `tools/real-data-probe.ps1` or:
 //!
 //! ```text
 //! PDXNEXT_PROBE_OUT=evidence/qa/real-data-probe.json \
@@ -1046,7 +1046,7 @@ fn probe_game(game: &GameInstallation, libraries: &[PathBuf], data_root: &Path) 
 }
 
 #[test]
-#[ignore = "read-only probe that scans real installed games; run via scripts/real-data-probe.ps1"]
+#[ignore = "read-only probe that scans real installed games; run via tools/real-data-probe.ps1"]
 fn capture_real_data_inventory_probe() {
     let output_path = env::var_os("PDXNEXT_PROBE_OUT")
         .map(PathBuf::from)

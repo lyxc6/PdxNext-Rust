@@ -1,42 +1,63 @@
 use std::path::PathBuf;
 use gpui_kit::component::input::{Input, InputState, Textarea};
-use gpui_kit::component::{ActiveTheme as _};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 use crate::contracts::*;
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use crate::ui::shell::AppView;
 use super::super::*;
 use super::actions_edit::visibility_label;
 use super::state::studio_control_height;
 use crate::ui::theme;
+
 impl AppView {
-    pub(super) fn studio_description_editor(&self, cx: &App) -> Div {
+    pub(super) fn studio_description_editor(&self, cx: &mut Context<Self>) -> Div {
         let lang = self.lang;
         let typography = theme::typography();
         let description = pick(lang, "描述", "Description");
         let value = self.studio_ui.description_input.read(cx).value();
         let is_empty = value.trim().is_empty();
-        let height = px(116.0);
-        studio_row()
-            .items_start()
+        let show_preview = self.studio_ui.desc_preview_open;
+        let height = px(180.0);
+        let header = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
             .child(
-                studio_field(description, cx)
-                    .w(px(204.0))
-                    .max_w(relative(1.))
-                    .flex_grow(1.0)
-                    .child(
-                        Textarea::new(&self.studio_ui.description_input)
-                            .aria_label(description)
-                            .w_full()
-                            .h(height),
-                    ),
+                div()
+                    .text_size(px(typography.helper()))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(description),
             )
             .child(
+                kit_button("studio-desc-preview-toggle", ButtonKind::Ghost)
+                    .tab_stop(true)
+                    .label(if show_preview {
+                        pick(lang, "隐藏预览", "Hide preview")
+                    } else {
+                        pick(lang, "分栏预览", "Split preview")
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.studio_ui.desc_preview_open = !this.studio_ui.desc_preview_open;
+                        cx.notify();
+                    })),
+            );
+        let mut row = studio_row().items_start().child(
+            div().min_w_0().flex_1().child(
+                Textarea::new(&self.studio_ui.description_input)
+                    .aria_label(description)
+                    .w_full()
+                    .h(height),
+            ),
+        );
+        if show_preview {
+            row = row.child(
                 studio_field(pick(lang, "描述预览", "Description preview"), cx)
-                    .w(px(204.0))
-                    .max_w(relative(1.))
-                    .flex_grow(1.0)
+                    .min_w_0()
+                    .flex_1()
                     .child(
                         div()
                             .h(height)
@@ -44,6 +65,7 @@ impl AppView {
                             .rounded_md()
                             .border_1()
                             .border_color(cx.theme().border)
+                            .bg(cx.theme().background)
                             .overflow_y_scrollbar()
                             .px_3()
                             .py_2()
@@ -59,7 +81,9 @@ impl AppView {
                                 value
                             }),
                     ),
-            )
+            );
+        }
+        div().w_full().flex().flex_col().gap_1().child(header).child(row)
     }
 }
 
@@ -149,7 +173,12 @@ pub(super) fn studio_input_field(
         .w(px(width))
         .max_w(relative(1.))
         .flex_grow(1.0)
-        .child(Input::new(input).aria_label(label).w_full().h(px(studio_control_height())))
+        .child(
+            Input::new(input)
+                .aria_label(label)
+                .w_full()
+                .h(px(studio_control_height())),
+        )
 }
 
 pub(super) fn studio_field(label: &'static str, cx: &App) -> Div {

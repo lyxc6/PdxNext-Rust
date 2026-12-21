@@ -28,7 +28,7 @@ pub(super) struct Layout {
     pub(super) group_height: f32,
 }
 
-pub(super) fn layout(view: &AppView, viewport: Size<Pixels>) -> Layout {
+pub(super) fn layout(_view: &AppView, viewport: Size<Pixels>) -> Layout {
     let typography = theme::typography();
     let group_height = match typography.density {
         theme::Density::Compact => 44.0,
@@ -343,9 +343,4 @@ impl McpPageState {
         self.data_generation = self.data_generation.wrapping_add(1);
     }
 
-    /// Switches this page from the legacy files to the unified MCP store.
-    pub(crate) fn attach_mcp_store(&mut self, repo: McpRepo) {
-        self.mcp_repo = Some(repo);
-        self.invalidate_data();
-    }
 }

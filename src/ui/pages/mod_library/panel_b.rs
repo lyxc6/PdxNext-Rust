@@ -10,8 +10,9 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::*;
@@ -178,9 +179,10 @@ impl AppView {
         let label = |id: &'static str, text: &'static str| {
             mod_typography_label(text, helper_size, &ui_font, theme::MUTED(), true).id(id)
         };
+        let scrollbar_gutter = 14.0 * scale;
         let header = div()
             .w_full().flex_shrink_0().flex().items_center()
-            .h(px(metrics.header_height)).gap(px(columns.gap)).px(px(columns.pad))
+            .h(px(metrics.header_height)).gap(px(columns.gap)).pl(px(columns.pad)).pr(px(columns.pad + scrollbar_gutter))
             .border_b_1().border_color(gpui::rgb(theme::BORDER()))
             .child(div().w(px(columns.thumb)).flex_shrink_0())
             .child(div().flex_1().min_w_0().child(label("modlib-header-name", pick(lang, "名称", "Name"))))
@@ -200,7 +202,6 @@ impl AppView {
         let target_for_rows = target.clone();
         let font = ui_font.clone();
         let scale = typography.scale().max(0.75);
-        let name_budget = (((if compact { 26.0 } else { 38.0 }) / scale).floor() as usize).max(10);
         let supported_budget = ((12.0 / scale).floor() as usize).max(6);
         let table = table_size;
         let helper = helper_size;
@@ -242,11 +243,17 @@ impl AppView {
                         let mismatch =
                             mod_supported_mismatch(&entry.supported_version, &game_version);
                         let translated = translations_for_rows.get(&entry.name).cloned();
-                        let display_name = ellipsize(&entry.name, name_budget);
-                        let name_truncated = display_name != entry.name;
                         let name_full = entry.name.clone();
                         let supported_col = ellipsize(supported, supported_budget);
                         let size_text = format_size(entry.size_bytes);
+                        let mismatch_tip = format!(
+                            "{} {} · {} {}",
+                            pick(lang, "声明支持", "Targets"),
+                            supported,
+                            pick(lang, "当前游戏", "current"),
+                            game_version
+                        );
+
                         let thumbnail = mod_thumbnail(
                             mod_thumbnail_source(&entry, &game_id_row, &thumbnails_for_rows),
                             thumb,
@@ -306,13 +313,27 @@ impl AppView {
                             .flex_row()
                             .items_center()
                             .gap(px(columns.gap))
-                            .px(px(columns.pad))
+                            .pl(px(columns.pad))
+                            .pr(px(columns.pad + scrollbar_gutter))
+                            .relative()
                             .bg(gpui::rgb(bg))
                             .border_b_1()
                             .border_color(gpui::rgb(theme::BORDER_SOFT()))
                             .cursor_pointer()
-                            .when(!selected, |row| row.hover(|style| style.bg(gpui::rgb(theme::SURFACE_HI()))))
-                            .when(selected, |row| row.border_color(gpui::rgb(theme::ACCENT())))
+                            .when(!selected, |row| {
+                                row.hover(|style| style.bg(gpui::rgb(theme::SURFACE_HI())))
+                            })
+                            .when(selected, |row| {
+                                row.child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .top_0()
+                                        .bottom_0()
+                                        .w(px(2.0))
+                                        .bg(gpui::rgb(theme::ACCENT())),
+                                )
+                            })
                             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                                 this.selected_mod_id = Some(id_select.clone());
                                 window.focus(&this.list_focus, cx);
@@ -350,40 +371,65 @@ impl AppView {
                                             .flex_row()
                                             .gap_2()
                                             .items_center()
+                                            .min_w_0()
                                             .overflow_hidden()
                                             .id(("modlib-name", index))
-                                            .when(name_truncated, |this| {
-                                                this.tooltip(move |window, cx| {
-                                                    Tooltip::new(name_full.clone())
-                                                        .build(window, cx)
-                                                })
+                                            .tooltip(move |window, cx| {
+                                                Tooltip::new(name_full.clone())
+                                                    .build(window, cx)
                                             })
-                                            .child(mod_typography_label(
-                                                display_name,
-                                                table,
-                                                &font,
-                                                theme::TEXT(),
-                                                false,
-                                            ))
-                                            .when(mismatch, |this| {
-                                                this.child(mod_typography_label(
-                                                    "!",
-                                                    helper,
+                                            .child(
+                                                mod_typography_label(
+                                                    entry.name.clone(),
+                                                    table,
                                                     &font,
-                                                    theme::GOLD(),
-                                                    true,
-                                                ))
+                                                    theme::TEXT(),
+                                                    false,
+                                                )
+                                                .min_w_0()
+                                                .truncate(),
+                                            )
+                                            .when(mismatch, |this| {
+                                                this.child(
+                                                    div()
+                                                        .id(("modlib-mismatch", index))
+                                                        .flex_shrink_0()
+                                                        .flex()
+                                                        .items_center()
+                                                        .tooltip(move |window, cx| {
+                                                            Tooltip::new(mismatch_tip.clone())
+                                                                .build(window, cx)
+                                                        })
+                                                        .child(
+                                                            Icon::new(IconName::TriangleAlert)
+                                                                .size(px(14.0))
+                                                                .text_color(gpui::rgb(theme::GOLD())),
+                                                        ),
+                                                )
                                             })
                                             .when(
                                                 flags.duplicates.contains(&mod_stable_key(&entry)),
                                                 |this| {
-                                                    this.child(mod_typography_label(
-                                                        pick(lang, "重复", "Dup"),
-                                                        helper,
-                                                        &font,
-                                                        theme::GOLD(),
-                                                        false,
-                                                    ))
+                                                    this.child(
+                                                        div()
+                                                            .id(("modlib-dup", index))
+                                                            .flex_shrink_0()
+                                                            .tooltip(move |window, cx| {
+                                                                Tooltip::new(pick(
+                                                                    lang,
+                                                                    "检测到重复安装",
+                                                                    "Duplicate installation detected",
+                                                                ))
+                                                                .build(window, cx)
+                                                            })
+                                                            .child(mod_typography_label(
+                                                                pick(lang, "重复", "Dup"),
+                                                                helper,
+                                                                &font,
+                                                                theme::GOLD(),
+                                                                false,
+                                                            )),
+                                                    )
                                                 },
                                             )
                                             .when(
@@ -391,34 +437,67 @@ impl AppView {
                                                     .missing_dependencies
                                                     .contains(&mod_stable_key(&entry)),
                                                 |this| {
-                                                    this.child(mod_typography_label(
-                                                        pick(lang, "缺前置", "Missing dep"),
-                                                        helper,
-                                                        &font,
-                                                        theme::GOLD(),
-                                                        false,
-                                                    ))
+                                                    this.child(
+                                                        div()
+                                                            .id(("modlib-missing-dep", index))
+                                                            .flex_shrink_0()
+                                                            .tooltip(move |window, cx| {
+                                                                Tooltip::new(pick(
+                                                                    lang,
+                                                                    "缺少前置 Mod",
+                                                                    "Missing prerequisite mod",
+                                                                ))
+                                                                .build(window, cx)
+                                                            })
+                                                            .child(mod_typography_label(
+                                                                pick(lang, "缺前置", "Missing dep"),
+                                                                helper,
+                                                                &font,
+                                                                theme::GOLD(),
+                                                                false,
+                                                            )),
+                                                    )
                                                 },
                                             )
                                             .when(member_disabled, |this| {
-                                                this.child(mod_typography_label(
-                                                    pick(lang, "已停用成员", "disabled member"),
-                                                    helper,
-                                                    &font,
-                                                    theme::MUTED(),
-                                                    false,
-                                                ))
+                                                this.child(
+                                                    mod_typography_label(
+                                                        pick(lang, "已停用成员", "disabled member"),
+                                                        helper,
+                                                        &font,
+                                                        theme::MUTED(),
+                                                        false,
+                                                    )
+                                                    .flex_shrink_0(),
+                                                )
                                             }),
                                     )
                                     .when_some(translated, |this, text| {
-                                        this.child(mod_typography_label(
-                                            ellipsize(&text, name_budget),
-                                            helper,
-                                            &font,
-                                            theme::MUTED(),
-                                            false,
-                                        ))
-                                    })
+                                        let text_full = text.clone();
+                                        this.child(
+                                            div()
+                                                .id(("modlib-translated", index))
+                                                .w_full()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .tooltip(move |window, cx| {
+                                                    Tooltip::new(text_full.clone())
+                                                        .build(window, cx)
+                                                })
+                                                .child(
+                                                    mod_typography_label(
+                                                        text,
+                                                        helper,
+                                                        &font,
+                                                        theme::MUTED(),
+                                                        false,
+                                                    )
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .truncate(),
+                                                ),
+                                        )
+                                    }),
                             )
                             .when(supported_w > 0.0, |this| {
                                 this.child(
@@ -465,6 +544,16 @@ impl AppView {
         .min_h_0()
         .into_any_element();
 
+        let list_with_scrollbar = div()
+            .relative()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list)
+            .child(Scrollbar::vertical(&self.scroll_handle));
+
         div()
             .w_full()
             .flex_1()
@@ -472,7 +561,7 @@ impl AppView {
             .flex()
             .flex_col()
             .child(header)
-            .child(list)
+            .child(list_with_scrollbar)
             .into_any_element()
     }
 }

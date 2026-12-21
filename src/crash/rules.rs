@@ -16,7 +16,6 @@ pub(crate) struct ParsedLine {
 pub(crate) struct ParsedBlock {
     pub file: std::path::PathBuf,
     pub line: usize,
-    pub time: String,
     pub origin: String,
     pub message: String,
     pub lines: Vec<ParsedLine>,
@@ -54,10 +53,6 @@ pub(crate) struct ExceptionInfo {
     pub header: Option<String>,
     pub header_line: usize,
     pub excerpt: String,
-}
-
-fn contains_ci(haystack: &str, needle: &str) -> bool {
-    haystack.to_ascii_lowercase().contains(&needle.to_ascii_lowercase())
 }
 
 fn one_of(lower: &str, phrases: &[&str]) -> bool {
@@ -102,14 +97,6 @@ fn parse_unity_header(line: &str) -> Option<(String, String, String)> {
     Some((time.to_string(), format!("Unity/{level}"), message))
 }
 
-pub(crate) fn parse_paradox_header(line: &str) -> Option<(String, String, String)> {
-    parse_clock_header(line)
-}
-
-pub(crate) fn parse_unity_header_tuple(line: &str) -> Option<(String, String, String)> {
-    parse_unity_header(line)
-}
-
 fn standalone_fatal(line: &str) -> Option<(String, String, String)> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
@@ -149,7 +136,7 @@ pub(crate) fn parse_log_blocks(
     for (index, raw_line) in text.lines().enumerate() {
         let number = line_base + index + 1;
         let line = raw_line.trim_end_matches('\r');
-        if let Some((time, origin, message)) =
+        if let Some((_time, origin, message)) =
             parse_clock_header(line).or_else(|| parse_unity_header(line))
         {
             if let Some(block) = current.take() {
@@ -158,7 +145,6 @@ pub(crate) fn parse_log_blocks(
             current = Some(ParsedBlock {
                 file: path.to_path_buf(),
                 line: number,
-                time,
                 origin,
                 message: message.clone(),
                 lines: vec![ParsedLine {
@@ -166,12 +152,11 @@ pub(crate) fn parse_log_blocks(
                     text: line.to_string(),
                 }],
             });
-        } else if let Some((time, origin, message)) = standalone_fatal(line) {
+        } else if let Some((_time, origin, message)) = standalone_fatal(line) {
             if current.is_none() {
                 current = Some(ParsedBlock {
                     file: path.to_path_buf(),
                     line: number,
-                    time,
                     origin,
                     message,
                     lines: vec![ParsedLine {
@@ -194,7 +179,6 @@ pub(crate) fn parse_log_blocks(
             current = Some(ParsedBlock {
                 file: path.to_path_buf(),
                 line: number,
-                time: String::new(),
                 origin: String::new(),
                 message: line.to_string(),
                 lines: vec![ParsedLine {
@@ -553,7 +537,6 @@ pub(crate) fn classify_exception_text(
     let block = ParsedBlock {
         file: path.to_path_buf(),
         line: line_base + header_line,
-        time: info.timestamp.clone().unwrap_or_default(),
         origin: "exception.txt".to_string(),
         message: message.clone(),
         lines,
@@ -843,55 +826,4 @@ fn normalize_signature_message(message: &str) -> String {
         compact = compact.chars().take(180).collect();
     }
     compact
-}
-
-pub(crate) fn is_error_line_count(text: &str) -> usize {
-    text.lines()
-        .filter(|line| {
-            let lower = line.to_ascii_lowercase();
-            !is_benign_line(&lower)
-                && (lower.contains("error")
-                    || lower.contains("exception")
-                    || lower.contains("fatal")
-                    || lower.contains("failed"))
-        })
-        .count()
-}
-
-pub(crate) fn looks_like_error_text(text: &str) -> bool {
-    let lower = stripped_text_from_text(text);
-    crash_code_for(&lower).is_some()
-        || lower.contains("script system error")
-        || lower.contains("postvalidate of effect")
-        || lower.contains("unhandled exception")
-        || lower.contains("assertion failed")
-        || lower.contains("assert failed")
-        || lower.contains("crash detected")
-        || lower.contains("stack trace:")
-        || lower.contains("panic:")
-        || lower.contains("failed to load")
-        || lower.contains("failed to initialize")
-        || (lower.contains("error") && !lower.contains("no error") && !lower.contains("0 error"))
-}
-
-fn stripped_text_from_text(text: &str) -> String {
-    text.lines()
-        .filter(|line| !is_benign_line(&line.to_ascii_lowercase()))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_ascii_lowercase()
-}
-
-pub(crate) fn is_override_text(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("overriding entry '") && lower.contains("for database '")
-}
-
-pub(crate) fn version_notice_text(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    !crash_code_for(&lower).is_some() && is_version_notice(&lower)
-}
-
-pub(crate) fn contains_ci_pub(haystack: &str, needle: &str) -> bool {
-    contains_ci(haystack, needle)
 }

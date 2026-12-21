@@ -1,7 +1,6 @@
 use crate::contracts::{AppError, AppResult, ErrorKind};
 use crate::settings::AppSettings;
 use serde_json::{json, Value};
-use std::path::Path;
 use std::process::Command;
 
 const SYSTEM_PROMPT: &str = "Translate the user text into {language}. Keep names, numbers, \
@@ -208,11 +207,6 @@ pub fn parse_translation(response: &Value) -> AppResult<String> {
 /// Translate a short sample so the settings page can verify the credentials.
 pub fn test_translation(settings: &AppSettings) -> AppResult<String> {
     super::content_translation::translate_sample(settings)
-}
-
-/// Cache directory used for translation results.
-pub fn translation_cache_dir(cache_root: &Path) -> std::path::PathBuf {
-    cache_root.join("workshop-translations")
 }
 
 #[cfg(test)]

@@ -83,9 +83,18 @@ impl Render for AppView {
             .min_h_0()
             .w_full()
             .h_full()
-            .when(!(self.route == Route::Library && !self.narrow), |this| {
-                this.overflow_y_scroll()
-            })
+            .when(
+                !(self.route == Route::Library && !self.narrow)
+                    && self.route != Route::Saves
+                    && self.route != Route::ModStudio,
+                |this| this.overflow_y_scroll(),
+            )
+            .when(
+                (self.route == Route::Library && !self.narrow)
+                    || self.route == Route::Saves
+                    || self.route == Route::ModStudio,
+                |this| this.flex().flex_col(),
+            )
             .when(home, |this| this.bg(gpui::rgba(0x00000000)))
             .child(
                 div()
@@ -97,7 +106,15 @@ impl Render for AppView {
                     .when(
                         matches!(
                             self.route,
-                            Route::Playsets | Route::ModLibrary | Route::Workshop
+                            Route::Playsets
+                                | Route::ModLibrary
+                                | Route::Workshop
+                                | Route::ModStudio
+                                | Route::Saves
+                                | Route::Settings
+                                | Route::Accounts
+                                | Route::Mcp
+                                | Route::Updates
                         ) || (self.route == Route::Library && !self.narrow),
                         |this| this.h_full().min_h_0().flex().flex_col(),
                     )
@@ -109,18 +126,10 @@ impl Render for AppView {
                     .child(page),
             );
         let confirm = self.confirm.clone();
-        // Any toast set outside `notify_toast` still gets a countdown. The
-        // message comparison is only a fallback; repeated pushes go through
-        // `notify_toast`, which always restarts the timer.
-        let unarmed = self
-            .toast
-            .as_ref()
-            .map(|toast| toast.message.clone())
-            .filter(|message| self.toast_armed.as_deref() != Some(message.as_str()));
-        if unarmed.is_some() {
-            self.arm_toast(cx);
-        }
-        let toast_state = self.toast.clone();
+        // Flush any pending toast (including direct `self.toast = Some(...)`
+        // assignments outside `notify_toast`) into the official gpui-kit
+        // NotificationList component.
+        self.flush_toast_notification(window, cx);
         let home_backdrop = if home {
             Some(self.render_home_backdrop(available_width, available_height, cx))
         } else {
@@ -146,7 +155,7 @@ impl Render for AppView {
             .text_color(gpui::rgb(theme::TEXT()))
             .font_family(self.typography.font_family.clone())
             .track_focus(&self.root_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     if this.home_more_open {
                         this.home_more_open = false;
@@ -156,15 +165,8 @@ impl Render for AppView {
                         // popovers, so it consumes Esc first.
                         this.confirm = None;
                         this.pending_confirm_action = None;
-                        this.toast = None;
+                        this.clear_notifications(window, cx);
                         cx.notify();
-                    } else if this.home_news.playset_menu_open
-                        || this.home_news.playset_menu_visible
-                    {
-                        // Focus may sit outside the trigger/menu, so the root
-                        // handler owns Esc too; `close_playset_menu` is the one
-                        // close path (it ignores repeated calls).
-                        this.close_playset_menu(cx);
                     } else if !this.sidebar_collapsed {
                         // UI-SPEC 2.2: Esc collapses the sidebar once no
                         // overlay owns the key.
@@ -189,15 +191,6 @@ impl Render for AppView {
                             .child(content_area),
                     ),
             )
-            .when_some(toast_state, |this, state| {
-                this.child(toast(
-                    &state,
-                    cx.listener(|this, _, _, cx| {
-                        this.toast = None;
-                        cx.notify();
-                    }),
-                ))
-            })
             .when_some(confirm, |this, state| {
                 this.child(confirm_modal(
                     &state,
@@ -213,18 +206,21 @@ impl Render for AppView {
                                 Some(PendingConfirmAction::DeletePlayset(id)) => {
                                     let service = crate::playsets::PlaySetService::new(&this.data_root);
                                     match service.delete(&id) {
-                                        Ok(_) => {
+                                        Ok(deleted) => {
                                             this.selected_playset_id = None;
-                                            let _ = this.reload_playsets_sync();
-                                            let _ = this.sync_active_playset(cx);
-                                            this.toast = Some(ToastState {
-                                                message: pick(
-                                                    this.lang,
-                                                    "播放集已删除并同步当前配置",
-                                                    "Playset deleted and configuration synced",
-                                                )
-                                                .to_string(),
-                                                tone: Tone::Green,
+                                            let result = this.reload_playsets_sync().and_then(|_| {
+                                                if deleted.active { this.sync_active_playset(cx) } else { Ok(()) }
+                                            });
+                                            this.toast = Some(match result {
+                                                Ok(()) => ToastState {
+                                                    message: pick(this.lang, "播放集已删除", "Playset deleted").to_string(),
+                                                    tone: Tone::Green,
+                                                },
+                                                Err(error) => ToastState {
+                                                    message: format!("{} {error}", pick(this.lang,
+                                                        "播放集已删除，刷新或同步失败。", "Playset deleted. Refresh or sync failed.")),
+                                                    tone: Tone::Red,
+                                                },
                                             });
                                         }
                                         Err(error) => {

@@ -4,6 +4,7 @@
 #[derive(Clone, Copy, Debug)]
 pub struct CatalogGame {
     pub app_id: u32,
+    #[allow(dead_code)]
     pub title: &'static str,
     pub time_windows: &'static [i32],
     pub groups: &'static [CatalogGroup],
@@ -44,17 +45,17 @@ const G1158310: &[CatalogGroup] = &[
             CatalogOption {
                 value: "Character Focuses",
                 label_en: "Character Focuses",
-                label_zh: "Character Focuses",
+                label_zh: "角色重心",
             },
             CatalogOption {
                 value: "Character Interactions",
                 label_en: "Character Interactions",
-                label_zh: "Character Interactions",
+                label_zh: "角色互动",
             },
             CatalogOption {
                 value: "Culture",
                 label_en: "Culture",
-                label_zh: "Culture",
+                label_zh: "文化",
             },
             CatalogOption {
                 value: "Decisions",
@@ -129,7 +130,7 @@ const G1158310: &[CatalogGroup] = &[
             CatalogOption {
                 value: "Submod",
                 label_en: "Submod",
-                label_zh: "Submod",
+                label_zh: "子模组",
             },
         ],
     },

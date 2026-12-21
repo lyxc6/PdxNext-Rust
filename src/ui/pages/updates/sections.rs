@@ -109,18 +109,10 @@ pub(super) fn page_button<F>(
 where
     F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 {
-    let button = Button::new(id)
+    kit_button(id, kind)
         .accessibility_id(format!("updates.{id}"))
         .label(label)
-        .h(px(32.0));
-    let button = match kind {
-        ButtonKind::Primary => button.primary(),
-        ButtonKind::Secondary => button.outline(),
-        ButtonKind::Ghost => button.ghost(),
-        ButtonKind::Danger => button.danger(),
-        ButtonKind::SoftAccent => button.secondary(),
-    };
-    button.on_click(on_click)
+        .on_click(on_click)
 }
 
 pub(super) fn disabled_page_button(
@@ -128,18 +120,10 @@ pub(super) fn disabled_page_button(
     label: &'static str,
     kind: ButtonKind,
 ) -> Button {
-    let button = Button::new(id)
+    kit_button(id, kind)
         .accessibility_id(format!("updates.{id}"))
         .label(label)
         .disabled(true)
-        .h(px(32.0));
-    match kind {
-        ButtonKind::Primary => button.primary(),
-        ButtonKind::Secondary => button.outline(),
-        ButtonKind::Ghost => button.ghost(),
-        ButtonKind::Danger => button.danger(),
-        ButtonKind::SoftAccent => button.secondary(),
-    }
 }
 
 pub(super) fn install_result_alert(

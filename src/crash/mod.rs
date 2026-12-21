@@ -48,15 +48,6 @@ struct ModCandidate {
 }
 
 #[derive(Clone, Debug)]
-struct LogBlock {
-    file: PathBuf,
-    time: String,
-    origin: String,
-    message: String,
-    lines: Vec<String>,
-}
-
-#[derive(Clone, Debug)]
 struct BlockMatch {
     mod_entry: ModEntry,
     reasons: Vec<MatchReason>,
@@ -483,137 +474,6 @@ fn is_benign_error_line(lower: &str) -> bool {
         || lower.contains("errorcount=0")
 }
 
-fn parse_paradox_header(line: &str) -> Option<(String, String, String)> {
-    // [HH:mm:ss][origin]: message
-    if !line.starts_with('[') {
-        return None;
-    }
-    let close_time = line.find("][")?;
-    let time = line.get(1..close_time)?;
-    if time.len() != 8
-        || time.as_bytes().get(2) != Some(&b':')
-        || time.as_bytes().get(5) != Some(&b':')
-    {
-        return None;
-    }
-    let after = &line[close_time + 2..];
-    let origin_end = after.find("]:")?;
-    let origin = after[..origin_end].trim().to_string();
-    let message = after[origin_end + 2..].trim_start().to_string();
-    Some((time.to_string(), origin, message))
-}
-
-fn parse_unity_header(line: &str) -> Option<(String, String, String)> {
-    // [2026-12-18 09:08:07,123] [ERROR] message
-    if !line.starts_with('[') {
-        return None;
-    }
-    let close_time = line.find(']')?;
-    let time = line[1..close_time].trim();
-    if time.len() < 19 || !time.contains('-') || !time.contains(':') {
-        return None;
-    }
-    let rest = line[close_time + 1..].trim_start();
-    let rest = rest.strip_prefix('[')?;
-    let level_end = rest.find(']')?;
-    let level = rest[..level_end].trim();
-    let message = rest[level_end + 1..].trim_start().to_string();
-    Some((time.to_string(), format!("Unity/{level}"), message))
-}
-
-fn parse_log_blocks(path: &Path, text: &str) -> Vec<LogBlock> {
-    let mut blocks: Vec<LogBlock> = Vec::new();
-    let mut current: Option<LogBlock> = None;
-    for raw_line in text.lines() {
-        let line = raw_line.trim_end_matches('\r');
-        if let Some((time, origin, message)) =
-            parse_paradox_header(line).or_else(|| parse_unity_header(line))
-        {
-            if let Some(block) = current.take() {
-                blocks.push(block);
-            }
-            current = Some(LogBlock {
-                file: path.to_path_buf(),
-                time,
-                origin,
-                message: message.clone(),
-                lines: vec![line.to_string()],
-            });
-        } else if let Some(block) = current.as_mut() {
-            block.lines.push(line.to_string());
-        } else if !line.trim().is_empty() {
-            current = Some(LogBlock {
-                file: path.to_path_buf(),
-                time: String::new(),
-                origin: String::new(),
-                message: line.to_string(),
-                lines: vec![line.to_string()],
-            });
-        }
-    }
-    if let Some(block) = current {
-        blocks.push(block);
-    }
-    blocks
-}
-
-fn is_error_block(block: &LogBlock) -> bool {
-    let origin = block.origin.to_ascii_lowercase();
-    if origin.contains("error")
-        || origin.contains("fatal")
-        || origin.contains("exception")
-        || origin.contains("unity/error")
-        || origin.contains("unity/fatal")
-        || origin.contains("unity/exception")
-    {
-        return true;
-    }
-    let text = block.lines.join("\n").to_ascii_lowercase();
-    if text.lines().any(is_benign_error_line) {
-        let filtered: String = text
-            .lines()
-            .filter(|line| !is_benign_error_line(line))
-            .collect::<Vec<_>>()
-            .join("\n");
-        return looks_like_error_text(&filtered);
-    }
-    looks_like_error_text(&text)
-}
-
-fn looks_like_error_text(lower: &str) -> bool {
-    const PHRASES: &[&str] = &[
-        "script system error",
-        "postvalidate of effect",
-        "unhandled exception",
-        "exception_access_violation",
-        "assertion failed",
-        "assert failed",
-        "fatal error",
-        "failed to load",
-        "failed to initialize",
-        "failed to open",
-        "could not find",
-        "could not open",
-        "unable to load",
-        "crash detected",
-        "segmentation fault",
-        "stack trace:",
-        "panic:",
-    ];
-    if PHRASES.iter().any(|phrase| lower.contains(phrase)) {
-        return true;
-    }
-    if lower.contains("error")
-        && !lower.contains("no error")
-        && !lower.contains("0 error")
-        && !lower.contains("error_count: 0")
-        && !lower.contains("errorcount: 0")
-    {
-        return true;
-    }
-    false
-}
-
 fn truncate_chars(value: &str, limit: usize) -> String {
     let mut output = String::new();
     for (index, ch) in value.chars().enumerate() {
@@ -628,13 +488,6 @@ fn truncate_chars(value: &str, limit: usize) -> String {
         }
     }
     output
-}
-
-fn extract_source_paths(text: &str) -> Vec<String> {
-    scan_source_locations(text)
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect()
 }
 
 /// Script locations with their line number, ready to show and to copy.
@@ -1105,52 +958,6 @@ fn parse_crash_meta(text: &str) -> HashMap<String, String> {
         }
     }
     values
-}
-
-fn exception_text_summary(text: &str) -> (Option<String>, String) {
-    let mut header = None;
-    let mut app = None;
-    let mut version = None;
-    let mut excerpt = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if header.is_none()
-            && (trimmed.contains("Unhandled Exception")
-                || trimmed.to_ascii_lowercase().contains("exception"))
-        {
-            header = Some(trimmed.to_string());
-        }
-        if let Some(value) = trimmed.strip_prefix("Application:") {
-            app = Some(value.trim().to_string());
-        } else if let Some(value) = trimmed.strip_prefix("Version:") {
-            version = Some(value.trim().to_string());
-        }
-        if excerpt.len() < 6 && !trimmed.starts_with("Stack Trace:") {
-            excerpt.push(trimmed.to_string());
-        }
-    }
-    let mut parts = Vec::new();
-    if let Some(app) = app {
-        parts.push(format!("程序 {app}"));
-    }
-    if let Some(version) = version {
-        parts.push(format!("版本 {version}"));
-    }
-    let prefix = if parts.is_empty() {
-        String::new()
-    } else {
-        format!("{}；", parts.join("，"))
-    };
-    (
-        header,
-        format!(
-            "{prefix}{}",
-            truncate_chars(&excerpt.join(" | "), MAX_EXCERPT_CHARS)
-        ),
-    )
 }
 
 /// Document key of the last record index for one game.
@@ -2011,10 +1818,6 @@ pub fn analyze_crash_by_id(game_id: &str, data_root: &Path) -> AppResult<Vec<Cra
 }
 
 
-pub(crate) fn evidence_kind_title(kind: EvidenceKind) -> &'static str {
-    kind.title()
-}
-
 fn log_role_from_kind(kind: &str, from_bundle: bool) -> LogRole {
     match kind {
         "exception" => LogRole::CrashException,
@@ -2054,32 +1857,6 @@ fn is_database_conflicts_path(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.eq_ignore_ascii_case("database_conflicts.log"))
-}
-
-fn scan_candidate_files(directory: &Path, output: &mut Vec<PathBuf>) {
-    let mut entries: Vec<_> = fs::read_dir(directory)
-        .map(|iter| iter.flatten().collect())
-        .unwrap_or_default();
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        if output.len() >= MAX_LISTED_LOGS {
-            break;
-        }
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_symlink() {
-            continue;
-        }
-        if kind.is_file() {
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if name.ends_with(".log") || name == "exception.txt" || name == "meta.yml" || name == "meta.yaml" {
-                output.push(entry.path());
-            }
-        } else if kind.is_dir() {
-            scan_candidate_files(&entry.path(), output);
-        }
-    }
 }
 
 fn bundle_inputs(bundle: &CrashBundle) -> Vec<(PathBuf, String)> {
@@ -2198,52 +1975,11 @@ fn evidence_from_rule(
     }
 }
 
-#[derive(Clone, Debug)]
-struct Occurrence {
-    block: rules::ParsedBlock,
-    rule: rules::RuleMatch,
-    files: Vec<EvidenceRef>,
-    occurrences: usize,
-}
-
 fn source_location_paths(locations: &[String]) -> Vec<String> {
     locations
         .iter()
         .map(|location| location_path(location).to_string())
         .collect()
-}
-
-fn diagnostic_item_from_notice(notice: &RecordNotice) -> AnalysisSupplement {
-    let title = match notice.code {
-        RuleCode::DatabaseOverrideNotice => "数据库定义覆盖提示".to_string(),
-        RuleCode::ModVersionNotice => "Mod 版本声明提示".to_string(),
-        _ => "日志提示".to_string(),
-    };
-    let dedupe_key = format!(
-        "notice:{}:{}:{}:{}",
-        notice.code.as_str(),
-        notice.path.display(),
-        notice.line,
-        notice.summary
-    );
-    AnalysisSupplement {
-        source: SupplementSource::ModIndex,
-        code: notice.code.as_str().to_string(),
-        title,
-        summary: notice.summary.clone(),
-        recommendation: notice.recommendation.clone(),
-        strength: notice.strength,
-        severity: notice.severity,
-        is_crash: false,
-        files: vec![EvidenceRef {
-            path: notice.path.clone(),
-            line: notice.line,
-        }],
-        mod_ids: Vec::new(),
-        mod_names: notice.mod_names.clone(),
-        dedupe_key,
-        evidence: vec![notice.summary.clone()],
-    }
 }
 
 fn canonicalize_supplement(mut item: AnalysisSupplement) -> AnalysisSupplement {
@@ -2624,25 +2360,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_paradox_and_unity_headers() {
-        let paradox =
-            parse_paradox_header("[12:34:56][error.cpp:42]: Script system error").unwrap();
-        assert_eq!(paradox.0, "12:34:56");
-        assert_eq!(paradox.1, "error.cpp:42");
-        assert_eq!(paradox.2, "Script system error");
-        let unity =
-            parse_unity_header("[2026-12-18 12:34:56,789] [ERROR] NullReferenceException").unwrap();
-        assert_eq!(unity.1, "Unity/ERROR");
-        assert_eq!(unity.2, "NullReferenceException");
-    }
-
-    #[test]
     fn extracts_script_paths_and_db_overrides() {
-        let paths = extract_source_paths(
-            "Script location: common/scripted_effects/foo.txt:123, events\\bar.txt:4",
-        );
-        assert!(paths.contains(&"common/scripted_effects/foo.txt".to_string()));
-        assert!(paths.contains(&"events/bar.txt".to_string()));
         let locations = extract_source_locations(
             "Script location: common/scripted_effects/foo.txt:123, events\\bar.txt:4",
         );
@@ -2656,13 +2374,5 @@ mod tests {
         assert_eq!(record.database, "common/landed_titles");
         assert_eq!(record.file_path, "common/x.txt");
         assert_eq!(record.line, Some(12));
-    }
-
-    #[test]
-    fn clean_log_text_is_not_an_error() {
-        assert!(!looks_like_error_text(
-            "initialized graphics backend successfully\n0 errors"
-        ));
-        assert!(looks_like_error_text("script system error: bad effect"));
     }
 }

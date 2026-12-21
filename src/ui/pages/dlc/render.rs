@@ -5,7 +5,6 @@ use crate::ui::pages::*;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input};
 use gpui_kit::component::{Disableable as _, Sizable as _, Size};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 
@@ -17,7 +16,11 @@ use super::cover::*;
 use super::details::*;
 use super::state::*;
 
-pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
+pub(crate) fn render(
+    app: &mut AppView,
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
     let lang = app.lang;
     let Some(game) = app.active_game() else {
         return div()
@@ -116,6 +119,26 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
     let tools_busy = page.loading || page.checking_account || page.saving;
     let refresh_label = pick(lang, "刷新", "Refresh");
     let field_width = 208.0 * theme::typography().scale();
+    let dlc_suggest_items: Vec<SuggestItem> = page
+        .entries
+        .iter()
+        .map(|entry| SuggestItem::new(entry.name.clone(), "DLC"))
+        .collect();
+    let dlc_repo = app
+        .app_data
+        .as_ref()
+        .map(|d| d.repos().search_history.clone());
+    let dlc_suggest = search_suggest_state(
+        &app.search_suggests,
+        "dlc",
+        &page.search,
+        dlc_repo,
+        dlc_suggest_items,
+        lang,
+        window,
+        cx,
+        None,
+    );
     let mut toolbar = div().flex().gap_2().flex_wrap().items_center()
         // Grow with the shared typography size instead of clipping at a fixed height.
         .child(
@@ -123,6 +146,7 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
                 .w(px(field_width))
                 .child(
                     Input::new(&page.search)
+                        .list(&dlc_suggest)
                         .w_full()
                         .min_h(px(theme::typography().control_height())),
                 ),
@@ -273,27 +297,192 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
     }
     if let Some(patch) = &page.patch {
         let patch_label = pick(lang, "本地补丁状态", "Local patch status");
-        content = content.child(div().border_t_1().border_color(gpui::rgb(theme::BORDER_SOFT())).pt_2()
-            .child(Button::new("dlc-patch-info")
-                .label(patch_label)
-                .tooltip(patch_label)
-                .with_size(Size::Small)
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.dlc_page.show_patch = !this.dlc_page.show_patch;
-                    cx.notify();
-                })))
-            .when(page.show_patch, |this| this.child(
-                div().flex().flex_col().gap_1().px_2().py_2()
-                    .child(muted(if !patch.supported {
-                        pick(lang, "未找到 Steam API 文件。", "No Steam API library found.")
-                    } else if patch.loader_present || patch.configured {
-                        pick(lang, "检测到本地补丁标记。", "Local patch markers detected.")
-                    } else {
-                        pick(lang, "未检测到本地补丁标记。", "No local patch markers detected.")
-                    }))
-                    .child(muted(format!("{} {}", patch.backups.len(), pick(lang, "份备份 · 只读", "backups · Read-only"))))
+        let patch_state = patch.state_label(lang == Lang::Zh);
+        let state_tone = if patch.state == crate::dlc::DlcPatchState::Patched {
+            BadgeTone::Green
+        } else if matches!(
+            patch.state,
+            crate::dlc::DlcPatchState::PatchedOther
+                | crate::dlc::DlcPatchState::SteamOverwrote
+                | crate::dlc::DlcPatchState::UnverifiedVersion
+        ) {
+            BadgeTone::Gold
+        } else {
+            BadgeTone::Neutral
+        };
+        let app_version = patch
+            .matched_version
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .map(|value| format!(" · {value}"))
+            .unwrap_or_default();
+        let source_label = patch
+            .primary_api
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or("steam_api.dll");
+        let busy = page.patch_busy;
+        let apply_enabled = patch.supported
+            && patch.can_apply
+            && !busy
+            && patch.state != crate::dlc::DlcPatchState::Patched;
+        let restore_enabled = patch.can_revert && !busy;
+        let apply_label = pick(lang, "应用补丁", "Apply patch");
+        let restore_label = pick(lang, "移除补丁", "Remove patch");
+
+        let mut panel = div().flex().flex_col().gap_2().px_2().py_2();
+        panel = panel.child(muted(format!("{}{}", patch.note, app_version)));
+        panel = panel.child(muted(format!(
+            "{} · {}",
+            source_label,
+            if patch.backups.is_empty() {
+                pick(lang, "尚无备份", "no backup yet")
+            } else {
+                pick(lang, "已有原版备份", "original backup present")
+            }
+        )));
+        if patch.backup_suspect {
+            panel = panel.child(muted(pick(
+                lang,
+                "现有备份不是已登记的官方原版；再次应用不会直接覆盖该备份。",
+                "The existing backup is not a registered official build; applying again will not overwrite it directly.",
             )));
+        }
+        if let Some(archive) = patch.backup_archive.as_ref() {
+            panel = panel.child(muted(format!(
+                "{}: {}",
+                pick(lang, "已保留被替换文件", "Replaced file archived at"),
+                archive.display()
+            )));
+        }
+        if let Some((message, tone)) = page.patch_message.as_ref() {
+            if *tone == Tone::Red {
+                panel = panel.child(info_banner(message.clone(), Tone::Red));
+            } else {
+                panel = panel.child(muted(message.clone()));
+            }
+        }
+        if matches!(
+            patch.state,
+            crate::dlc::DlcPatchState::PatchedOther | crate::dlc::DlcPatchState::SteamOverwrote
+        ) {
+            panel = panel.child(muted(pick(
+                lang,
+                "补丁只改变本地授权读取，不提供 DLC 文件；现有安装内容由游戏或整合包负责。",
+                "The patch only changes local authorization reads; it does not provide DLC files. Installed content is managed by the game or mod pack.",
+            )));
+        }
+
+        let actions = div()
+            .flex()
+            .gap_2()
+            .flex_wrap()
+            .child(
+                Button::new("dlc-patch-apply")
+                    .label(if busy {
+                        pick(lang, "处理中...", "Working...")
+                    } else {
+                        apply_label
+                    })
+                    .tooltip(apply_label)
+                    .with_size(Size::Small)
+                    .primary()
+                    .disabled(!apply_enabled)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.confirm_apply_patch(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("dlc-patch-restore")
+                    .label(restore_label)
+                    .tooltip(restore_label)
+                    .with_size(Size::Small)
+                    .danger()
+                    .disabled(!restore_enabled)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.confirm_restore_patch(window, cx);
+                    })),
+            );
+        panel = panel.child(actions);
+
+        if patch.primary_api.is_some() {
+            let utilities = div()
+                .flex()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    Button::new("dlc-patch-open-folder")
+                        .label(pick(lang, "打开安装目录", "Open install folder"))
+                        .with_size(Size::Small)
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let Some(path) = this
+                                .dlc_page
+                                .patch
+                                .as_ref()
+                                .and_then(|patch| patch.primary_api.as_ref())
+                                .and_then(|api| api.parent())
+                            else {
+                                return;
+                            };
+                            if let Err(error) = crate::ui::pages::shared_page::open_external_target(
+                                &path.display().to_string(),
+                            ) {
+                                this.notify_toast(
+                                    format!(
+                                        "{}: {error}",
+                                        pick(this.lang, "无法打开目录", "Could not open the folder")
+                                    ),
+                                    Tone::Red,
+                                    cx,
+                                );
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("dlc-patch-refresh")
+                        .label(pick(lang, "重新检查", "Check again"))
+                        .with_size(Size::Small)
+                        .ghost()
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.dlc_page.patch_message = None;
+                            this.refresh_dlc_page(cx);
+                        })),
+                );
+            panel = panel.child(utilities);
+        }
+
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Button::new("dlc-patch-info")
+                    .label(patch_label)
+                    .tooltip(patch_label)
+                    .with_size(Size::Small)
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.dlc_page.show_patch = !this.dlc_page.show_patch;
+                        cx.notify();
+                    })),
+            )
+            .child(badge(patch_state, state_tone));
+        let panel = if page.show_patch {
+            header.child(panel)
+        } else {
+            header
+        };
+
+        content = content.child(
+            div()
+                .border_t_1()
+                .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                .pt_2()
+                .child(panel),
+        );
     }
     content.into_any_element()
 }

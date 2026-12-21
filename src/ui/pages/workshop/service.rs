@@ -5,15 +5,6 @@ use std::collections::HashMap;
 use crate::workshop;
 use crate::workshop::online::{self, BrowseQuery};
 use crate::workshop::{WorkshopPage, WorkshopSort};
-pub(super) fn split_workshop_tags(value: &str) -> Vec<String> {
-    value
-        .split([',', '，'])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 /// Minimal item for a direct open; the detail request fills the real data.
 pub(super) fn direct_workshop_item(app_id: u32, id: u64) -> WorkshopItem {
     WorkshopItem {
@@ -145,12 +136,14 @@ impl SortSelection {
 /// A time-window click: 0=Any, 1=7, 2=30, 3=90 days. Choosing one returns to
 /// page one; the time window only applies to Trending and Top rated, which is
 /// where the controls are shown.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TimeWindowSelection {
     pub(super) days: Option<i32>,
     pub(super) page: u32,
 }
 
+#[cfg(test)]
 impl TimeWindowSelection {
     pub(super) fn choose(index: usize) -> Self {
         Self {

@@ -272,7 +272,7 @@
 
     #[test]
     fn diagnostics_log_columns_stack_at_the_two_column_minimum_including_gap() {
-        use super::model::{logs_stack_at, DiagnosticsLayout};
+        use super::model::logs_stack_at;
         // 680..702 DIP pages still have two a-priori text columns below
         // their 330 + 12 + 360 DIP minimum; they stack instead of clipping.
 

@@ -26,7 +26,7 @@
 ### 备份覆盖范围
 
 - 包含：`AGENTS.md`、`README.md`、`Cargo.toml`、`Cargo.lock`、`.gitignore`、`.codex/config.toml`、
-  `src/`、`tests/`、`scripts/`、`docs/`、`examples/`、`fixtures/`、`installer/`（源码部分）。
+  `src/`、`tests/`、`tools/`、`docs/`、`examples/`、`fixtures/`、`installer/`（源码部分）。
 - 排除：`.git`、`target`、`dist`、`local-artifacts`、`.test-data-*`、`evidence`、
   `installer/payload`、`installer/target`、`*.log`、`*.tmp`、`*.pid`、`mcp-calls.jsonl`、`playsets.json`、
   `.env*`、`*.pem`、`*.key`、`*.pfx`、`*.p12`、`*.jks`、`*.keystore`、`id_rsa*`、`id_ed25519*`、`*.secret`。
@@ -80,8 +80,8 @@
   `ui/pages/updates.rs` 40、`ui/pages/crash.rs` 39、`ui/pages/home_page.rs` 32、`ui/pages/accounts.rs` 31、
   `ui/shell/mod.rs` 29、`ui/shared/mod.rs` 1（数字为记录的行/处数）。
 - `local-artifacts/recovery-report.txt`：`saves.rs` 仍有 `? -> 替换符` 的候选（4 candidates, seen 191）。
-- 处置：已建立严格 UTF-8 校验（`scripts/Test-StrictUtf8.ps1`）、受控编辑（`scripts/Safe-EditFile.ps1`）、
-  单文件恢复（`scripts/Restore-FileFromSnapshot.ps1`）与隔离自测（`scripts/Test-EncodingSafety.ps1`）；
+- 处置：已建立严格 UTF-8 校验（`tools/Test-StrictUtf8.ps1`）、受控编辑（`tools/Safe-EditFile.ps1`）、
+  单文件恢复（`tools/Restore-FileFromSnapshot.ps1`）与隔离自测（`tools/Test-EncodingSafety.ps1`）；
   本轮不做批量修复，避免在并行编辑时互相覆盖。
 
 ### 分层
@@ -125,13 +125,13 @@
 1. 单文件恢复（先确认目标当前哈希）：
 
    ```powershell
-   scripts\Restore-FileFromSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-20261219-115228 -RelativePath src\ui\pages\workshop\render.rs
+   tools\Restore-FileFromSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-20261219-115228 -RelativePath src\ui\pages\workshop\render.rs
    ```
 
 2. 校验快照与当前源树：
 
    ```powershell
-   scripts\Verify-SourceSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-20261219-115228 -CheckSource
+   tools\Verify-SourceSnapshot.ps1 -SnapshotDir local-artifacts\src-snapshot-20261219-115228 -CheckSource
    ```
 
 3. 全项目输入恢复：先备份当前状态，再从
@@ -141,7 +141,7 @@
 4. 编码校验：
 
    ```powershell
-   scripts\Test-StrictUtf8.ps1 -Path src -Detailed
+   tools\Test-StrictUtf8.ps1 -Path src -Detailed
    ```
 
 ### 覆盖范围与限制

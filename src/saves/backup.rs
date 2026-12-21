@@ -185,18 +185,6 @@ fn safe_file_name(file_name: &str, max_chars: usize) -> String {
     format!("{clean_stem}{extension}")
 }
 
-fn with_suffix(file_name: &str, suffix: &str, max_chars: usize) -> String {
-    let (stem, extension) = split_name_extension(file_name);
-    let extension = if extension.chars().count() > 16 {
-        String::new()
-    } else {
-        extension
-    };
-    let budget = max_chars.saturating_sub(extension.chars().count() + suffix.chars().count());
-    let clean_stem = safe_component(&stem, "save", budget.max(1));
-    format!("{clean_stem}{suffix}{extension}")
-}
-
 pub fn backup_dir_for_game(data_root: &Path, game_id: &str) -> PathBuf {
     backup_root(data_root).join(safe_component(game_id, "game", 64).to_ascii_lowercase())
 }

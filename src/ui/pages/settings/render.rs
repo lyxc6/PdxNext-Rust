@@ -4,7 +4,11 @@ use super::helpers::*;
 
 
 impl AppView {
-    pub(crate) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_settings(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.lang;
         let locale = |zh, en| pick(lang, zh, en);
         let settings = &self.settings;
@@ -39,17 +43,9 @@ impl AppView {
                             form_narrow,
                         ))
                     })
-                    .child(row(
+                    .child(path_info_row(
                         locale("当前可执行文件", "Current executable"),
-                        "",
-                        styled_text(
-                            game_executable_label,
-                            TextKind::Small,
-                            theme::MUTED(),
-                            false,
-                        )
-                        .into_any_element(),
-                        form_narrow,
+                        game_executable_label,
                     ))
                     .child(row(
                         locale("附加启动参数", "Additional arguments"),
@@ -72,13 +68,22 @@ impl AppView {
                         ),
                         form_narrow,
                     ));
-                let backup = group(locale("Mod 创作备份", "Mod creation backup"))
-                    .child(row(
-                        locale("备份目录", "Backup directory"),
+                let backup_desc = self
+                    .settings
+                    .mod_backup_dir
+                    .as_ref()
+                    .map(|path| middle_ellipsis(&path.to_string_lossy(), PATH_PREVIEW_CHARS + 16))
+                    .unwrap_or_else(|| {
                         locale(
                             "留空使用应用默认目录。",
                             "Empty uses the app default directory.",
-                        ),
+                        )
+                        .to_string()
+                    });
+                let backup = group(locale("Mod 创作备份", "Mod creation backup"))
+                    .child(row(
+                        locale("备份目录", "Backup directory"),
+                        backup_desc,
                         self.mod_backup_control(cx),
                         form_narrow,
                     ))
@@ -106,7 +111,7 @@ impl AppView {
                     .gap_6()
                     .child(launch)
                     .child(backup);
-                self.performance_section_motion(general.into_any_element(), cx)
+                general.into_any_element()
             }
             SettingsSection::Appearance => {
                 let mut appearance = group(locale("外观", "Appearance")).child(row(
@@ -124,19 +129,32 @@ impl AppView {
                             ChoiceOption::new(locale("深色", "Dark"), "dark"),
                             ChoiceOption::new(locale("自定义", "Custom"), "custom"),
                         ],
+                        window,
                         cx,
                     ),
                     form_narrow,
                 ));
                 if settings.ui_appearance == "custom" {
-                    for child in self.custom_theme_editor(form_narrow, cx) {
+                    for child in self.custom_theme_editor(form_narrow, window, cx) {
                         appearance = appearance.child(child);
                     }
                 }
+                let bg_desc = self
+                    .settings
+                    .background_image
+                    .as_ref()
+                    .map(|path| middle_ellipsis(&path.to_string_lossy(), PATH_PREVIEW_CHARS + 16))
+                    .unwrap_or_else(|| {
+                        locale(
+                            "留空则使用游戏自带美术。",
+                            "Leave empty to use the game's own artwork.",
+                        )
+                        .to_string()
+                    });
                 appearance = appearance
                     .child(row(
                         locale("自定义背景", "Custom background"),
-                        locale("留空则使用游戏自带美术。", "Leave empty to use the game's own artwork."),
+                        bg_desc,
                         self.background_control(cx),
                         form_narrow,
                     ))
@@ -152,6 +170,7 @@ impl AppView {
                                 ChoiceOption::new(locale("居中", "Center"), "center"),
                                 ChoiceOption::new(locale("纯色", "Solid"), "solid"),
                             ],
+                            window,
                             cx,
                         ),
                         form_narrow,
@@ -168,7 +187,7 @@ impl AppView {
                         ),
                         form_narrow,
                     ));
-                self.performance_section_motion(appearance.into_any_element(), cx)
+                appearance.into_any_element()
             }
             SettingsSection::Typography => {
                 let typography = group(locale("文字排版", "Text typography"))
@@ -209,6 +228,7 @@ impl AppView {
                                 ChoiceOption::new("175%", "175"),
                                 ChoiceOption::new("200%", "200"),
                             ],
+                            window,
                             cx,
                         ),
                         form_narrow,
@@ -277,7 +297,7 @@ impl AppView {
                     .child(typography)
                     .child(preview_group)
                     .child(list_layout);
-                self.performance_section_motion(typography.into_any_element(), cx)
+                typography.into_any_element()
             }
             SettingsSection::Performance => {
                 let performance = group(locale("性能与渲染", "Performance & rendering"))
@@ -296,6 +316,7 @@ impl AppView {
                                 ChoiceOption::new(locale("高性能", "High"), "high"),
                                 ChoiceOption::new(locale("自定义", "Custom"), "custom"),
                             ],
+                            window,
                             cx,
                         ),
                         form_narrow,
@@ -314,6 +335,7 @@ impl AppView {
                                 ChoiceOption::new("256 MB", "256"),
                                 ChoiceOption::new("512 MB", "512"),
                             ],
+                            window,
                             cx,
                         ),
                         form_narrow,
@@ -339,8 +361,9 @@ impl AppView {
                         .into_any_element(),
                         form_narrow,
                     ));
-                let performance = self.render_performance_controls(performance, form_narrow, cx);
-                self.performance_section_motion(performance.into_any_element(), cx)
+                let performance =
+                    self.render_performance_controls(performance, form_narrow, window, cx);
+                performance.into_any_element()
             }
             SettingsSection::Network => {
                 let network = group(locale("网络与代理", "Network & proxy"))
@@ -435,7 +458,7 @@ impl AppView {
                     .gap_6()
                     .child(network)
                     .child(cache);
-                self.performance_section_motion(network.into_any_element(), cx)
+                network.into_any_element()
             }
             SettingsSection::Language => {
                 let language = div()
@@ -457,18 +480,19 @@ impl AppView {
                                     ChoiceOption::new("中文", "zh-CN"),
                                     ChoiceOption::new("English", "en-US"),
                                 ],
+                                window,
                                 cx,
                             ),
                             form_narrow,
                         )),
                     )
-                    .child(self.translation_group(form_narrow, cx));
-                self.performance_section_motion(language.into_any_element(), cx)
+                    .child(self.translation_group(form_narrow, window, cx));
+                language.into_any_element()
             }
             SettingsSection::Accounts | SettingsSection::Mcp | SettingsSection::Updates => {
                 div().into_any_element()
             }
         };
-        self.settings_section(section, body, cx)
+        self.settings_section(section, body, window, cx)
     }
 }

@@ -1,5 +1,4 @@
 #![cfg(test)]
-use super::*;
 use super::state::RefreshPolicy;
 use super::state::PagePreferences;
 

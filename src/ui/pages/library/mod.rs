@@ -8,3 +8,5 @@ mod cover;
 mod detail;
 mod grid;
 mod render;
+
+pub(crate) use cover::GameArtCache;

@@ -73,6 +73,7 @@ impl AppView {
         })
         .children(comments.items.iter().enumerate().map(|(index, comment)| {
             div()
+                .id(("workshop-comment", index))
                 .pb_2()
                 .flex()
                 .flex_col()
@@ -101,15 +102,19 @@ impl AppView {
                                     theme::TEXT(),
                                     true,
                                 )
+                                .id(("workshop-comment-author-text", index))
                                 .into_any_element()
                             },
                         )
-                        .child(styled_text(
-                            comment.date.clone(),
-                            TextKind::Tiny,
-                            theme::MUTED(),
-                            false,
-                        )),
+                        .child(
+                            styled_text(
+                                comment.date.clone(),
+                                TextKind::Tiny,
+                                theme::MUTED(),
+                                false,
+                            )
+                            .id(("workshop-comment-date", index)),
+                        ),
                 )
                 .child(render_translated_body(
                     detail,
@@ -198,18 +203,22 @@ impl AppView {
                 })
                 .children(result.value.iter().enumerate().map(|(index, change)| {
                     div()
+                        .id(("workshop-change", index))
                         .flex()
                         .flex_col()
                         .gap_1()
                         .pb_2()
                         .border_b_1()
                         .border_color(gpui::rgb(theme::BORDER_SOFT()))
-                        .child(styled_text(
-                            change.date.clone(),
-                            TextKind::Small,
-                            theme::TEXT(),
-                            true,
-                        ))
+                        .child(
+                            styled_text(
+                                change.date.clone(),
+                                TextKind::Small,
+                                theme::TEXT(),
+                                true,
+                            )
+                            .id(("workshop-change-date", index)),
+                        )
                         .child(render_translated_body(
                             detail,
                             format!("change:{}:{index}", detail.changelog_page),

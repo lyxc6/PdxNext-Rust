@@ -4,7 +4,7 @@ use super::error::StoreError;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
 /// Current schema version stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// Bring the database to [`SCHEMA_VERSION`].
 ///
@@ -44,6 +44,9 @@ pub fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     }
     if current < 9 {
         v9(&transaction)?;
+    }
+    if current < 10 {
+        v10(&transaction)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -388,6 +391,12 @@ fn v9(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// v10: persistent per-scope recent search history.
+fn v10(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+    transaction.execute_batch(crate::store::repo::SEARCH_HISTORY_SCHEMA_SQL)?;
+    Ok(())
+}
+
 fn v1(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     transaction.execute_batch(
         r#"
@@ -720,7 +729,7 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .expect("read user_version");
         assert_eq!(version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 9);
+        assert_eq!(SCHEMA_VERSION, 10);
 
         let object_count = |connection: &Connection, kind: &str, name: &str| -> i64 {
             connection
@@ -731,18 +740,23 @@ mod tests {
                 )
                 .expect("inspect sqlite_master")
         };
-        for table in ["crash_index_games", "crash_index_files"] {
+        for table in ["crash_index_games", "crash_index_files", "search_history"] {
             assert_eq!(object_count(&connection, "table", table), 1, "missing {table}");
         }
-        for index in ["ix_crash_index_files_path", "ix_crash_index_files_fingerprint"] {
+        for index in [
+            "ix_crash_index_files_path",
+            "ix_crash_index_files_fingerprint",
+            "ix_search_history_scope_recent",
+        ] {
             assert_eq!(object_count(&connection, "index", index), 1, "missing {index}");
         }
 
-        // Simulate an existing v8 database: drop only the v9 objects, rewind
+        // Simulate an existing v8 database: drop only the v9+v10 objects, rewind
         // the version, then migrate in place.
         connection
             .execute_batch(
-                "DROP TABLE crash_index_files;
+                "DROP TABLE search_history;
+                 DROP TABLE crash_index_files;
                  DROP TABLE crash_index_games;
                  PRAGMA user_version = 8;",
             )
@@ -751,8 +765,8 @@ mod tests {
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .expect("read user_version");
-        assert_eq!(version, 9);
-        for table in ["crash_index_games", "crash_index_files"] {
+        assert_eq!(version, 10);
+        for table in ["crash_index_games", "crash_index_files", "search_history"] {
             assert_eq!(object_count(&connection, "table", table), 1, "missing {table}");
         }
     }

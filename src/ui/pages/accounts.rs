@@ -145,7 +145,11 @@ impl Default for AccountsPage {
 impl Global for AccountsPage {}
 
 impl AppView {
-    pub(super) fn render_accounts(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_accounts(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         revalidate(self, cx);
         let lang = self.lang;
         let group_height = group_title_height();
@@ -229,7 +233,7 @@ impl AppView {
                 move |this, value| reveal_style(this, value, motion_resolution, REVEAL_OFFSET),
             ));
         }
-        self.settings_section(SettingsSection::Accounts, body.into_any_element(), cx)
+        self.settings_section(SettingsSection::Accounts, body.into_any_element(), window, cx)
     }
 }
 
@@ -433,13 +437,11 @@ fn reveal_style(
 /// The refresh action of the Steam group.
 fn refresh_button(lang: Lang, busy: Busy, cx: &mut Context<AppView>) -> Button {
     let pending = busy != Busy::Idle;
-    let button = Button::new("accounts-refresh")
+    let button = crate::ui::shared::kit_button("accounts-refresh", crate::ui::shared::ButtonKind::Secondary)
         .accessibility_id("accounts.refresh")
         .label(pick(lang, "刷新", "Refresh"))
-        .outline()
         .loading(busy == Busy::Refreshing)
-        .disabled(pending)
-        .h(px(32.0));
+        .disabled(pending);
     if pending {
         button
     } else {

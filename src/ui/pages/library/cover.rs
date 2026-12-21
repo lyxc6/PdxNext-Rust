@@ -5,7 +5,6 @@
 //! the official CDN) or a designed placeholder. Wide `header`/`hero` art is
 //! never cropped into the card.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
@@ -23,7 +22,7 @@ use crate::store::{now_ms, ImageRecord};
 use crate::ui::shell::{game_monogram, AppView};
 use crate::ui::theme;
 
-use super::super::shared_page::game_cover_fallback;
+use super::super::shared_page::{game_cover_fallback, game_detail_art};
 
 /// Steam's portrait library capsule is a strict 2:3 poster.
 pub(super) const LIBRARY_POSTER_RATIO: f32 = 2.0 / 3.0;
@@ -55,14 +54,61 @@ static PORTRAIT_LOCKS: [Mutex<()>; 8] = [const { Mutex::new(()) }; 8];
 const PORTRAIT_RETRY_AFTER: Duration = Duration::from_secs(600);
 
 #[derive(Clone)]
-enum PortraitState {
+pub(super) enum PortraitState {
     Ready(PathBuf),
     Pending,
     Missing(Instant, bool),
 }
 
-thread_local! {
-    static PORTRAITS: RefCell<HashMap<String, PortraitState>> = RefCell::new(HashMap::new());
+/// Process-local in-memory cache of resolved game library artwork.
+///
+/// Rendering reads exclusively from this cache (zero filesystem I/O, zero
+/// `reg.exe` spawns, zero header decoding). Resolution and optional CDN
+/// downloads run on the background executor via `AppView::warm_library_art`.
+#[derive(Default)]
+pub(crate) struct GameArtCache {
+    portraits: HashMap<String, PortraitState>,
+    details: HashMap<String, Option<(PathBuf, bool)>>,
+    prewarm_epoch: u64,
+}
+
+impl GameArtCache {
+    pub(super) fn portrait(&self, key: &str, allow_online: bool) -> PortraitState {
+        match self.portraits.get(key) {
+            Some(PortraitState::Ready(path)) => PortraitState::Ready(path.clone()),
+            Some(PortraitState::Pending) => PortraitState::Pending,
+            Some(PortraitState::Missing(failed_at, attempted_online))
+                if !should_retry_missing(allow_online, *failed_at, *attempted_online) =>
+            {
+                PortraitState::Missing(*failed_at, *attempted_online)
+            }
+            _ => PortraitState::Pending,
+        }
+    }
+
+    pub(super) fn needs_portrait_warm(&self, key: &str, allow_online: bool) -> bool {
+        match self.portraits.get(key) {
+            Some(PortraitState::Ready(_)) | Some(PortraitState::Pending) => false,
+            Some(PortraitState::Missing(failed_at, attempted_online)) => {
+                should_retry_missing(allow_online, *failed_at, *attempted_online)
+            }
+            None => true,
+        }
+    }
+
+    pub(super) fn detail_art(&self, game_id: &str) -> Option<&(PathBuf, bool)> {
+        self.details.get(game_id).and_then(Option::as_ref)
+    }
+
+    pub(super) fn needs_detail_warm(&self, game_id: &str) -> bool {
+        !self.details.contains_key(game_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn clear(&mut self) {
+        self.portraits.clear();
+        self.details.clear();
+    }
 }
 
 /// Official portrait capsule URLs, highest resolution first. `library_600x900`
@@ -76,85 +122,202 @@ fn portrait_urls(app_id: u32) -> [String; 2] {
     ]
 }
 
-fn portrait_key(game: &GameInstallation) -> String {
+pub(super) fn portrait_key(game: &GameInstallation) -> String {
     let app_id = crate::steam::app_id_for_game(game)
         .map(|id| id.to_string())
         .unwrap_or_default();
     format!("{}|{app_id}", game.id)
 }
 
-fn store_state(key: &str, state: PortraitState) {
-    PORTRAITS.with(|cache| {
-        cache.borrow_mut().insert(key.to_string(), state);
-    });
-}
-
 fn should_retry_missing(allow_online: bool, failed_at: Instant, attempted_online: bool) -> bool {
     allow_online && (!attempted_online || failed_at.elapsed() >= PORTRAIT_RETRY_AFTER)
 }
 
-/// Cover element for one library tile. Reads a memoized portrait, resolves the
-/// local Steam cache synchronously, and only falls back to a bounded background
-/// CDN download when the switch allows it. Callers pass the shell context so
-/// the fetch can repaint the grid when it finishes.
+/// Pure-memory cover element for one library tile. Never performs I/O on the
+/// render thread; missing entries are filled by `AppView::warm_library_art`.
 pub(super) fn library_card_cover(
     game: &GameInstallation,
-    data_root: &Path,
+    cache: &GameArtCache,
     allow_online: bool,
-    cx: &mut Context<AppView>,
 ) -> AnyElement {
     let monogram = game_monogram(&game.id);
     let key = portrait_key(game);
-    let cached = PORTRAITS.with(|cache| cache.borrow().get(&key).cloned());
-    let state = match cached {
-        Some(PortraitState::Ready(path)) if path.is_file() => PortraitState::Ready(path),
-        Some(PortraitState::Pending) => PortraitState::Pending,
-        Some(PortraitState::Missing(failed_at, attempted_online))
-            if !should_retry_missing(allow_online, failed_at, attempted_online) =>
-        {
-            PortraitState::Missing(failed_at, attempted_online)
-        }
-        _ => resolve_portrait(game, data_root, allow_online, &key, cx),
-    };
-    match state {
+    match cache.portrait(&key, allow_online) {
         PortraitState::Ready(path) => portrait_image(path, monogram),
         PortraitState::Pending | PortraitState::Missing(..) => portrait_placeholder(monogram),
     }
 }
 
-fn resolve_portrait(
-    game: &GameInstallation,
-    data_root: &Path,
-    allow_online: bool,
-    key: &str,
-    cx: &mut Context<AppView>,
-) -> PortraitState {
+enum LocalResolveResult {
+    Ready(PathBuf),
+    NeedsOnline(u32),
+    Missing,
+}
+
+fn indexed_portrait(data_root: &Path, app_id: u32) -> Option<PathBuf> {
+    let store = crate::data::app_data::shared_store(data_root).ok()?;
+    let repos = store.repos();
+    for url in portrait_urls(app_id) {
+        let Some(key) = portrait_cache_key(&url, PORTRAIT_HOSTS) else {
+            continue;
+        };
+        let record_key = format!("library-cover:{app_id}:{key}");
+        let Ok(Some(record)) = repos.images.get(&record_key) else {
+            continue;
+        };
+        if record.relative_path.is_empty() {
+            continue;
+        }
+        let (Some(width), Some(height)) = (record.width, record.height) else {
+            continue;
+        };
+        if !portrait_dimensions_ok(width, height) {
+            continue;
+        }
+        let candidate = data_root.join(&record.relative_path);
+        if !is_reparse_or_symlink(&candidate) && candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn resolve_local_portrait(game: &GameInstallation, data_root: &Path, allow_online: bool) -> LocalResolveResult {
     let Some(app_id) = crate::steam::app_id_for_game(game) else {
-        let state = PortraitState::Missing(Instant::now(), false);
-        store_state(key, state.clone());
-        return state;
+        return LocalResolveResult::Missing;
     };
+    if let Some(path) = indexed_portrait(data_root, app_id) {
+        return LocalResolveResult::Ready(path);
+    }
     if let Some(path) = local_portrait_paths(app_id)
         .into_iter()
         .find(|path| portrait_file_ok(path))
     {
-        let state = PortraitState::Ready(path);
-        store_state(key, state.clone());
-        return state;
+        return LocalResolveResult::Ready(path);
     }
     if let Some(path) = cached_portrait(data_root, app_id) {
-        let state = PortraitState::Ready(path);
-        store_state(key, state.clone());
-        return state;
+        return LocalResolveResult::Ready(path);
     }
-    if !allow_online {
-        let state = PortraitState::Missing(Instant::now(), false);
-        store_state(key, state.clone());
-        return state;
+    if allow_online {
+        LocalResolveResult::NeedsOnline(app_id)
+    } else {
+        LocalResolveResult::Missing
     }
-    store_state(key, PortraitState::Pending);
-    spawn_portrait_fetch(app_id, data_root.to_path_buf(), key.to_string(), cx);
-    PortraitState::Pending
+}
+
+impl AppView {
+    /// Pre-resolve portrait capsules and detail hero art for all discovered
+    /// games on the background executor. Local results are applied in a single
+    /// batch notify so opening the library renders covers on the very first
+    /// frame with zero UI-thread I/O.
+    pub(crate) fn warm_library_art(&mut self, cx: &mut Context<Self>) {
+        if self.games.is_empty() {
+            return;
+        }
+        let allow_online = self.settings.online_images_enabled;
+        let mut portrait_jobs: Vec<(String, GameInstallation)> = Vec::new();
+        let mut detail_jobs: Vec<GameInstallation> = Vec::new();
+        for game in &self.games {
+            let key = portrait_key(game);
+            if self.library_art.needs_portrait_warm(&key, allow_online) {
+                self.library_art
+                    .portraits
+                    .insert(key.clone(), PortraitState::Pending);
+                portrait_jobs.push((key, game.clone()));
+            }
+            if self.library_art.needs_detail_warm(&game.id) {
+                detail_jobs.push(game.clone());
+            }
+        }
+        if portrait_jobs.is_empty() && detail_jobs.is_empty() {
+            return;
+        }
+        self.library_art.prewarm_epoch = self.library_art.prewarm_epoch.wrapping_add(1);
+        let epoch = self.library_art.prewarm_epoch;
+        let data_root = self.data_root.clone();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let data_root_for_local = data_root.clone();
+            let (local_portraits, local_details, online_queue) = executor
+                .spawn(async move {
+                    let mut portraits = Vec::with_capacity(portrait_jobs.len());
+                    let mut online = Vec::new();
+                    for (key, game) in portrait_jobs {
+                        match resolve_local_portrait(&game, &data_root_for_local, allow_online) {
+                            LocalResolveResult::Ready(path) => {
+                                portraits.push((key, PortraitState::Ready(path)));
+                            }
+                            LocalResolveResult::NeedsOnline(app_id) => {
+                                online.push((key, app_id));
+                            }
+                            LocalResolveResult::Missing => {
+                                portraits.push((key, PortraitState::Missing(Instant::now(), false)));
+                            }
+                        }
+                    }
+                    let details: Vec<(String, Option<(PathBuf, bool)>)> = detail_jobs
+                        .into_iter()
+                        .map(|game| {
+                            let art = game_detail_art(&game);
+                            (game.id, art)
+                        })
+                        .collect();
+                    (portraits, details, online)
+                })
+                .await;
+
+            let keep_going = this
+                .update(cx, |this, cx| {
+                    if this.library_art.prewarm_epoch != epoch {
+                        return false;
+                    }
+                    let mut changed = false;
+                    for (key, state) in local_portraits {
+                        this.library_art.portraits.insert(key, state);
+                        changed = true;
+                    }
+                    for (game_id, art) in local_details {
+                        this.library_art.details.insert(game_id, art);
+                        changed = true;
+                    }
+                    if changed {
+                        cx.notify();
+                    }
+                    true
+                })
+                .unwrap_or(false);
+
+            if !keep_going || online_queue.is_empty() {
+                return;
+            }
+
+            // Bounded sequential download in the background so we never spawn
+            // a burst of curl processes on startup.
+            let mut fetched_batch = Vec::with_capacity(online_queue.len());
+            for (key, app_id) in online_queue {
+                let data_root_for_fetch = data_root.clone();
+                let fetched = executor
+                    .spawn(async move { download_portrait(app_id, &data_root_for_fetch) })
+                    .await;
+                let state = match fetched {
+                    Some(path) => PortraitState::Ready(path),
+                    None => PortraitState::Missing(Instant::now(), true),
+                };
+                fetched_batch.push((key, state));
+            }
+
+            let _ = this.update(cx, |this, cx| {
+                if this.library_art.prewarm_epoch != epoch {
+                    return;
+                }
+                for (key, state) in fetched_batch {
+                    this.library_art.portraits.insert(key, state);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 /// Keep the downloaded original only after its pixels prove a portrait
@@ -218,23 +381,6 @@ fn fetch_portrait_bytes(url: &str, proxy: Option<&str>) -> Option<Vec<u8>> {
         return None;
     }
     Some(output.stdout)
-}
-
-fn spawn_portrait_fetch(app_id: u32, data_root: PathBuf, key: String, cx: &mut Context<AppView>) {
-    let executor = cx.background_executor().clone();
-    cx.spawn(async move |this, cx| {
-        let fetched = executor
-            .spawn(async move { download_portrait(app_id, &data_root) })
-            .await;
-        let _ = this.update(cx, |_this, cx| {
-            match fetched {
-                Some(path) => store_state(&key, PortraitState::Ready(path)),
-                None => store_state(&key, PortraitState::Missing(Instant::now(), true)),
-            }
-            cx.notify();
-        });
-    })
-    .detach();
 }
 
 /// Find a portrait capsule in the local Steam library cache, including the
@@ -375,18 +521,6 @@ fn index_portrait(data_root: &Path, app_id: u32, key: &str, url: &str, path: &Pa
         last_used_at: None,
     };
     let _ = store.repos().images.upsert(&record);
-}
-
-fn touch_portrait_index(data_root: &Path, app_id: u32, path: &Path) {
-    let Some(key) = path.file_stem().and_then(|name| name.to_str()) else {
-        return;
-    };
-    if let Ok(store) = crate::data::app_data::shared_store(data_root) {
-        let _ = store
-            .repos()
-            .images
-            .touch(&format!("library-cover:{app_id}:{key}"));
-    }
 }
 
 fn portrait_dimensions_ok(width: u32, height: u32) -> bool {
@@ -594,7 +728,8 @@ mod tests {
         index_portrait(&root, 1158310, &key_1x, &urls[1], &downloaded);
         // Rebuild the in-memory state as a fresh launch would: the memo is
         // empty, and the disk cache alone must answer with no network.
-        PORTRAITS.with(|cache| cache.borrow_mut().clear());
+        let mut art_cache = GameArtCache::default();
+        art_cache.clear();
         let reused = cached_portrait(&root, 1158310).expect("cached portrait after rebuild");
         assert_eq!(reused, downloaded);
         assert!(portrait_file_ok(&reused));

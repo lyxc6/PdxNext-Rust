@@ -1,29 +1,28 @@
 //! Reusable GPUI building blocks shared by all PdxNext pages.
 
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::base::InteractiveElementExt as _;
+use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::theme;
 
-pub use tab_swap::{tab_bar, TabSwap, TAB_SWAP_TRAVEL};
+pub use search_suggest::{
+    search_suggest_state, SearchSuggestRegistry, SuggestItem,
+};
+pub use select::{kit_select, kit_select_state, SelectOption, SelectRegistry};
+pub use tab_swap::{tab_bar, TabSwap};
+mod search_suggest;
+mod select;
 mod tab_swap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     Zh,
     En,
-}
-
-impl Lang {
-    pub fn toggled(self) -> Self {
-        match self {
-            Self::Zh => Self::En,
-            Self::En => Self::Zh,
-        }
-    }
 }
 
 pub fn pick(lang: Lang, zh: &'static str, en: &'static str) -> &'static str {
@@ -38,11 +37,9 @@ pub enum Tone {
     Neutral,
     Accent,
     Gold,
-    Teal,
     Blue,
     Green,
     Red,
-    Purple,
 }
 
 impl Tone {
@@ -51,11 +48,9 @@ impl Tone {
             Self::Neutral => (theme::SURFACE_ACTIVE(), theme::MUTED()),
             Self::Accent => (theme::ACCENT_SOFT(), theme::ACCENT()),
             Self::Gold => (theme::GOLD_SOFT(), theme::GOLD()),
-            Self::Teal => (theme::TEAL_SOFT(), theme::TEAL()),
             Self::Blue => (theme::BLUE_SOFT(), theme::BLUE()),
             Self::Green => (theme::GREEN_SOFT(), theme::GREEN()),
             Self::Red => (theme::RED_SOFT(), theme::RED()),
-            Self::Purple => (theme::PURPLE_SOFT(), theme::PURPLE()),
         }
     }
 }
@@ -63,13 +58,11 @@ impl Tone {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextKind {
     Display,
-    H1,
     H2,
     H3,
     Body,
     Small,
     Tiny,
-    Kicker,
 }
 
 // Preserve each label's call site for GPUI's default accessibility ID.
@@ -95,9 +88,6 @@ pub fn styled_text(
         TextKind::Display => label
             .text_size(px(typography.title_size()))
             .font_family(display_family.clone()),
-        TextKind::H1 => label
-            .text_size(px(typography.title_size()))
-            .font_family(display_family.clone()),
         TextKind::H2 => label
             .text_size(px(typography.section_size()))
             .font_family(display_family.clone()),
@@ -107,33 +97,12 @@ pub fn styled_text(
         TextKind::Body => label.text_size(px(typography.body())),
         TextKind::Small => label.text_size(px(typography.table())),
         TextKind::Tiny => label.text_size(px(typography.helper())),
-        TextKind::Kicker => label.text_size(px(typography.helper())),
     };
     if semibold {
         label.font_semibold()
     } else {
         label
     }
-}
-
-#[track_caller]
-pub fn title(value: impl Into<SharedString>) -> Label {
-    styled_text(value, TextKind::Display, theme::TEXT(), true)
-}
-
-#[track_caller]
-pub fn heading(value: impl Into<SharedString>) -> Label {
-    styled_text(value, TextKind::H2, theme::TEXT(), true)
-}
-
-#[track_caller]
-pub fn subheading(value: impl Into<SharedString>) -> Label {
-    styled_text(value, TextKind::H3, theme::TEXT(), true)
-}
-
-#[track_caller]
-pub fn body(value: impl Into<SharedString>) -> Label {
-    styled_text(value, TextKind::Body, theme::TEXT(), false)
 }
 
 #[track_caller]
@@ -169,17 +138,11 @@ pub fn mono_muted(value: impl Into<SharedString>) -> Label {
         .text_size(px(typography.body()))
 }
 
-#[track_caller]
-pub fn kicker(value: impl Into<SharedString>) -> Label {
-    styled_text(value, TextKind::Kicker, theme::ACCENT(), true)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BadgeTone {
     Neutral,
     Accent,
     Gold,
-    Teal,
     Blue,
     Green,
     Red,
@@ -192,11 +155,9 @@ impl From<Tone> for BadgeTone {
             Tone::Neutral => Self::Neutral,
             Tone::Accent => Self::Accent,
             Tone::Gold => Self::Gold,
-            Tone::Teal => Self::Teal,
             Tone::Blue => Self::Blue,
             Tone::Green => Self::Green,
             Tone::Red => Self::Red,
-            Tone::Purple => Self::Purple,
         }
     }
 }
@@ -207,7 +168,6 @@ impl BadgeTone {
             Self::Neutral => (theme::SURFACE_ACTIVE(), theme::MUTED()),
             Self::Accent => (theme::ACCENT_SOFT(), theme::ACCENT()),
             Self::Gold => (theme::GOLD_SOFT(), theme::GOLD()),
-            Self::Teal => (theme::TEAL_SOFT(), theme::TEAL()),
             Self::Blue => (theme::BLUE_SOFT(), theme::BLUE()),
             Self::Green => (theme::GREEN_SOFT(), theme::GREEN()),
             Self::Red => (theme::RED_SOFT(), theme::RED()),
@@ -252,32 +212,6 @@ pub fn card() -> Div {
         .border_color(gpui::rgb(theme::BORDER_SOFT()))
 }
 
-pub fn flat_card() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .p_4()
-        .rounded_lg()
-        .bg(gpui::rgb(theme::SURFACE()))
-        .border_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-}
-
-pub fn section_header(
-    k: impl Into<SharedString>,
-    h: impl Into<SharedString>,
-    sub: impl Into<SharedString>,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(kicker(k))
-        .child(heading(h))
-        .child(muted(sub))
-}
-
 pub fn page_heading(
     _k: impl Into<SharedString>,
     _h: impl Into<SharedString>,
@@ -314,28 +248,33 @@ pub enum ButtonKind {
     SoftAccent,
 }
 
-impl ButtonKind {
-    /// (background, foreground, border, hover). Hover is a distinct surface
-    /// from the border so every kind stays legible in both themes instead of
-    /// collapsing into one grey.
-    fn style(self) -> (u32, u32, u32, u32) {
-        match self {
-            Self::Primary => (theme::ACCENT(), theme::TEXT(), theme::ACCENT(), theme::ACCENT_HOVER()),
-            Self::Secondary => (
-                theme::SURFACE_HI(),
-                theme::TEXT(),
-                theme::BORDER(),
-                theme::SURFACE_ACTIVE(),
-            ),
-            Self::Ghost => (theme::SURFACE(), theme::MUTED(), theme::SURFACE(), theme::SURFACE_HI()),
-            Self::Danger => (theme::RED_SOFT(), theme::RED(), theme::RED(), theme::RED()),
-            Self::SoftAccent => (
-                theme::ACCENT_SOFT(),
-                theme::ACCENT(),
-                theme::ACCENT_SOFT(),
-                theme::SELECTED(),
-            ),
-        }
+/// Shared visual base for every standard `gpui_kit::component::button::Button`
+/// across pages so height, rounding, border, typography and interaction states
+/// stay consistent everywhere.
+pub fn kit_button(id: impl Into<ElementId>, kind: ButtonKind) -> KitButton {
+    let typography = theme::typography();
+    let button = KitButton::new(id)
+        .small()
+        .h(px(typography.control_height()))
+        .px_3()
+        .rounded_md()
+        .gap_1()
+        .whitespace_nowrap();
+    match kind {
+        ButtonKind::Primary => button.primary(),
+        ButtonKind::Secondary => button
+            .secondary()
+            .border_1()
+            .border_color(gpui::rgb(theme::BORDER())),
+        ButtonKind::Ghost => button.ghost(),
+        ButtonKind::Danger => button
+            .danger()
+            .border_1()
+            .border_color(gpui::rgb(theme::RED())),
+        ButtonKind::SoftAccent => button
+            .ghost()
+            .bg(gpui::rgb(theme::ACCENT_SOFT()))
+            .text_color(gpui::rgb(theme::ACCENT_HOVER())),
     }
 }
 
@@ -348,70 +287,16 @@ pub fn action_button<F>(
 where
     F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 {
-    let (bg, fg, border, hover) = kind.style();
-    let typography = theme::typography();
     let label: SharedString = label.into();
-    let aria = label.clone();
-    let access = format!("button.{aria}");
-    div()
-        .id(id)
-        .role(gpui_kit::accesskit::Role::Button)
-        .aria_label(aria)
-        .accessibility_id(access)
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(typography.control_height()))
-        .px_3()
-        .rounded_md()
-        .bg(gpui::rgb(bg))
-        .border_1()
-        .border_color(gpui::rgb(border))
-        .text_color(gpui::rgb(fg))
-        .text_size(px(typography.button()))
-        .font_semibold()
-        .cursor_pointer()
-        .tab_index(0)
-        .focus_visible(|style| style.border_color(gpui::rgb(theme::ACCENT_HOVER())))
-        .hover(|style| style.bg(gpui::rgb(hover)))
-        .active(|style| style.bg(gpui::rgb(hover)).opacity(0.88))
+    kit_button(id, kind)
+        .label(label.clone())
+        .accessibility_label(label)
+        .tab_stop(true)
         .on_click(on_click)
-        .child(
-            Label::new(label)
-                .text_color(gpui::rgb(fg))
-                .text_size(px(typography.button()))
-                .font_semibold(),
-        )
         .into_any_element()
 }
 
-pub fn disabled_button(label: impl Into<SharedString>, kind: ButtonKind) -> AnyElement {
-    let (bg, fg, border, _) = kind.style();
-    let typography = theme::typography();
-    let label: SharedString = label.into();
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(typography.control_height()))
-        .px_3()
-        .rounded_md()
-        .bg(gpui::rgb(bg))
-        .border_1()
-        .border_color(gpui::rgb(border))
-        .text_color(gpui::rgb(fg))
-        .text_size(px(typography.button()))
-        .font_semibold()
-        .opacity(0.52)
-        .child(
-            Label::new(label)
-                .text_color(gpui::rgb(fg))
-                .text_size(px(typography.button()))
-                .font_semibold(),
-        )
-        .into_any_element()
-}
-
+#[track_caller]
 pub fn filter_chip(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -455,18 +340,20 @@ pub fn filter_chip(
         })
         .on_click(on_click)
         .child(
-            Label::new(label)
+            div()
                 .text_color(gpui::rgb(if active { theme::TEXT() } else { theme::MUTED() }))
                 .text_size(px(typography.button()))
-                .font_semibold(),
+                .font_semibold()
+                .child(label),
         )
         // Selected segments carry the accent surface plus an explicit mark,
         // so selection never relies on a subtle grey difference alone.
         .when(active, |this| {
             this.child(
-                Label::new("✓")
+                div()
                     .text_color(gpui::rgb(theme::ACCENT_HOVER()))
-                    .text_size(px(typography.button())),
+                    .text_size(px(typography.button()))
+                    .child("✓"),
             )
         })
         .into_any_element()
@@ -484,112 +371,6 @@ where
         .checked(checked)
         .on_change(on_change)
         .into_any_element()
-}
-
-/// A text tab: only the label plus a two pixel underline marks the current
-/// page. Used by the settings and diagnostics pages.
-pub fn text_tab<F>(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    active: bool,
-    on_click: F,
-) -> AnyElement
-where
-    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-{
-    let label: SharedString = label.into();
-    let typography = theme::typography();
-    div()
-        .id(id)
-        .role(gpui_kit::accesskit::Role::Button)
-        .aria_label(label.clone())
-        .h(px(typography.control_height() + 6.0))
-        .px_3()
-        .flex()
-        .items_center()
-        .gap_2()
-        .cursor_pointer()
-        .tab_index(0)
-        .focus_visible(|style| style.text_color(gpui::rgb(theme::ACCENT_HOVER())))
-        .hover(|style| style.text_color(gpui::rgb(theme::TEXT())))
-        .on_click(on_click)
-        .child(
-            Label::new(label)
-                .text_color(gpui::rgb(if active { theme::TEXT() } else { theme::MUTED() }))
-                .text_size(px(typography.button())),
-        )
-        .child(
-            div()
-                .mt(px(6.0))
-                .h(px(2.0))
-                .w_full()
-                .rounded_full()
-                .bg(if active {
-                    gpui::rgb(theme::ACCENT())
-                } else {
-                    gpui::rgba(0x00000000)
-                }),
-        )
-        .into_any_element()
-}
-
-/// A tooltip for any element.
-pub fn tooltip(text: impl Into<SharedString>) -> impl IntoElement {
-    let text: SharedString = text.into();
-    div()
-        .absolute()
-        .top(px(4.0))
-        .left_0()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .bg(gpui::rgba(0x16171cf2))
-        .border_1()
-        .border_color(gpui::rgba(0xffffff1f))
-        .child(
-            Label::new(text)
-                .text_color(gpui::rgb(theme::TEXT()))
-                .text_size(px(theme::typography().helper())),
-        )
-}
-
-pub fn stat_card(
-    k: impl Into<SharedString>,
-    value: impl Into<SharedString>,
-    note: impl Into<SharedString>,
-    tone: Tone,
-) -> Div {
-    let (soft, fg) = tone.colors();
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .flex_1()
-        .min_w(px(150.0))
-        .p_4()
-        .rounded_lg()
-        .bg(gpui::rgb(theme::SURFACE()))
-        .border_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(styled_text(k, TextKind::Tiny, theme::MUTED(), true))
-                .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(gpui::rgb(fg))),
-        )
-        .child(styled_text(value, TextKind::H1, theme::TEXT(), true))
-        .child(
-            div()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(gpui::rgb(soft))
-                .text_color(gpui::rgb(fg))
-                .text_xs()
-                .child(note.into()),
-        )
 }
 
 pub fn key_value(label: impl Into<SharedString>, value: impl Into<SharedString>) -> impl IntoElement {
@@ -665,23 +446,18 @@ pub fn empty_state(
 pub fn loading_state(text: impl Into<SharedString>) -> Div {
     div()
         .w_full()
+        .flex_1()
+        .min_h(px(160.0))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .gap_3()
         .py_10()
-        .rounded_md()
-        .bg(gpui::rgb(theme::SURFACE()))
-        .border_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
         .child(
-            div()
-                .w(px(22.0))
-                .h(px(22.0))
-                .rounded_full()
-                .border_2()
-                .border_color(gpui::rgb(theme::ACCENT())),
+            Spinner::new()
+                .large()
+                .color(gpui::rgb(theme::ACCENT()).into()),
         )
         .child(muted(text))
 }
@@ -806,18 +582,22 @@ pub struct ToastState {
 ///
 /// Success is the lightest acknowledgement, information and warnings need a
 /// little longer, and an error stays long enough to be read or copied.
+#[allow(dead_code)]
 pub fn toast_timeout(tone: Tone) -> std::time::Duration {
     use std::time::Duration;
     match tone {
         Tone::Green => Duration::from_secs(2),
         Tone::Gold => Duration::from_secs(5),
         Tone::Red => Duration::from_secs(8),
-        Tone::Blue | Tone::Teal | Tone::Purple | Tone::Neutral | Tone::Accent => {
+        Tone::Blue | Tone::Neutral | Tone::Accent => {
             Duration::from_secs(3)
         }
     }
 }
 
+/// Legacy custom toast banner; runtime notifications are rendered by
+/// `gpui_kit::component::notification::NotificationList`.
+#[allow(dead_code)]
 pub fn toast<C>(state: &ToastState, on_close: C) -> AnyElement
 where
     C: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -872,117 +652,5 @@ mod toast_timing_tests {
         assert_eq!(toast_timeout(Tone::Gold), Duration::from_secs(5));
         assert_eq!(toast_timeout(Tone::Red), Duration::from_secs(8));
     }
-}
-
-pub fn form_field(
-    label: impl Into<SharedString>,
-    value: impl Into<SharedString>,
-    hint: impl Into<SharedString>,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .flex_1()
-        .min_w(px(180.0))
-        .child(styled_text(label, TextKind::Tiny, theme::MUTED(), true))
-        .child(
-            div()
-                .w_full()
-                .min_h(px(38.0))
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(gpui::rgb(theme::BG()))
-                .border_1()
-                .border_color(gpui::rgb(theme::BORDER()))
-                .text_color(gpui::rgb(theme::TEXT()))
-                .text_sm()
-                .child(value.into()),
-        )
-        .child(styled_text(hint, TextKind::Tiny, theme::MUTED(), false))
-}
-
-pub fn table_header(columns: Vec<(SharedString, f32)>) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(gpui::rgb(theme::BORDER()))
-        .children(columns.into_iter().map(|(label, width)| {
-            div().w(px(width)).flex_shrink_0().child(styled_text(
-                label,
-                TextKind::Tiny,
-                theme::MUTED(),
-                true,
-            ))
-        }))
-}
-
-pub fn pending_row(
-    index: usize,
-    title_text: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    status_text: impl Into<SharedString>,
-    tone: Tone,
-) -> Div {
-    let (soft, fg) = tone.colors();
-    div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_4()
-        .px_4()
-        .py_4()
-        .border_b_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(
-            div()
-                .w(px(42.0))
-                .h(px(42.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .bg(gpui::rgb(soft))
-                .text_color(gpui::rgb(fg))
-                .font_semibold()
-                .child(format!("{:02}", index + 1)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(styled_text(title_text, TextKind::Body, theme::TEXT(), true))
-                .child(styled_text(detail, TextKind::Tiny, theme::MUTED(), false)),
-        )
-        .child(badge(status_text, tone.into()))
-}
-
-pub fn pending_rows_panel(rows: Vec<(&'static str, &'static str, &'static str, Tone)>) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded_lg()
-        .bg(gpui::rgb(theme::SURFACE()))
-        .border_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .overflow_hidden()
-        .children(rows.into_iter().enumerate().map(
-            |(index, (title_text, detail, status_text, tone))| {
-                pending_row(index, title_text, detail, status_text, tone)
-            },
-        ))
 }
 

@@ -4,12 +4,11 @@
 use std::path::PathBuf;
 use std::ops::Range;
 
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch as KitSwitch;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, IconName, Sizable as _, Size as KitSize};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _, Size as KitSize, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::*;
@@ -26,7 +25,11 @@ use super::interaction::model::CandidateRow;
 use super::layout::*;
 
 impl AppView {
-    pub(crate) fn page_playsets(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn page_playsets(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.lang;
         let typography = theme::typography();
         let ui_font = typography.font_family.clone();
@@ -133,7 +136,8 @@ impl AppView {
             self.content_width,
             self.playset_page.layout_pref,
         );
-        let toolbar = self.playset_toolbar_inner(&game, &playsets, selected.as_ref(), layout, cx);
+        let toolbar =
+            self.playset_toolbar_inner(&game, &playsets, selected.as_ref(), layout, window, cx);
         let header = div()
             .w_full()
             .flex_shrink_0()
@@ -150,6 +154,9 @@ impl AppView {
             .flex_col()
             .gap_3()
             .child(header);
+        if let Some(form) = self.playset_inline_form(&game, cx) {
+            stack = stack.child(form);
+        }
         if let Some(error) = self.playsets_error.clone() {
             stack = stack.child(error_state(
                 pick(lang, "无法读取播放集", "Could not read playsets"),
@@ -173,7 +180,17 @@ impl AppView {
                 Tone::Blue,
             ));
         }
-        if self.config_read_only() {
+        if crate::mods::cities1::is_cities1(&game) {
+            let locked = self.config_read_only();
+            stack = stack.child(info_banner(
+                if locked {
+                    pick(lang, "插件状态冲突或 userGameState.cgs 无法读取，请检查 Mod 库中的警告。", "Plugin conflicts or unreadable userGameState.cgs. Check Mod Library warnings.")
+                } else {
+                    pick(lang, "一代只切换集内插件，未列出的插件保持原状，必需前置保持启用。资产和加载顺序由游戏管理。", "Only listed plugins change. Required plugins stay on. The game controls assets and load order.")
+                },
+                if locked { Tone::Gold } else { Tone::Blue },
+            ));
+        } else if self.config_read_only() {
             stack = stack.child(info_banner(
                 pick(
                     lang,
@@ -187,8 +204,8 @@ impl AppView {
             PlaysetView::AddMods => self.playset_add_mods_view(selected.as_ref(), cx),
             PlaysetView::History => self.playset_history_view(selected.as_ref(), cx),
             PlaysetView::LoadOrder => match selected.as_ref() {
-                Some(set) if layout.is_two_column() => self.playset_two_column_view(set, cx),
-                Some(set) => self.playset_single_column_view(&game, set, cx),
+                Some(set) if layout.is_two_column() => self.playset_two_column_view(set, window, cx),
+                Some(set) => self.playset_single_column_view(set, cx),
                 None => card()
                     .p_5()
                     .gap_2()
@@ -199,11 +216,13 @@ impl AppView {
                         theme::TEXT(),
                         true,
                     ))
-                    .child(muted(pick(
+                    .child(muted(if crate::mods::cities1::is_cities1(&game) {
+                        pick(lang, "从“更多”新建、导入播放集，或保存当前插件状态。", "Use More to create, import or save current plugin states.")
+                    } else { pick(
                         lang,
                         "使用上方“更多”中的新建、导入或保存当前加载配置创建第一个播放集。",
                         "Create your first playset from More: New, Import, or Save current load.",
-                    )))
+                    ) }))
                     .into_any_element(),
             },
         };
@@ -221,12 +240,11 @@ impl AppView {
 
     fn playset_single_column_view(
         &mut self,
-        game: &GameInstallation,
         set: &PlaySet,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let lang = self.lang;
-        let typography = theme::typography();
+        let _lang = self.lang;
+        let _typography = theme::typography();
         let translations = mod_library::translated_mod_names();
         self.ensure_playsets_translated(cx);
         self.playset_interaction
@@ -249,26 +267,16 @@ impl AppView {
             .flex_col();
         let has_preview = decode_playset_sort_preview(&self.playset_draft)
             .is_some_and(|preview| preview.set_id == set.id);
-        let has_detail = self.playset_page.row_detail.is_some();
-        let inline_sections = (has_preview as u8 + has_detail as u8) as f32;
+        let inline_sections = has_preview as u8 as f32;
         let preview_cap = section_cap_for(
             self.content_height,
             PLAYSET_PAGE_CHROME_HEIGHT,
             PlaysetSectionKind::Preview,
             inline_sections,
         );
-        let detail_cap = section_cap_for(
-            self.content_height,
-            PLAYSET_PAGE_CHROME_HEIGHT,
-            PlaysetSectionKind::Detail,
-            inline_sections,
-        );
         panel = panel.child(
             div().w_full().flex_shrink_0().child(self.playset_detail_strip(set, cx)),
         );
-        if let Some(form) = self.playset_inline_form(game, cx) {
-            panel = panel.child(form);
-        }
         if let Some(preview) = decode_playset_sort_preview(&self.playset_draft)
             .filter(|preview| preview.set_id == set.id)
         {
@@ -281,48 +289,6 @@ impl AppView {
                     .overflow_y_scroll()
                     .child(self.playset_sort_preview_panel(&preview, cx)),
             );
-        }
-        if let Some(detail_id) = self.playset_page.row_detail.as_deref() {
-            if let Some((_, entry)) = playset_mod_rows(&self.mods, set)
-                .into_iter()
-                .find(|(item, _)| item.mod_id.eq_ignore_ascii_case(detail_id))
-            {
-                let detail_id = detail_id.to_string();
-                panel = panel.child(
-                    div()
-                        .id("playset-detail-scroll")
-                        .w_full()
-                        .flex_shrink_0()
-                        .max_h(px(detail_cap))
-                        .overflow_y_scroll()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-                        .child(self.playset_row_detail(
-                            entry,
-                            &row_supported_version(entry, lang),
-                            &row_size(entry),
-                            entry
-                                .map(|entry| source_label_for(entry.source, &entry.id, lang))
-                                .unwrap_or(pick(lang, "缺失", "Missing")),
-                        ))
-                        .child(
-                            div().w_full().flex().justify_end().px_3().pb_2().child(
-                                playset_text_button(
-                                    "playset-detail-close",
-                                    pick(lang, "关闭详情", "Close details"),
-                                    pick(lang, "关闭详情", "Close details"),
-                                    PlaysetButtonTone::Ghost,
-                                    cx.listener(move |this, _, _, cx| {
-                                        let _ = &detail_id;
-                                        this.playset_page.row_detail = None;
-                                        cx.notify();
-                                    }),
-                                ),
-                            ),
-                        ),
-                );
-            }
         }
         panel
             .child(
@@ -349,7 +315,12 @@ impl AppView {
             .into_any_element()
     }
 
-    fn playset_two_column_view(&mut self, set: &PlaySet, cx: &mut Context<Self>) -> AnyElement {
+    fn playset_two_column_view(
+        &mut self,
+        set: &PlaySet,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.lang;
         let typography = theme::typography();
         let translations = mod_library::translated_mod_names();
@@ -360,6 +331,11 @@ impl AppView {
                 .into_iter()
                 .map(|(item, entry)| (item.clone(), entry.cloned()))
                 .collect();
+        let game_version = self
+            .active_game()
+            .map(|game| game.version)
+            .unwrap_or_default();
+        let active_filter = self.playset_page.candidate_filter;
         let candidates = filter_candidates(
             &self.mods,
             set,
@@ -367,8 +343,48 @@ impl AppView {
             &translations,
         )
         .into_iter()
+        .filter(|entry| {
+            // Two-column left pane has no checkboxes, so treat Selected as All.
+            let filter = if active_filter == CandidateFilter::Selected {
+                CandidateFilter::All
+            } else {
+                active_filter
+            };
+            filter.matches_entry(entry, &game_version, false)
+        })
         .cloned()
         .collect::<Vec<ModEntry>>();
+        let two_filters = [
+            CandidateFilter::All,
+            CandidateFilter::Local,
+            CandidateFilter::Workshop,
+            CandidateFilter::Compatible,
+        ];
+        let mut left_filter_bar = segmented_group("playset-left-filter");
+        let two_active = if active_filter == CandidateFilter::Selected {
+            CandidateFilter::All
+        } else {
+            active_filter
+        };
+        for opt in two_filters {
+            left_filter_bar = left_filter_bar.child(
+                segment_item(format!("playset-left-filter-{}", opt.key()), two_active == opt)
+                    .label(opt.label(lang)),
+            );
+        }
+        let left_filter_bar = left_filter_bar.on_click(cx.listener(
+            move |this, checked: &Vec<bool>, _, cx| {
+                if let Some(index) = checked.iter().position(|on| *on) {
+                    if let Some(opt) = two_filters.get(index).copied() {
+                        this.playset_page.candidate_filter = opt;
+                        this.playset_page
+                            .left_scroll
+                            .scroll_to_item(0, ScrollStrategy::Top);
+                        cx.notify();
+                    }
+                }
+            },
+        ));
         let (left_width, _) =
             split_pane_widths(self.content_width.max(600.0), self.playset_page.split_ratio);
         let left_panel = div()
@@ -385,17 +401,74 @@ impl AppView {
             .child(self.playset_pane_header(
                 pick(lang, "未添加", "Not added"),
                 candidates.len(),
-                self.mods.len().saturating_sub(set.mods.len()),
+                partition_library(&self.mods, set).0.into_iter().filter(|entry| can_add(entry)).count(),
             ))
             .child(
-                div().w_full().px_3().py_2().child(
-                    Input::new(&self.playset_candidate_input)
-                        .w_full()
-                        .h(px(typography.control_height())),
-                ),
+                div()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child({
+                        let cand_suggest_items: Vec<SuggestItem> = self
+                            .mods
+                            .iter()
+                            .flat_map(|m| {
+                                let mut rows = vec![SuggestItem::new(
+                                    m.name.clone(),
+                                    pick(lang, "模组", "Mod"),
+                                )];
+                                for tag in &m.tags {
+                                    let tag = tag.trim();
+                                    if !tag.is_empty() {
+                                        rows.push(SuggestItem::new(tag, pick(lang, "标签", "Tag")));
+                                    }
+                                }
+                                rows
+                            })
+                            .collect();
+                        let repo = self
+                            .app_data
+                            .as_ref()
+                            .map(|d| d.repos().search_history.clone());
+                        let suggest = search_suggest_state(
+                            &self.search_suggests,
+                            "playsets_candidates",
+                            &self.playset_candidate_input,
+                            repo,
+                            cand_suggest_items,
+                            lang,
+                            window,
+                            cx,
+                            None,
+                        );
+                        Input::new(&self.playset_candidate_input)
+                            .list(&suggest)
+                            .w_full()
+                            .h(px(typography.control_height()))
+                    })
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(left_filter_bar),
+                    ),
             )
             .child(self.playset_candidates_list(candidates, cx));
-        let right_panel = div()
+        let has_preview = decode_playset_sort_preview(&self.playset_draft)
+            .is_some_and(|preview| preview.set_id == set.id);
+        let inline_sections = has_preview as u8 as f32;
+        let preview_cap = section_cap_for(
+            self.content_height,
+            PLAYSET_PAGE_CHROME_HEIGHT,
+            PlaysetSectionKind::Preview,
+            inline_sections,
+        );
+        let mut right_panel = div()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -413,89 +486,109 @@ impl AppView {
                 set.mods.len(),
             ))
             .child(
-                div().w_full().px_3().py_2().child(
+                div().w_full().px_3().py_2().child({
+                    let added_suggest_items: Vec<SuggestItem> = self
+                        .mods
+                        .iter()
+                        .filter(|m| set.mods.iter().any(|entry| entry.mod_id == m.id))
+                        .flat_map(|m| {
+                            let mut rows = vec![SuggestItem::new(
+                                m.name.clone(),
+                                pick(lang, "模组", "Mod"),
+                            )];
+                            for tag in &m.tags {
+                                let tag = tag.trim();
+                                if !tag.is_empty() {
+                                    rows.push(SuggestItem::new(tag, pick(lang, "标签", "Tag")));
+                                }
+                            }
+                            rows
+                        })
+                        .collect();
+                    let repo = self
+                        .app_data
+                        .as_ref()
+                        .map(|d| d.repos().search_history.clone());
+                    let suggest = search_suggest_state(
+                        &self.search_suggests,
+                        "playsets_added",
+                        &self.playset_search_input,
+                        repo,
+                        added_suggest_items,
+                        lang,
+                        window,
+                        cx,
+                        None,
+                    );
                     Input::new(&self.playset_search_input)
+                        .list(&suggest)
                         .w_full()
-                        .h(px(typography.control_height())),
-                ),
-            )
-            .child(self.playset_order_list(
-                "playset-right-list",
-                set,
-                visible_right,
-                translations,
-                self.playset_page.right_scroll.clone(),
-                true,
-                cx,
-            ));
-        let mut view = div()
+                        .h(px(typography.control_height()))
+                }),
+            );
+        if let Some(preview) = decode_playset_sort_preview(&self.playset_draft)
+            .filter(|preview| preview.set_id == set.id)
+        {
+            right_panel = right_panel.child(
+                div()
+                    .id("playset-two-preview-scroll")
+                    .w_full()
+                    .flex_shrink_0()
+                    .max_h(px(preview_cap))
+                    .overflow_y_scroll()
+                    .px_3()
+                    .pb_2()
+                    .child(self.playset_sort_preview_panel(&preview, cx)),
+            );
+        }
+        right_panel = right_panel.child(self.playset_order_list(
+            "playset-right-list",
+            set,
+            visible_right,
+            translations.clone(),
+            self.playset_page.right_scroll.clone(),
+            true,
+            cx,
+        ));
+        div()
+            .id("playset-two-column-split")
             .w_full()
             .h_full()
             .flex_1()
             .min_h_0()
             .flex()
-            .flex_col()
-            .child(
-                div()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_row()
-                    .gap_0p5()
-                    .child(left_panel)
-                    .child(self.playset_divider(left_width, cx))
-                    .child(right_panel),
-            );
-        if let Some(detail_id) = self.playset_page.row_detail.as_deref() {
-            if let Some((_, entry)) = playset_mod_rows(&self.mods, set)
-                .into_iter()
-                .find(|(item, _)| item.mod_id.eq_ignore_ascii_case(detail_id))
-            {
-                let detail_id = detail_id.to_string();
-                let detail_cap = section_cap_for(
-                    self.content_height,
-                    PLAYSET_PAGE_CHROME_HEIGHT,
-                    PlaysetSectionKind::Detail,
-                    1.0,
-                );
-                view = view.child(
-                    div()
-                        .id("playset-panel-detail-scroll")
-                        .w_full()
-                        .flex_shrink_0()
-                        .max_h(px(detail_cap))
-                        .overflow_y_scroll()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-                        .child(self.playset_row_detail(
-                            entry,
-                            &row_supported_version(entry, lang),
-                            &row_size(entry),
-                            entry
-                                .map(|entry| source_label_for(entry.source, &entry.id, lang))
-                                .unwrap_or(pick(lang, "缺失", "Missing")),
-                        ))
-                        .child(
-                            div().w_full().flex().justify_end().px_3().pb_2().child(
-                                playset_text_button(
-                                    "playset-detail-close",
-                                    pick(lang, "关闭详情", "Close details"),
-                                    pick(lang, "关闭详情", "Close details"),
-                                    PlaysetButtonTone::Ghost,
-                                    cx.listener(move |this, _, _, cx| {
-                                        let _ = &detail_id;
-                                        this.playset_page.row_detail = None;
-                                        cx.notify();
-                                    }),
-                                ),
-                            ),
-                        ),
-                );
-            }
-        }
-        view.into_any_element()
+            .flex_row()
+            .gap_0p5()
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<PlaysetSplitDrag>, _, cx| {
+                    if !this.playset_page.split_dragging {
+                        return;
+                    }
+                    let total = this.playset_page.split_drag_total_width;
+                    let delta =
+                        event.event.position.x.as_f32() - this.playset_page.split_drag_origin_x;
+                    let ratio = split_ratio_after_drag(
+                        this.playset_page.split_drag_start_ratio,
+                        delta,
+                        total,
+                    );
+                    this.playset_page.set_split_ratio(ratio);
+                    cx.notify();
+                }),
+            )
+            .on_drop(cx.listener(|this, _: &PlaysetSplitDrag, _, cx| {
+                this.finish_playset_split_drag(cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.finish_playset_split_drag(cx);
+                }),
+            )
+            .child(left_panel)
+            .child(self.playset_divider(left_width, cx))
+            .child(right_panel)
+            .into_any_element()
     }
 
     fn playset_pane_header(&self, title: &'static str, shown: usize, total: usize) -> Div {
@@ -510,20 +603,26 @@ impl AppView {
             .justify_between()
             .border_b_1()
             .border_color(gpui::rgb(theme::BORDER_SOFT()))
-            .child(playset_typography_label(
-                title,
-                typography.helper(),
-                &typography.font_family,
-                theme::MUTED(),
-                true,
-            ))
-            .child(playset_typography_label(
-                format!("{shown} / {total}"),
-                typography.helper(),
-                &typography.mono_family,
-                theme::MUTED(),
-                false,
-            ))
+            .child(
+                playset_typography_label(
+                    title,
+                    typography.helper(),
+                    &typography.font_family,
+                    theme::MUTED(),
+                    true,
+                )
+                .id(format!("playset-pane-title-{title}")),
+            )
+            .child(
+                playset_typography_label(
+                    format!("{shown} / {total}"),
+                    typography.helper(),
+                    &typography.mono_family,
+                    theme::MUTED(),
+                    false,
+                )
+                .id(format!("playset-pane-count-{title}")),
+            )
     }
 
     fn playset_divider(&self, _left_width: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -531,19 +630,26 @@ impl AppView {
         let dragging = self.playset_page.split_dragging;
         div()
             .id("playset-split-divider")
+            .group("playset-split-divider")
             .aria_label(pick(self.lang, "拖动调整两列宽度", "Drag to resize columns"))
-            .w(px(8.0))
+            .w(px(10.0))
             .h_full()
+            .py_3()
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
             .cursor_col_resize()
-            .hover(|style| style.bg(gpui::rgb(theme::SURFACE_HI())))
-            .when(dragging, |this| this.bg(gpui::rgb(theme::SELECTED())))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if event.click_count >= 2 {
+                        this.playset_page.split_dragging = false;
+                        this.playset_page.set_split_ratio(SPLIT_DEFAULT_RATIO);
+                        this.persist_playset_split_ratio(cx);
+                        cx.notify();
+                        return;
+                    }
                     this.playset_page.split_dragging = true;
                     this.playset_page.split_drag_origin_x = event.position.x.as_f32();
                     this.playset_page.split_drag_start_ratio = this.playset_page.split_ratio;
@@ -565,36 +671,24 @@ impl AppView {
             )
             .on_drag(
                 PlaysetSplitDrag {
-                    total_width: split_total,
                 },
                 |_: &PlaysetSplitDrag, _, _, cx| cx.new(|_| Empty),
             )
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<PlaysetSplitDrag>, _, cx| {
-                    if !this.playset_page.split_dragging {
-                        return;
-                    }
-                    let total = this.playset_page.split_drag_total_width;
-                    let delta = event.event.position.x.as_f32() - this.playset_page.split_drag_origin_x;
-                    let ratio = split_ratio_after_drag(
-                        this.playset_page.split_drag_start_ratio,
-                        delta,
-                        total,
-                    );
-                    this.playset_page.set_split_ratio(ratio);
-                    cx.notify();
-                }),
-            )
             .child(
                 div()
-                    .w(px(if dragging { 3.0 } else { 2.0 }))
-                    .h(px(36.0))
+                    .w(px(if dragging { 4.0 } else { 3.0 }))
+                    .h(px(if dragging { 64.0 } else { 36.0 }))
                     .rounded_full()
                     .bg(gpui::rgb(if dragging {
                         theme::ACCENT()
                     } else {
                         theme::BORDER()
-                    })),
+                    }))
+                    .group_hover("playset-split-divider", |style| {
+                        style
+                            .h(px(if dragging { 64.0 } else { 48.0 }))
+                            .bg(gpui::rgb(theme::ACCENT()))
+                    }),
             )
             .into_any_element()
     }
@@ -626,7 +720,7 @@ impl AppView {
         let scroll = self.playset_page.left_scroll.clone();
         let rows = candidates;
         let font = typography.font_family.clone();
-        let mono = typography.mono_family.clone();
+        let _mono = typography.mono_family.clone();
         let table_size = typography.table();
         let helper_size = typography.helper();
         let game_id = self.active_game().map(|game| game.id).unwrap_or_default();
@@ -645,13 +739,15 @@ impl AppView {
                         let ps_id = ps_id.clone();
                         let mod_id = entry.id.clone();
                         let name = displaymod_name(&entry, &translations, lang);
-                        let meta = format!(
+                        let meta = if crate::mods::cities1::is_supported_id(&game_id) {
+                            cities_meta(&entry, lang)
+                        } else { format!(
                             "{} · {} {} · {}",
                             source_label_for(entry.source, &entry.id, lang),
                             pick(lang, "支持", "for"),
                             row_supported_version(Some(&entry), lang),
                             row_size(Some(&entry))
-                        );
+                        ) };
                         let cover =
                             mod_library::mod_thumbnail_cache(&entry, &game_id, &thumbnails);
                         let glyph = mod_library::mod_source_glyph(entry.source);
@@ -677,20 +773,26 @@ impl AppView {
                                     .flex()
                                     .flex_col()
                                     .overflow_hidden()
-                                    .child(playset_typography_label(
-                                        ellipsize(&name, 34),
-                                        table_size,
-                                        &font,
-                                        theme::TEXT(),
-                                        true,
-                                    ))
-                                    .child(playset_typography_label(
-                                        ellipsize(&meta, 46),
-                                        helper_size,
-                                        &font,
-                                        theme::MUTED(),
-                                        false,
-                                    )),
+                                    .child(
+                                        playset_typography_label(
+                                            ellipsize(&name, 34),
+                                            table_size,
+                                            &font,
+                                            theme::TEXT(),
+                                            true,
+                                        )
+                                        .id(("playset-two-name", index)),
+                                    )
+                                    .child(
+                                        playset_typography_label(
+                                            ellipsize(&meta, 46),
+                                            helper_size,
+                                            &font,
+                                            theme::MUTED(),
+                                            false,
+                                        )
+                                        .id(("playset-two-meta", index)),
+                                    ),
                             )
                             .child(
                                 playset_kit_button(
@@ -759,6 +861,11 @@ impl AppView {
             .map(|app_id| mod_library::load_cached_workshop_thumbnails(&self.data_root, app_id))
             .unwrap_or_default();
         let set_id = set.id.clone();
+        let total_count = set.mods.len();
+        let filtered = !self.playset_search_query.trim().is_empty();
+        let drag_hover = self.playset_page.drag_hover_target;
+        let order_edit_mod_id = self.playset_page.order_edit_mod_id.clone();
+        let order_edit_input = self.playset_page.order_edit_input.clone();
         let font = typography.font_family.clone();
         let mono = typography.mono_family.clone();
         let table_size = typography.table();
@@ -781,13 +888,35 @@ impl AppView {
                             .map(|entry| source_label_for(entry.source, &entry.id, lang))
                             .unwrap_or(pick(lang, "缺失", "Missing"));
                         let missing = entry_ref.is_none();
+                        let source_tone = if missing {
+                            BadgeTone::Gold
+                        } else if entry_ref.is_some_and(|entry| {
+                            entry.source == ModSource::Workshop && pdx_source_id(&entry.id).is_none()
+                        }) {
+                            BadgeTone::Blue
+                        } else {
+                            BadgeTone::Neutral
+                        };
                         let ps_id = set_id.clone();
-                        let mod_id_toggle = item.mod_id.clone();
-                        let mod_id_up = item.mod_id.clone();
-                        let mod_id_down = item.mod_id.clone();
+                        let _mod_id_toggle = item.mod_id.clone();
+                        let _mod_id_up = item.mod_id.clone();
+                        let _mod_id_down = item.mod_id.clone();
                         let mod_id_remove = item.mod_id.clone();
                         let mod_id_detail = item.mod_id.clone();
-                        let row_enabled = item.enabled;
+                        let cities = crate::mods::cities1::is_supported_id(&game_id);
+                        let required = cities && entry_ref.is_some_and(cities_required);
+                        let skipped = cities && !entry_ref.is_some_and(cities_plugin);
+                        let row_enabled = required || (!skipped && item.enabled);
+                        let show_state_label = skipped || required || missing || !row_enabled;
+                        let state_label = if skipped {
+                            pick(lang, "不写入", "Skipped")
+                        } else if required {
+                            pick(lang, "必需前置", "Required")
+                        } else if row_enabled {
+                            pick(lang, "已启用", "Enabled")
+                        } else {
+                            pick(lang, "已停用", "Disabled")
+                        };
                         let cover = entry_ref.and_then(|entry| {
                             mod_library::mod_thumbnail_cache(entry, &game_id, &workshop_thumbnails)
                         });
@@ -801,25 +930,38 @@ impl AppView {
                         let set_id_remove = set_id.clone();
                         let set_id_toggle = set_id.clone();
                         let set_id_detail = set_id.clone();
+                        let set_id_sheet = set_id.clone();
+                        let set_id_drag_move = set_id.clone();
                         let mod_id_row_drag = item.mod_id.clone();
-                        let mod_id_row_drop = item.mod_id.clone();
+                        let _mod_id_row_drop = item.mod_id.clone();
                         let mod_id_toggle_row = item.mod_id.clone();
                         let mod_id_up_row = item.mod_id.clone();
                         let mod_id_down_row = item.mod_id.clone();
                         let mod_id_remove_row = item.mod_id.clone();
-                        let mut row = div()
-                            .id(("playset-mod-row", index))
+                        let actual_pos = item.position;
+                        let row_key = stable_row_key(&item.mod_id);
+                        let can_reorder = !cities && !filtered;
+                        let hover_before = drag_hover == Some((actual_pos, false));
+                        let hover_after = drag_hover == Some((actual_pos, true));
+                        let row = div()
+                            .id(("playset-mod-row", row_key))
                             .w_full()
                             .min_h(px(PLAYSET_ROW_HEIGHT))
                             .flex()
                             .flex_col()
                             .border_b_1()
                             .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                            .when(hover_before, |this| {
+                                this.border_t_2().border_color(gpui::rgb(theme::ACCENT()))
+                            })
+                            .when(hover_after, |this| {
+                                this.border_b_2().border_color(gpui::rgb(theme::ACCENT()))
+                            })
                             .when(row_enabled, |this| this.bg(gpui::rgb(theme::SURFACE())))
                             .when(!row_enabled, |this| this.bg(gpui::rgb(theme::BG())))
                             .child(
                                 div()
-                                    .id(("playset-row-drag", index))
+                                    .id(("playset-row-drag", row_key))
                                     .w_full()
                                     .h(px(PLAYSET_ROW_HEIGHT))
                                     .flex()
@@ -828,19 +970,7 @@ impl AppView {
                                     .gap_2()
                                     .px_3()
                                     .hover(|style| style.bg(gpui::rgb(theme::SURFACE_HI())))
-                                    .on_drag(
-                                        PlaySetModDrag {
-                                            set_id: ps_id.clone(),
-                                            mod_id: mod_id_row_drag,
-                                            label: name.clone(),
-                                        },
-                                        |drag: &PlaySetModDrag, position, _, cx| {
-                                            cx.new(|_| PlaysetDragGhost {
-                                                label: drag.label.clone(),
-                                                position,
-                                            })
-                                        },
-                                    )
+                                    .when(can_reorder, |row| row
                                     .drag_over::<PlaySetModDrag>(move |style, drag, _, _| {
                                         if drag.set_id == ps_id_row {
                                             style.bg(gpui::rgb(theme::SURFACE_HI()))
@@ -848,39 +978,168 @@ impl AppView {
                                             style
                                         }
                                     })
+                                    .on_drag_move(cx.listener(
+                                        move |this, event: &DragMoveEvent<PlaySetModDrag>, _, cx| {
+                                            if event.drag(cx).set_id != set_id_drag_move {
+                                                return;
+                                            }
+                                            let bounds = event.bounds;
+                                            if !bounds.contains(&event.event.position) {
+                                                return;
+                                            }
+                                            let insert_after =
+                                                event.event.position.y >= bounds.center().y;
+                                            let next = Some((actual_pos, insert_after));
+                                            if this.playset_page.drag_hover_target != next {
+                                                this.playset_page.drag_hover_target = next;
+                                                cx.notify();
+                                            }
+                                        },
+                                    ))
                                     .on_drop(cx.listener(
                                         move |this, drag: &PlaySetModDrag, _, cx| {
                                             if drag.set_id != set_id_detail {
                                                 return;
                                             }
-                                            let target = index;
-                                            let drag_set = drag.set_id.clone();
-                                            let drag_mod = drag.mod_id.clone();
-                                            this.apply_playset_op(
-                                                cx,
-                                                move |service, _, _| {
-                                                    service.move_mod_to(&drag_set, &drag_mod, target)?;
-                                                    Ok(String::new())
-                                                },
-                                                "顺序已更新",
-                                                "Order updated",
+                                            let insert_after = this
+                                                .playset_page
+                                                .drag_hover_target
+                                                .filter(|(pos, _)| *pos == actual_pos)
+                                                .map(|(_, after)| after)
+                                                .unwrap_or(false);
+                                            let source_pos = this
+                                                .playsets
+                                                .iter()
+                                                .find(|set| set.id == drag.set_id)
+                                                .and_then(|set| {
+                                                    set.mods.iter().position(|item| {
+                                                        item.mod_id
+                                                            .eq_ignore_ascii_case(&drag.mod_id)
+                                                    })
+                                                })
+                                                .unwrap_or(actual_pos);
+                                            let target = compute_reorder_target(
+                                                source_pos,
+                                                actual_pos,
+                                                insert_after,
+                                                total_count,
                                             );
-                                            cx.notify();
+                                            this.reorder_playset_mod_optimistic(
+                                                drag.set_id.clone(),
+                                                drag.mod_id.clone(),
+                                                target,
+                                                cx,
+                                            );
                                         },
                                     ))
                                     .child(
                                         div()
-                                            .id(("playset-row-handle", index))
+                                            .id(("playset-row-handle", row_key))
+                                            .w(px(20.0))
+                                            .h(px(32.0))
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded_sm()
+                                            .cursor_grab()
                                             .text_color(gpui::rgb(theme::MUTED()))
+                                            .hover(|style| {
+                                                style
+                                                    .bg(gpui::rgb(theme::SURFACE_ACTIVE()))
+                                                    .text_color(gpui::rgb(theme::TEXT()))
+                                            })
+                                            .on_drag(
+                                                PlaySetModDrag {
+                                                    set_id: ps_id.clone(),
+                                                    mod_id: mod_id_row_drag,
+                                                    label: name.clone(),
+                                                },
+                                                |drag: &PlaySetModDrag, position, _, cx| {
+                                                    cx.new(|_| PlaysetDragGhost {
+                                                        label: drag.label.clone(),
+                                                        position,
+                                                    })
+                                                },
+                                            )
                                             .child(IconName::EllipsisVertical),
                                     )
-                                    .child(playset_typography_label(
-                                        format!("{:02}", index + 1),
-                                        helper_size,
-                                        &mono,
-                                        theme::MUTED(),
-                                        false,
-                                    ))
+                                    )
+                                    .child(if can_reorder && order_edit_mod_id.as_deref() == Some(item.mod_id.as_str()) {
+                                        match order_edit_input.as_ref() {
+                                            Some(input) => div()
+                                                .w(px(44.0))
+                                                .flex_shrink_0()
+                                                .child(
+                                                    Input::new(input)
+                                                        .w_full()
+                                                        .h(px(24.0)),
+                                                )
+                                                .into_any_element(),
+                                            None => playset_typography_label(
+                                                format!("{:02}", actual_pos + 1),
+                                                helper_size,
+                                                &mono,
+                                                theme::MUTED(),
+                                                false,
+                                            )
+                                            .id(("playset-row-idx", row_key))
+                                            .into_any_element(),
+                                        }
+                                    } else if can_reorder {
+                                        let mod_id_edit = item.mod_id.clone();
+                                        div()
+                                            .id(("playset-row-idx-btn", row_key))
+                                            .min_w(px(28.0))
+                                            .h(px(24.0))
+                                            .px_1()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded_sm()
+                                            .cursor_text()
+                                            .tooltip(move |window, cx| {
+                                                Tooltip::new(pick(
+                                                    lang,
+                                                    "点击直接输入序号（回车跳转）",
+                                                    "Click to type position (Enter to move)",
+                                                ))
+                                                .build(window, cx)
+                                            })
+                                            .hover(|style| {
+                                                style
+                                                    .bg(gpui::rgb(theme::SURFACE_ACTIVE()))
+                                                    .text_color(gpui::rgb(theme::TEXT()))
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.begin_playset_order_edit(
+                                                    mod_id_edit.clone(),
+                                                    actual_pos,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(playset_typography_label(
+                                                format!("{:02}", actual_pos + 1),
+                                                helper_size,
+                                                &mono,
+                                                theme::MUTED(),
+                                                false,
+                                            ))
+                                            .into_any_element()
+                                    } else {
+                                        playset_typography_label(
+                                            format!("{:02}", actual_pos + 1),
+                                            helper_size,
+                                            &mono,
+                                            theme::MUTED(),
+                                            false,
+                                        )
+                                        .id(("playset-row-idx", row_key))
+                                        .into_any_element()
+                                    })
                                     .child(mod_library::mod_thumbnail(
                                         cover,
                                         36.0,
@@ -913,26 +1172,21 @@ impl AppView {
                                                                 Tooltip::new(tooltip_name.clone())
                                                                     .build(window, cx)
                                                             })
-                                                            .child(playset_typography_label(
-                                                                ellipsize(&name, 48),
-                                                                table_size,
-                                                                &font,
-                                                                if missing {
-                                                                    theme::GOLD()
-                                                                } else {
-                                                                    theme::TEXT()
-                                                                },
-                                                                true,
-                                                            )),
-                                                    )
-                                                    .child(badge(
-                                                        source,
-                                                        if missing {
-                                                            BadgeTone::Gold
-                                                        } else {
-                                                            BadgeTone::Neutral
-                                                        },
-                                                    )),
+                                                            .child(
+                                                                playset_typography_label(
+                                                                    ellipsize(&name, 96),
+                                                                    table_size,
+                                                                    &font,
+                                                                    if missing {
+                                                                        theme::GOLD()
+                                                                    } else {
+                                                                        theme::TEXT()
+                                                                    },
+                                                                    true,
+                                                                )
+                                                                .id(("playset-row-name", index)),
+                                                            ),
+                                                    ),
                                             )
                                             .child(
                                                 div()
@@ -941,49 +1195,48 @@ impl AppView {
                                                     .flex_row()
                                                     .items_center()
                                                     .gap_2()
-                                                    .child(playset_typography_label(
-                                                        format!(
-                                                            "{} {} · {}",
-                                                            pick(lang, "支持", "for"),
-                                                            ellipsize(&supported, 16),
-                                                            size
-                                                        ),
-                                                        helper_size,
-                                                        &font,
-                                                        theme::MUTED(),
-                                                        false,
-                                                    ))
-                                                    .child(playset_typography_label(
-                                                        if row_enabled {
-                                                            pick(lang, "已启用", "Enabled")
-                                                        } else {
-                                                            pick(lang, "已停用", "Disabled")
-                                                        },
-                                                        helper_size,
-                                                        &font,
-                                                        if row_enabled {
-                                                            theme::ACCENT()
-                                                        } else {
-                                                            theme::MUTED()
-                                                        },
-                                                        false,
-                                                    )),
+                                                    .child(
+                                                        playset_typography_label(
+                                                            if cities {
+                                                                entry_ref.map(|entry| cities_meta(entry, lang)).unwrap_or_else(|| item.mod_id.clone())
+                                                            } else {
+                                                                format!("{} {} · {}", pick(lang, "支持", "for"), ellipsize(&supported, 16), size)
+                                                            },
+                                                            helper_size,
+                                                            &font,
+                                                            theme::MUTED(),
+                                                            false,
+                                                        )
+                                                        .id(("playset-row-meta", index)),
+                                                    )
+                                                    .when(show_state_label, |this| {
+                                                        this.child(
+                                                            playset_typography_label(
+                                                                state_label,
+                                                                helper_size,
+                                                                &font,
+                                                                if missing {
+                                                                    theme::GOLD()
+                                                                } else if required {
+                                                                    theme::ACCENT()
+                                                                } else {
+                                                                    theme::MUTED()
+                                                                },
+                                                                false,
+                                                            )
+                                                            .id(("playset-row-state", index)),
+                                                        )
+                                                    }),
                                             ),
                                     )
+                                    .child(badge(source, source_tone).flex_shrink_0())
                                     .child(
-                                        KitSwitch::new(("playset-mod-switch", index))
-                                            .checked(item.enabled)
+                                        KitSwitch::new(("playset-mod-switch", row_key))
+                                            .checked(row_enabled)
+                                            .disabled(required || skipped)
                                             .with_size(KitSize::Small)
-                                            .accessibility_label(format!(
-                                                "{}: {}",
-                                                name,
-                                                if row_enabled {
-                                                    pick(lang, "已启用", "enabled")
-                                                } else {
-                                                    pick(lang, "已停用", "disabled")
-                                                }
-                                            ))
-                                            .tooltip(if row_enabled {
+                                            .accessibility_label(format!("{name}: {state_label}"))
+                                            .tooltip(if required || skipped { state_label } else if row_enabled {
                                                 pick(lang, "停用", "Disable")
                                             } else {
                                                 pick(lang, "启用", "Enable")
@@ -1009,60 +1262,64 @@ impl AppView {
                                                 },
                                             )),
                                     )
+                                    .when(!cities, |row| row
                                     .child(
                                         playset_icon_button(
-                                            ("playset-mod-up", index),
+                                            ("playset-mod-up", row_key),
                                             IconName::ArrowUp,
-                                            pick(lang, "上移", "Move up"),
+                                            pick(lang, "上移（Shift 置顶）", "Move up (Shift: top)"),
                                             PlaysetButtonTone::Ghost,
                                         )
-                                            .disabled(index == 0)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let set_id = set_id_up.clone();
-                                                let mod_id = mod_id_up_row.clone();
-                                                this.apply_playset_op(
+                                            .disabled(filtered || actual_pos == 0)
+                                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                let target = if event.modifiers().shift {
+                                                    0
+                                                } else {
+                                                    actual_pos.saturating_sub(1)
+                                                };
+                                                this.reorder_playset_mod_optimistic(
+                                                    set_id_up.clone(),
+                                                    mod_id_up_row.clone(),
+                                                    target,
                                                     cx,
-                                                    move |service, _, _| {
-                                                        service.move_mod(&set_id, &mod_id, -1)?;
-                                                        Ok(String::new())
-                                                    },
-                                                    "顺序已更新",
-                                                    "Order updated",
                                                 );
-                                                cx.notify();
                                             })),
                                     )
                                     .child(
                                         playset_icon_button(
-                                            ("playset-mod-down", index),
+                                            ("playset-mod-down", row_key),
                                             IconName::ArrowDown,
-                                            pick(lang, "下移", "Move down"),
+                                            pick(lang, "下移（Shift 置底）", "Move down (Shift: bottom)"),
                                             PlaysetButtonTone::Ghost,
                                         )
-                                            .disabled(index + 1 >= count)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let set_id = set_id_down.clone();
-                                                let mod_id = mod_id_down_row.clone();
-                                                this.apply_playset_op(
+                                            .disabled(filtered || actual_pos + 1 >= total_count)
+                                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                let max_pos = total_count.saturating_sub(1);
+                                                let target = if event.modifiers().shift {
+                                                    max_pos
+                                                } else {
+                                                    (actual_pos + 1).min(max_pos)
+                                                };
+                                                this.reorder_playset_mod_optimistic(
+                                                    set_id_down.clone(),
+                                                    mod_id_down_row.clone(),
+                                                    target,
                                                     cx,
-                                                    move |service, _, _| {
-                                                        service.move_mod(&set_id, &mod_id, 1)?;
-                                                        Ok(String::new())
-                                                    },
-                                                    "顺序已更新",
-                                                    "Order updated",
                                                 );
-                                                cx.notify();
                                             })),
+                                    )
                                     )
                                     .child(
                                         playset_icon_button(
-                                            ("playset-mod-remove", index),
+                                            ("playset-mod-remove", row_key),
                                             IconName::Delete,
                                             pick(lang, "从播放集移除", "Remove from playset"),
                                             PlaysetButtonTone::Ghost,
                                         )
-                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
                                                 let set_id = set_id_remove.clone();
                                                 let mod_id = mod_id_remove_row.clone();
                                                 this.apply_playset_op(
@@ -1078,27 +1335,26 @@ impl AppView {
                                                     == Some(mod_id_remove.as_str())
                                                 {
                                                     this.playset_page.row_detail = None;
+                                                    window.close_sheet(cx);
                                                 }
                                                 cx.notify();
                                             })),
                                     )
                                     .child(
                                         playset_icon_button(
-                                            ("playset-mod-details", index),
+                                            ("playset-mod-details", row_key),
                                             IconName::Info,
                                             pick(lang, "详情", "Details"),
                                             PlaysetButtonTone::Ghost,
                                         )
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let id = mod_id_detail.clone();
-                                                if this.playset_page.row_detail.as_deref()
-                                                    == Some(id.as_str())
-                                                {
-                                                    this.playset_page.row_detail = None;
-                                                } else {
-                                                    this.playset_page.row_detail = Some(id);
-                                                }
-                                                cx.notify();
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.open_playset_detail_sheet(
+                                                    set_id_sheet.clone(),
+                                                    mod_id_detail.clone(),
+                                                    window,
+                                                    cx,
+                                                );
                                             })),
                                     ),
                             );
@@ -1139,7 +1395,23 @@ impl AppView {
         };
         self.playset_interaction
             .set_picker_query(self.playset_candidate_query.clone());
-        let picker_rows = self.playset_interaction.picker_rows();
+        let game_version = self
+            .active_game()
+            .map(|game| game.version)
+            .unwrap_or_default();
+        let active_filter = self.playset_page.candidate_filter;
+        let picker_rows: Vec<CandidateRow> = self
+            .playset_interaction
+            .picker_rows()
+            .into_iter()
+            .filter(|row| {
+                self.mods
+                    .get(row.local_index)
+                    .is_some_and(|entry| {
+                        active_filter.matches_entry(entry, &game_version, row.checked)
+                    })
+            })
+            .collect();
         let pending_count = self.playset_interaction.picker_selected_count();
         let dependency_hints = self.playset_interaction.picker_dependency_hints();
         let scroll = self.playset_page.add_scroll.clone();
@@ -1158,7 +1430,9 @@ impl AppView {
                         .get(&row.name)
                         .map(|translated| format!("{} · {}", row.name, translated))
                         .unwrap_or_else(|| row.name.clone()),
-                    meta: format!(
+                    meta: if crate::mods::cities1::is_supported_id(&game_id) {
+                        entry.map(|entry| cities_meta(entry, lang)).unwrap_or_default()
+                    } else { format!(
                         "{} · v{} · {} {} · {}",
                         source_label_for(row.source, &row.mod_id, lang),
                         if row.version.trim().is_empty() {
@@ -1175,7 +1449,7 @@ impl AppView {
                         entry
                             .map(|entry| row_size(Some(entry)))
                             .unwrap_or_else(|| "—".to_string())
-                    ),
+                    ) },
                     cover: entry.and_then(|entry| {
                         mod_library::mod_thumbnail_cache(entry, &game_id, &thumbnails)
                     }),
@@ -1206,8 +1480,8 @@ impl AppView {
             let font = typography.font_family.clone();
             let table_size = typography.table();
             let helper_size = typography.helper();
-            let game_id = self.active_game().map(|game| game.id).unwrap_or_default();
-            let thumbnails: Vec<(String, PathBuf)> = self
+            let _game_id = self.active_game().map(|game| game.id).unwrap_or_default();
+            let _thumbnails: Vec<(String, PathBuf)> = self
                 .active_game()
                 .and_then(|game| game.app_id)
                 .map(|app_id| {
@@ -1248,20 +1522,26 @@ impl AppView {
                                         .flex()
                                         .flex_col()
                                         .overflow_hidden()
-                                        .child(playset_typography_label(
-                                            ellipsize(&name, 56),
-                                            table_size,
-                                            &font,
-                                            theme::TEXT(),
-                                            true,
-                                        ))
-                                        .child(playset_typography_label(
-                                            ellipsize(&meta, 72),
-                                            helper_size,
-                                            &font,
-                                            theme::MUTED(),
-                                            false,
-                                        )),
+                                        .child(
+                                            playset_typography_label(
+                                                ellipsize(&name, 56),
+                                                table_size,
+                                                &font,
+                                                theme::TEXT(),
+                                                true,
+                                            )
+                                            .id(("playset-add-name", index)),
+                                        )
+                                        .child(
+                                            playset_typography_label(
+                                                ellipsize(&meta, 72),
+                                                helper_size,
+                                                &font,
+                                                theme::MUTED(),
+                                                false,
+                                            )
+                                            .id(("playset-add-meta", index)),
+                                        ),
                                 )
                                 .child(
                                     KitCheckbox::new(("playset-add-check", index))
@@ -1347,6 +1627,60 @@ impl AppView {
                         )
                     }),
             );
+        let add_filters = [
+            CandidateFilter::All,
+            CandidateFilter::Local,
+            CandidateFilter::Workshop,
+            CandidateFilter::Compatible,
+            CandidateFilter::Selected,
+        ];
+        let mut filter_group = segmented_group("playset-add-filter");
+        for opt in add_filters {
+            let label = if opt == CandidateFilter::Selected && pending_count > 0 {
+                format!("{} ({})", opt.label(lang), pending_count)
+            } else {
+                opt.label(lang).to_string()
+            };
+            filter_group = filter_group.child(
+                segment_item(format!("playset-add-filter-{}", opt.key()), active_filter == opt)
+                    .label(label),
+            );
+        }
+        let filter_group = filter_group.on_click(cx.listener(
+            move |this, checked: &Vec<bool>, _, cx| {
+                if let Some(index) = checked.iter().position(|on| *on) {
+                    if let Some(opt) = add_filters.get(index).copied() {
+                        this.playset_page.candidate_filter = opt;
+                        this.playset_page
+                            .add_scroll
+                            .scroll_to_item(0, ScrollStrategy::Top);
+                        cx.notify();
+                    }
+                }
+            },
+        ));
+        let filter_bar = div()
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(filter_group)
+            .when(active_filter != CandidateFilter::All, |bar| {
+                bar.child(playset_text_button(
+                    "playset-add-filter-reset",
+                    pick(lang, "清除筛选", "Clear filter"),
+                    pick(lang, "清除筛选", "Clear filter"),
+                    PlaysetButtonTone::Ghost,
+                    cx.listener(|this, _, _, cx| {
+                        this.playset_page.candidate_filter = CandidateFilter::All;
+                        cx.notify();
+                    }),
+                ))
+            });
         card()
             .w_full()
             .flex_1()
@@ -1388,6 +1722,7 @@ impl AppView {
                         ))
                     }),
             )
+            .child(filter_bar)
             .child(list)
             .child(footer)
             .into_any_element()
@@ -1436,7 +1771,7 @@ impl AppView {
                 "No recorded actions for this playset yet.",
             )));
         }
-        for entry in entries {
+        for (index, entry) in entries.into_iter().enumerate() {
             let action = history_action_label(&entry.action, lang);
             let detail = entry
                 .detail
@@ -1456,20 +1791,26 @@ impl AppView {
                     .bg(gpui::rgb(theme::SURFACE()))
                     .border_1()
                     .border_color(gpui::rgb(theme::BORDER_SOFT()))
-                    .child(playset_typography_label(
-                        action,
-                        typography.table(),
-                        &typography.font_family,
-                        theme::TEXT(),
-                        true,
-                    ))
-                    .child(playset_typography_label(
-                        ellipsize(&detail, 64),
-                        typography.helper(),
-                        &typography.font_family,
-                        theme::MUTED(),
-                        false,
-                    )),
+                    .child(
+                        playset_typography_label(
+                            action,
+                            typography.table(),
+                            &typography.font_family,
+                            theme::TEXT(),
+                            true,
+                        )
+                        .id(("playset-history-action", index)),
+                    )
+                    .child(
+                        playset_typography_label(
+                            ellipsize(&detail, 64),
+                            typography.helper(),
+                            &typography.font_family,
+                            theme::MUTED(),
+                            false,
+                        )
+                        .id(("playset-history-detail", index)),
+                    ),
             );
         }
         card()
@@ -1525,11 +1866,7 @@ fn row_display_name(
                 && !translated.trim().is_empty()
                 && !translated.eq_ignore_ascii_case(&name)
             {
-                return format!(
-                    "{} · {}",
-                    ellipsize(&name, 28),
-                    ellipsize(translated, 28)
-                );
+                return format!("{} · {}", name, translated);
             }
         }
     }

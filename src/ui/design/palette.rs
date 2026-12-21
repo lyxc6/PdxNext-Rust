@@ -40,7 +40,7 @@ impl Appearance {
     }
 }
 
-/// Semantic colours (0xRRGGBBAA).
+/// Semantic colours (0x00RRGGBB).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Palette {
     pub bg: u32,
@@ -94,8 +94,8 @@ impl Palette {
             accent: 0x6F7BDD,
             accent_hover: 0x8490EB,
             accent_soft: 0x343850,
-            gold: 0xA9AFCB,
-            gold_soft: 0x34313A,
+            gold: 0xE5B84B,
+            gold_soft: 0x423822,
             teal: 0x70B8AB,
             teal_soft: 0x2A3D3A,
             blue: 0x6F7BDD,
@@ -112,45 +112,45 @@ impl Palette {
         }
     }
 
-    /// Light counterpart with the same semantics and accent identity.
+    /// Light counterpart with neutral cool greys and matching indigo accent.
     pub fn light() -> Self {
         Self {
-            bg: 0xF4F5F7FF,
-            sidebar: 0xECEEF2FF,
-            topbar: 0xFAFBFCFF,
-            surface: 0xFFFFFFFF,
-            surface_hi: 0xE7E9EEFF,
-            surface_active: 0xDDE0E6FF,
-            selected: 0xF3E7CCFF,
-            border: 0xCBD0D8FF,
-            border_soft: 0xDDE1E7FF,
-            text: 0x14151AFF,
-            muted: 0x4A4D57FF,
-            dim: 0x6B6F79FF,
-            accent: 0x9A6B12FF,
-            accent_hover: 0x7A5207FF,
-            accent_soft: 0xF6ECD8FF,
-            gold: 0x8A6414FF,
-            gold_soft: 0xF3E9D4FF,
-            teal: 0x1F6F63FF,
-            teal_soft: 0xDDF1EDFF,
-            blue: 0x2E5FBFFF,
-            blue_soft: 0xE2EAF8FF,
-            green: 0x1F6F3DFF,
-            green_soft: 0xDFF1E6FF,
-            red: 0xB42318FF,
-            red_soft: 0xFBE7E4FF,
-            purple: 0x5B4AA8FF,
-            purple_soft: 0xECE8F7FF,
-            overlay: 0x000000FF,
-            on_light: 0x14151AFF,
-            on_light_muted: 0x3A3C45FF,
+            bg: 0xF6F7F9,
+            sidebar: 0xEFF1F4,
+            topbar: 0xF8F9FB,
+            surface: 0xFFFFFF,
+            surface_hi: 0xECEEF2,
+            surface_active: 0xE2E5EB,
+            selected: 0xE6E9FB,
+            border: 0xD0D5DD,
+            border_soft: 0xE3E6EC,
+            text: 0x181A20,
+            muted: 0x555B66,
+            dim: 0x8A909C,
+            accent: 0x4F5BD5,
+            accent_hover: 0x3F4BC0,
+            accent_soft: 0xEAEFFB,
+            gold: 0x9A6B12,
+            gold_soft: 0xFBF3DF,
+            teal: 0x1F6F63,
+            teal_soft: 0xDDF1ED,
+            blue: 0x2E5FBF,
+            blue_soft: 0xE2EAF8,
+            green: 0x1F6F3D,
+            green_soft: 0xDFF1E6,
+            red: 0xB42318,
+            red_soft: 0xFBE7E4,
+            purple: 0x5B4AA8,
+            purple_soft: 0xECE8F7,
+            overlay: 0x000000,
+            on_light: 0x14151A,
+            on_light_muted: 0x3A3C45,
         }
     }
 
     /// Whether light text is needed on this background.
     pub fn prefers_light_text(&self) -> bool {
-        contrast_ratio(self.text, self.bg) >= contrast_ratio(0xFFFFFFFF, self.bg)
+        contrast_ratio(self.text, self.bg) >= contrast_ratio(0xFFFFFF, self.bg)
     }
 
     /// Apply `token -> #hex` custom theme entries. Unknown tokens are ignored;
@@ -201,7 +201,7 @@ impl Palette {
     }
 }
 
-/// Parse `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa` into `0xRRGGBBAA`.
+/// Parse `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa` into `0x00RRGGBB`.
 pub fn parse_hex_color(value: &str) -> Option<u32> {
     let hex = value.trim().strip_prefix('#')?;
     if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -209,18 +209,12 @@ pub fn parse_hex_color(value: &str) -> Option<u32> {
     }
     let digit = |index: usize| u32::from_str_radix(&hex[index..index + 1], 16).ok();
     let pair = |index: usize| u32::from_str_radix(&hex[index..index + 2], 16).ok();
-    let (red, green, blue, alpha) = match hex.len() {
-        3 | 4 => (
-            digit(0)? * 17,
-            digit(1)? * 17,
-            digit(2)? * 17,
-            if hex.len() == 4 { digit(3)? * 17 } else { 255 },
-        ),
-        6 => (pair(0)?, pair(2)?, pair(4)?, 255),
-        8 => (pair(0)?, pair(2)?, pair(4)?, pair(6)?),
+    let (red, green, blue) = match hex.len() {
+        3 | 4 => (digit(0)? * 17, digit(1)? * 17, digit(2)? * 17),
+        6 | 8 => (pair(0)?, pair(2)?, pair(4)?),
         _ => return None,
     };
-    Some((red << 24) | (green << 16) | (blue << 8) | alpha)
+    Some((red << 16) | (green << 8) | blue)
 }
 
 struct State {
@@ -334,11 +328,21 @@ pub fn cancel_preview() {
 /// Windows follow repaints official widgets together with the product UI.
 pub fn apply_kit_theme(cx: &mut gpui::App) {
     let palette = effective();
-    let mode = if luminance(palette.bg) > 0.5 {
+    let is_light = luminance(palette.bg) > 0.5;
+    let mode = if is_light {
         gpui_kit::component::ThemeMode::Light
     } else {
         gpui_kit::component::ThemeMode::Dark
     };
+    let on_accent = if contrast_ratio(0xFFFFFF, palette.accent)
+        >= contrast_ratio(0x14151A, palette.accent)
+    {
+        0xFFFFFF
+    } else {
+        0x14151A
+    };
+    let switch_track = if is_light { 0xCBD0D8 } else { palette.surface_hi };
+    let control_thumb = if is_light { 0xFFFFFF } else { palette.text };
     gpui_kit::component::Theme::change(mode, None, cx);
     let color = |value: u32| gpui::Hsla::from(gpui::rgb(value));
     gpui_kit::component::Theme::update(cx, |theme| {
@@ -351,7 +355,7 @@ pub fn apply_kit_theme(cx: &mut gpui::App) {
         colors.muted = color(palette.surface);
         colors.muted_foreground = color(palette.muted);
         colors.primary = color(palette.accent);
-        colors.primary_foreground = color(palette.bg);
+        colors.primary_foreground = color(on_accent);
         colors.primary_hover = color(palette.accent_hover);
         colors.primary_active = color(palette.accent_hover);
         colors.secondary = color(palette.surface);
@@ -379,14 +383,18 @@ pub fn apply_kit_theme(cx: &mut gpui::App) {
         colors.success = color(palette.green);
         colors.warning = color(palette.gold);
         colors.info = color(palette.blue);
-        colors.overlay = color(palette.overlay);
+        colors.overlay = color(palette.overlay).opacity(if palette.prefers_light_text() {
+            0.42
+        } else {
+            0.28
+        });
         colors.ring = color(palette.accent);
         colors.caret = color(palette.accent);
-        colors.switch = color(palette.surface_hi);
-        colors.switch_thumb = color(palette.text);
+        colors.switch = color(switch_track);
+        colors.switch_thumb = color(control_thumb);
         colors.progress_bar = color(palette.accent);
         colors.slider_bar = color(palette.accent);
-        colors.slider_thumb = color(palette.text);
+        colors.slider_thumb = color(control_thumb);
         colors.scrollbar = color(palette.bg);
         colors.scrollbar_thumb = color(palette.border);
         colors.scrollbar_thumb_hover = color(palette.muted);
@@ -406,7 +414,7 @@ pub fn apply_kit_theme(cx: &mut gpui::App) {
     });
 }
 
-/// WCAG relative luminance of an 0xRRGGBBAA colour.
+/// WCAG relative luminance of an 0x00RRGGBB colour.
 pub fn luminance(color: u32) -> f32 {
     let channel = |value: u32| {
         let scaled = (value & 0xFF) as f32 / 255.0;
@@ -416,9 +424,9 @@ pub fn luminance(color: u32) -> f32 {
             ((scaled + 0.055) / 1.055).powf(2.4)
         }
     };
-    0.2126 * channel(color >> 24)
-        + 0.7152 * channel(color >> 16)
-        + 0.0722 * channel(color >> 8)
+    0.2126 * channel(color >> 16)
+        + 0.7152 * channel(color >> 8)
+        + 0.0722 * channel(color)
 }
 
 /// WCAG contrast ratio between two opaque colours.

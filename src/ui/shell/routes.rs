@@ -2,21 +2,6 @@
 
 use super::shared::*;
 
-/// Primary navigation, in visual order.
-pub(super) const MAIN_ROUTES: [Route; 11] = [
-    Route::Home,
-    Route::Library,
-    Route::Playsets,
-    Route::ModLibrary,
-    Route::Workshop,
-    Route::ModStudio,
-    Route::Dlc,
-    Route::Saves,
-    Route::Achievements,
-    Route::Diagnostics,
-    Route::Settings,
-];
-
 /// Every route reachable from the navigation, used for keyboard cycling.
 pub(super) const ALL_NAV_ROUTES: [Route; 11] = [
     Route::Home,

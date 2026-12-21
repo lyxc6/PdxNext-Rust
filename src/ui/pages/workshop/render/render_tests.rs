@@ -231,3 +231,95 @@ fn cities_skylines_filter_labels_stay_chinese_and_keep_steam_values() {
         .expect("Steam SaveGame tag");
     assert_eq!(save_game.label, "SaveGame");
 }
+
+#[test]
+fn showcase_media_prefers_steam_gallery_and_falls_back_to_preview() {
+    use super::super::state::{DetailTab, ItemDetail};
+    use super::render_detail::{clamped_media_index, showcase_media_urls};
+    use crate::workshop::online::{OnlineResult, WorkshopDetail};
+    use std::collections::{HashMap, HashSet};
+
+    let mut base = item();
+    base.preview_url = "https://images.steamusercontent.com/ugc/1/base_cover".into();
+    let mut detail = ItemDetail {
+        item: base.clone(),
+        collection: false,
+        tab: DetailTab::Description,
+        online: None,
+        detail_loading: false,
+        detail_error: None,
+        account: None,
+        account_error: None,
+        segment_translations: HashMap::new(),
+        segment_errors: HashMap::new(),
+        translation_busy: false,
+        comments: None,
+        comments_start: 0,
+        comments_loading: false,
+        comments_error: None,
+        changelog: None,
+        changelog_page: 1,
+        changelog_loading: false,
+        changelog_error: None,
+        gallery: HashMap::new(),
+        gallery_failures: HashSet::new(),
+    };
+
+    // While detail is still loading, keep the showcase empty so it shows a
+    // clean spinner instead of duplicating the browse cover.
+    detail.detail_loading = true;
+    assert!(showcase_media_urls(&detail, &base, None).is_empty());
+    detail.detail_loading = false;
+
+    // Before online detail arrives (once loading finishes), fall back to the
+    // browse preview URL.
+    assert_eq!(
+        showcase_media_urls(&detail, &base, None),
+        ["https://images.steamusercontent.com/ugc/1/base_cover"]
+    );
+
+    // When online detail returns gallery screenshots, those fill the showcase.
+    let mut online_item = base.clone();
+    online_item.preview_url = "https://images.steamusercontent.com/ugc/1/online_cover".into();
+    let online = WorkshopDetail {
+        blocks: Vec::new(),
+        item: online_item.clone(),
+        creator_id: None,
+        creator_url: None,
+        images: vec![
+            "https://images.steamusercontent.com/ugc/1/shot1".into(),
+            "https://images.steamusercontent.com/ugc/1/shot2".into(),
+        ],
+        links: Vec::new(),
+        dependencies: Vec::new(),
+        collection_items: Vec::new(),
+        collections_url: None,
+        dependents_url: None,
+        url: String::new(),
+    };
+    detail.online = Some(OnlineResult {
+        value: online.clone(),
+        source: "steam".into(),
+        warning: None,
+    });
+    assert_eq!(
+        showcase_media_urls(&detail, &online_item, Some(&online)),
+        [
+            "https://images.steamusercontent.com/ugc/1/shot1",
+            "https://images.steamusercontent.com/ugc/1/shot2"
+        ]
+    );
+
+    // When online detail has no gallery strip, fall back to the preview URL.
+    let mut no_strip = online;
+    no_strip.images.clear();
+    assert_eq!(
+        showcase_media_urls(&detail, &online_item, Some(&no_strip)),
+        ["https://images.steamusercontent.com/ugc/1/online_cover"]
+    );
+
+    // Media index clamping never overflows or panics on empty lists.
+    assert_eq!(clamped_media_index(5, 0), 0);
+    assert_eq!(clamped_media_index(0, 3), 0);
+    assert_eq!(clamped_media_index(5, 3), 2);
+}

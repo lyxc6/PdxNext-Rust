@@ -3,13 +3,13 @@
 .SYNOPSIS
     Creates a byte-exact local backup of the project inputs with a manifest.
 .DESCRIPTION
-    Copies the whitelisted project inputs (Cargo files, src, tests, scripts,
+    Copies the whitelisted project inputs (Cargo files, src, tests, tools,
     docs, config, ...) while pruning excluded directories and files (.git,
     target, runtime data, secrets, generated artifacts). Writes
     MANIFEST.sha256, MANIFEST.sha256.sha256 under tree/ and BACKUP-INFO.txt.
     Never touches .git or modifies source files.
 .EXAMPLE
-    scripts\New-ProjectBackup.ps1 -HeadCommit 15394ba71e32cbfbb63f035684bb9df91b5bf7ac
+    tools\New-ProjectBackup.ps1 -HeadCommit 15394ba71e32cbfbb63f035684bb9df91b5bf7ac
 #>
 [CmdletBinding()]
 param(
@@ -27,7 +27,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Include) {
     $Include = @(
         'AGENTS.md', 'README.md', 'Cargo.toml', 'Cargo.lock', '.gitignore', '.codex',
-        'src', 'tests', 'scripts', 'docs', 'examples', 'fixtures', 'installer'
+        'src', 'tests', 'tools', 'docs', 'examples', 'fixtures', 'installer'
     )
 }
 if (-not $ExcludePattern) {
@@ -143,7 +143,7 @@ $lines.Add("Bytes: $totalBytes")
 $lines.Add("Manifest SHA256: $manifestHash")
 $lines.Add('Excluded paths matched during the walk:')
 foreach ($entry in ($excluded | Sort-Object -Unique)) { $lines.Add("  EXCLUDED $entry") }
-$lines.Add('Restore one file: scripts\Restore-FileFromSnapshot.ps1 -SnapshotDir <this>\tree -RelativePath <path>')
+$lines.Add('Restore one file: tools\Restore-FileFromSnapshot.ps1 -SnapshotDir <this>\tree -RelativePath <path>')
 [System.IO.File]::WriteAllLines((Join-Path $dest 'BACKUP-INFO.txt'), $lines.ToArray(), $script:Utf8NoBom)
 
 Write-Host "Project backup created: $dest"

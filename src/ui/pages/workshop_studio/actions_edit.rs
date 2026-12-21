@@ -1,4 +1,5 @@
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 use crate::contracts::*;
 use crate::mod_studio;
@@ -61,7 +62,8 @@ pub(super) fn split_tags(value: &str) -> Vec<String> {
 
 impl AppView {
     pub(super) fn studio_input_changed(&mut self, event: &InputEvent, cx: &mut Context<Self>) {
-        if matches!(event, InputEvent::Change) {
+        if matches!(event, InputEvent::Change) && !self.studio_ui.populating {
+            self.studio_ui.studio_dirty = true;
             self.invalidate_studio_preview(cx);
         }
     }
@@ -278,6 +280,9 @@ impl AppView {
         match mod_studio::create_draft(&game, &request) {
             Ok(created) => {
                 self.studio_ui.new_folder_edited = false;
+                self.studio_ui.create_dialog_open = false;
+                self.studio_ui.create_advanced_open = false;
+                window.close_dialog(cx);
                 self.studio_ui
                     .new_folder_input
                     .update(cx, |state, cx| state.set_value("", window, cx));
@@ -287,8 +292,7 @@ impl AppView {
                 self.reload_studio_drafts_for(&game);
                 self.select_studio_draft_by_folder(&created.folder_name, window, cx);
                 let index = self
-                    .studio_ui
-                    .studio_drafts
+                    .filtered_studio_drafts(cx)
                     .iter()
                     .position(|draft| draft.folder_name == created.folder_name)
                     .unwrap_or(0);
@@ -308,14 +312,111 @@ impl AppView {
         }
     }
 
+    pub(super) fn filtered_studio_drafts(&self, cx: &App) -> Vec<ModDraft> {
+        let query = self
+            .studio_ui
+            .draft_search_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_ascii_lowercase();
+        let filter = self.studio_ui.draft_filter;
+        self.studio_ui
+            .studio_drafts
+            .iter()
+            .filter(|draft| {
+                let bound = draft
+                    .workshop_id
+                    .as_deref()
+                    .is_some_and(|id| !id.trim().is_empty());
+                let matches_filter = match filter {
+                    super::state::StudioDraftFilter::All => true,
+                    super::state::StudioDraftFilter::Unpublished => !bound,
+                    super::state::StudioDraftFilter::Bound => bound,
+                };
+                if !matches_filter {
+                    return false;
+                }
+                if query.is_empty() {
+                    return true;
+                }
+                draft.name.to_ascii_lowercase().contains(&query)
+                    || draft.folder_name.to_ascii_lowercase().contains(&query)
+                    || draft
+                        .workshop_id
+                        .as_deref()
+                        .is_some_and(|id| id.to_ascii_lowercase().contains(&query))
+            })
+            .cloned()
+            .collect()
+    }
+
     pub(super) fn toggle_studio_tag(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
         let mut tags = split_tags(self.studio_ui.tags_input.read(cx).value().as_ref());
         mod_studio::toggle_tag(&mut tags, tag);
         let value = tags.join(", ");
+        self.studio_ui.populating = true;
         self.studio_ui
             .tags_input
             .update(cx, |state, cx| state.set_value(value, window, cx));
+        self.studio_ui.populating = false;
+        self.studio_ui.studio_dirty = true;
         self.invalidate_studio_preview(cx);
+    }
+
+    pub(super) fn add_custom_studio_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self
+            .studio_ui
+            .custom_tag_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        if raw.is_empty() {
+            return;
+        }
+        let game_id = self.studio_ui.studio_game_id.as_deref().unwrap_or("");
+        let app_id = self.active_game().and_then(|game| game.app_id);
+        let mut tags = split_tags(self.studio_ui.tags_input.read(cx).value().as_ref());
+        for part in split_tags(&raw) {
+            let canonical = mod_studio::resolve_tag_value(game_id, app_id, &part);
+            if !canonical.is_empty()
+                && !tags
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&canonical))
+            {
+                tags.push(canonical);
+            }
+        }
+        let value = tags.join(", ");
+        self.studio_ui.populating = true;
+        self.studio_ui
+            .tags_input
+            .update(cx, |state, cx| state.set_value(value, window, cx));
+        self.studio_ui
+            .custom_tag_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.studio_ui.populating = false;
+        self.studio_ui.studio_dirty = true;
+        self.invalidate_studio_preview(cx);
+    }
+
+    pub(super) fn open_studio_draft_path(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let target = path.to_string_lossy().to_string();
+        if let Err(error) = super::actions_publish::open_external_target(&target) {
+            self.studio_fail(error.to_string(), cx);
+        }
+    }
+
+    pub(super) fn open_studio_workshop_url(&mut self, workshop_id: &str, cx: &mut Context<Self>) {
+        let id = workshop_id.trim();
+        if id.is_empty() {
+            return;
+        }
+        let url = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}");
+        if let Err(error) = super::actions_publish::open_external_target(&url) {
+            self.studio_fail(error.to_string(), cx);
+        }
     }
 
     pub(super) fn pick_studio_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -355,6 +456,7 @@ impl AppView {
                         }
                     }
                     this.studio_ui.studio_attachments = Some(attachments);
+                    this.studio_ui.studio_dirty = true;
                     this.invalidate_studio_preview(cx);
                 });
             });
@@ -366,6 +468,7 @@ impl AppView {
         if let Some(attachments) = self.studio_ui.studio_attachments.as_mut() {
             if index < attachments.len() {
                 attachments.remove(index);
+                self.studio_ui.studio_dirty = true;
                 self.invalidate_studio_preview(cx);
             }
         }
@@ -404,7 +507,7 @@ impl AppView {
                 })
                 .await;
             let _ = cx.update(|_window, app| {
-                view.update(app, |this, cx| match result {
+                let _ = view.update(app, |this, cx| match result {
                     Ok(updated) => {
                         if let Some(game) = this.active_game() {
                             this.reload_studio_drafts_for(&game);

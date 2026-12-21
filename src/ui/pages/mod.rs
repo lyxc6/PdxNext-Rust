@@ -27,20 +27,24 @@ use super::shared::*;
 use super::shell::AppView;
 
 impl AppView {
-    pub(crate) fn page_mod_studio(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.page_mod_studio_real(cx)
+    pub(crate) fn page_mod_studio(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.page_mod_studio_real(window, cx)
     }
 
-    pub(crate) fn page_dlc(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        dlc::render(self, cx)
+    pub(crate) fn page_dlc(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        dlc::render(self, window, cx)
     }
 
-    pub(crate) fn page_saves(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        saves::render(self, cx)
+    pub(crate) fn page_saves(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        saves::render(self, window, cx)
     }
 
-    pub(crate) fn page_achievements(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        achievements::render(self, cx)
+    pub(crate) fn page_achievements(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        achievements::render(self, window, cx)
     }
     pub(crate) fn page_crash(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.render_crash_page(cx)
@@ -62,73 +66,32 @@ impl AppView {
             window,
             cx,
         );
-        self.render_settings(cx)
+        self.render_settings(window, cx)
     }
 
-    pub(crate) fn page_accounts(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.render_accounts(cx)
-    }
-
-    pub(crate) fn page_mcp(&mut self, viewport: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
-        mcp::render(self, viewport, cx)
-    }
-
-    pub(crate) fn page_updates(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        updates::render(self, cx)
-    }
-
-    fn pending_page(
+    pub(crate) fn page_accounts(
         &mut self,
-        kicker_text: &'static str,
-        heading_text: &'static str,
-        sub_text: &'static str,
-        panel_kicker: &'static str,
-        pending_title: &'static str,
-        pending_body: &'static str,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let lang = self.lang;
-        self.page_shell(
-            div()
-                .flex()
-                .flex_col()
-                .gap_5()
-                .child(page_heading(
-                    kicker_text,
-                    heading_text,
-                    sub_text,
-                    badge(pick(lang, "待接入", "Pending"), BadgeTone::Gold),
-                ))
-                .child(
-                    card()
-                        .child(kicker(panel_kicker))
-                        .child(heading(pending_title))
-                        .child(muted(pending_body))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(badge(pick(lang, "真实能力接入后开放", "Opens with live backend"), BadgeTone::Gold))
-                                .child(badge(pick(lang, "不会伪造成功状态", "No fabricated success"), BadgeTone::Neutral)),
-                        )
-                        .child(action_button(
-                            "pending-info",
-                            pick(lang, "了解接入状态", "View integration status"),
-                            ButtonKind::Secondary,
-                            cx.listener(|this, _, window, cx| {
-                                this.notify_toast(
-                                    pick(this.lang, "该模块正在接入；当前不写入或伪造业务结果", "This module is being integrated; no writes or fabricated results yet"),
-                                    Tone::Gold,
-                                    cx,
-                                );
-                                let _ = window;
-                            }),
-                        )),
-                )
-                .into_any_element(),
-        )
+        self.render_accounts(window, cx)
+    }
+
+    pub(crate) fn page_mcp(
+        &mut self,
+        viewport: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        mcp::render(self, viewport, window, cx)
+    }
+
+    pub(crate) fn page_updates(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        updates::render(self, window, cx)
     }
 }
 

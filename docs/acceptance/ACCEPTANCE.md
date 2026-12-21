@@ -21,7 +21,7 @@
 
 ## 真实数据（只读）验收
 
-`pwsh -File scripts\real-data-probe.ps1 -Backend RustTest` → exit 0，`PROBE_RESULT=COMPLETE GAMES=7 BACKEND=rust-test`。
+`pwsh -File tools\real-data-probe.ps1 -Backend RustTest` → exit 0，`PROBE_RESULT=COMPLETE GAMES=7 BACKEND=rust-test`。
 证据：`evidence/qa/real-data-probe.json`、`evidence/qa/real-data-probe.md`。
 
 | 游戏 | Mods | 工坊 | DLC | 存档 | 成就 | 日志/崩溃 |
@@ -38,7 +38,7 @@
 
 ## 真实数据副本写入与重开读回
 
-`pwsh -File scripts\real-copy-write-smoke.ps1` → exit 0，`REAL_COPY_WRITE_RESULT=PASS PASSED=6 FAILED=0`。
+`pwsh -File tools\real-copy-write-smoke.ps1` → exit 0，`REAL_COPY_WRITE_RESULT=PASS PASSED=6 FAILED=0`。
 证据：`evidence/qa/real-copy-write.json`。
 
 - 隔离副本上完成：创建播放集 → 加入/启停 Mod → 激活写加载文件 → 关闭后新 `PlaySetService` 读回 active/enabled。
@@ -49,7 +49,7 @@
 
 ## 实机真实用户目录写入（可逆）
 
-`pwsh -File scripts\real-machine-write-smoke.ps1` → exit 0，`result=PASS`。证据：`evidence/qa/real-machine-write.json`。
+`pwsh -File tools\real-machine-write-smoke.ps1` → exit 0，`result=PASS`。证据：`evidence/qa/real-machine-write.json`。
 
 - 目标：HOI4 用户目录下的 `dlc_load.json`（唯一被写入的文件；本机绝对路径不入库）。
 - 原始 SHA256 `d8016e30…9ae8e7`（19 B，`{"enabled_mods":[]}`）→ 写后 `571b85cf…9269d`（62 B，`enabled_mods=["mod/ugc_2666421020.mod"]`）→ 恢复后 `d8016e30…9ae8e7`（19 B）。
@@ -59,7 +59,7 @@
 
 ## MCP
 
-`pwsh -File scripts\mcp-smoke.ps1` → exit 0，`MCP_SMOKE_RESULT=PASS`。证据：`evidence/qa/mcp-smoke.json`。
+`pwsh -File tools\mcp-smoke.ps1` → exit 0，`MCP_SMOKE_RESULT=PASS`。证据：`evidence/qa/mcp-smoke.json`。
 只读 9 工具、授权 22 工具、错误密钥拒写且设置未变、白名单外键拒绝、审计 5 条（3 ok / 2 error）、明文访问密钥未落盘、禁用后 0 工具且调用被拒。
 
 ## Steamworks 真实成就读回
@@ -100,9 +100,9 @@
 
 | 命令 | 退出码 | 结果 |
 | --- | ---: | --- |
-| `pwsh -File scripts\build-installer.ps1 -SkipAppBuild` | 0 | 生成 Setup + `dist/installer/update.json`（含 SHA256 与 size） |
-| `pwsh -File scripts\test-installer.ps1 -Mode All` | 0 | `INSTALLER_TEST_RESULT=PASS cases=2`：默认每用户安装、自定义非 ASCII 目录覆盖安装；均校验 exe 哈希、开始菜单快捷方式、受控 HKCU 卸载项、隔离启动（窗口类 `Zed::Window`、标题 PdxNext、约 0.5 s 打开、退出码 0）、覆盖安装保留 data、卸载移除程序文件/注册表/快捷方式并保留 data 与哨兵文件 |
-| `pwsh -File scripts\test-updater.ps1` | 0 | 本地清单解析 → 复制 → SHA-256 校验通过；错哈希被拒 |
+| `pwsh -File tools\build-installer.ps1 -SkipAppBuild` | 0 | 生成 Setup + `dist/installer/update.json`（含 SHA256 与 size） |
+| `pwsh -File tools\test-installer.ps1 -Mode All` | 0 | `INSTALLER_TEST_RESULT=PASS cases=2`：默认每用户安装、自定义非 ASCII 目录覆盖安装；均校验 exe 哈希、开始菜单快捷方式、受控 HKCU 卸载项、隔离启动（窗口类 `Zed::Window`、标题 PdxNext、约 0.5 s 打开、退出码 0）、覆盖安装保留 data、卸载移除程序文件/注册表/快捷方式并保留 data 与哨兵文件 |
+| `pwsh -File tools\test-updater.ps1` | 0 | 本地清单解析 → 复制 → SHA-256 校验通过；错哈希被拒 |
 
 证据：`evidence/qa/installer-smoke.json`、`evidence/logs/installer/updater-smoke.json`。
 
@@ -140,7 +140,7 @@
 
 ## 性能
 
-`scripts/perf-bench.ps1` 就绪但**未采集帧级指标**：本机无 PresentMon，WinUI ETW 与 GPUI present 不可直接比较，刷新率亦不可读。
+`tools/perf-bench.ps1` 就绪但**未采集帧级指标**：本机无 PresentMon，WinUI ETW 与 GPUI present 不可直接比较，刷新率亦不可读。
 `evidence/perf/results.md` 记为 `PERF_RESULT=UNKNOWN`，冷启动/切页/滚动 p95/搜索延迟四项均为 `NOT_RUN`。不做伪精确结论。
 
 ## 未完成 / 明确缺口

@@ -616,6 +616,7 @@ pub(crate) fn collapse_whitespace(text: &str) -> String {
 
 /// Human readable "updated" date (UTC, day precision) from a Workshop
 /// timestamp; `None` when the value is missing or not a real date.
+#[cfg(test)]
 pub(crate) fn format_updated_unix(seconds: u64) -> Option<String> {
     if seconds < 100_000_000 {
         return None;

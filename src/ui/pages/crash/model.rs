@@ -11,15 +11,11 @@ use std::rc::Rc;
 pub(super) const PATH_CHARS: usize = 72;
 pub(super) const SECTIONS: usize = 5;
 pub(super) const SECTION_TRAVEL: f32 = 8.0;
-pub(super) const LIST_WIDTH: f32 = 172.0;
-pub(super) const MIN_LOG_COLUMN: f32 = 180.0;
-pub(super) const MIN_CELL_WIDTH: f32 = 100.0;
-pub(super) const ROW_PADDING: f32 = 80.0;
 pub(super) const PREVIEW_LINES: usize = 240;
 
 /// The user-visible parts of the dedicated crash-analysis subpage.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
-pub(super) enum CrashPanel {
+pub(crate) enum CrashPanel {
     #[default]
     Results,
     Mods,
@@ -61,16 +57,12 @@ impl CrashPanel {
             (Self::Report, Lang::En) => "Technical report",
         }
     }
-
-    pub(super) fn key(self) -> u64 {
-        self.index() as u64 + 1
-    }
 }
 
 /// The motion state for one panel switch, mirroring the settings tab strip:
 /// 120 ms, 8 DIP horizontal travel, direction depends on the target.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct PanelMotion {
+pub(crate) struct PanelMotion {
     pub(super) panel: CrashPanel,
     pub(super) from: f32,
     pub(super) offset: f32,
@@ -131,7 +123,7 @@ pub(super) struct RuntimeFact {
 
 /// Facts read from the store for the current game, captured off the UI thread.
 #[derive(Clone, Debug, Default)]
-pub(super) struct CrashRuntime {
+pub(crate) struct CrashRuntime {
     pub(super) available: bool,
     pub(super) error: Option<String>,
     pub(super) active_playset: Option<String>,
@@ -153,7 +145,7 @@ pub(super) struct CrashRuntime {
 
 /// The locally rendered Markdown report derived from this record analysis.
 #[derive(Clone, Debug, Default)]
-pub(super) struct CrashReport {
+pub(crate) struct CrashReport {
     pub(super) markdown: String,
 }
 
@@ -186,7 +178,6 @@ pub(crate) struct CrashPageState {
     /// The active subpage section and its shared horizontal transition state.
     pub(crate) panel: CrashPanel,
     pub(crate) panel_motion: PanelMotion,
-    pub(crate) panel_motion_key: u64,
     /// Store-derived real runtime facts for the selected game.
     pub(crate) runtime: Option<CrashRuntime>,
     pub(crate) runtime_loading: bool,
@@ -199,16 +190,7 @@ pub(crate) struct CrashPageState {
     pub(crate) expanded_evidence: HashSet<String>,
 }
 
-/// Column widths of the evidence table.
-pub(super) struct CrashColumns {
-    pub(super) kind: f32,
-    pub(super) location: f32,
-    pub(super) content: f32,
-    pub(super) mods: f32,
-    pub(super) actions: f32,
-}
-
-pub(super) struct LogPreview {
+pub(crate) struct LogPreview {
     pub(super) path: PathBuf,
     pub(super) result: Option<Result<String, String>>,
 }

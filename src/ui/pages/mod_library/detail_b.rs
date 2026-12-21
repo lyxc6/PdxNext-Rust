@@ -8,11 +8,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use gpui_kit::component::button::{
-    Button as KitButton, ButtonVariants as _, DropdownButton as KitDropdownButton,
-};
-use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -28,20 +26,6 @@ use super::cover_b::{
 };
 use super::helpers::*;
 use super::plan_b::*;
-
-/// Width of the artwork inside the detail column. The detail stays a side
-/// glance: a small preview leaves the column's height for the real prose.
-pub(crate) const MOD_DETAIL_COVER_RATIO: f32 = 0.50;
-pub(crate) const MOD_DETAIL_COVER_MIN: f32 = 96.0;
-pub(crate) const MOD_DETAIL_COVER_MAX: f32 = 160.0;
-
-/// The cover uses a 16:9 frame like the Workshop preview it comes from.
-pub(crate) fn mod_detail_cover_width(panel_width: f32) -> f32 {
-    if !panel_width.is_finite() {
-        return MOD_DETAIL_COVER_MIN;
-    }
-    (panel_width * MOD_DETAIL_COVER_RATIO).clamp(MOD_DETAIL_COVER_MIN, MOD_DETAIL_COVER_MAX)
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Cities1Package {
@@ -146,7 +130,7 @@ impl AppView {
         translations: &HashMap<String, String>,
         thumbnails: &[(String, PathBuf)],
         workshop_app_id: Option<u32>,
-        panel_width: f32,
+        _panel_width: f32,
     ) -> AnyElement {
         let lang = self.lang;
         let typography = theme::typography();
@@ -154,7 +138,13 @@ impl AppView {
         let helper = typography.helper();
         let section = typography.section_size();
         let body_size = typography.table();
-        let mut column = div().w_full().min_w_0().flex().flex_col().gap_3();
+        let mut column = div()
+            .w_full()
+            .min_h_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_3();
 
         let Some(entry) = entry else {
             return column
@@ -249,19 +239,25 @@ impl AppView {
             .clone()
             .filter(|path| path.is_file())
             .or(local_source);
-        let mut detail = card().p_4().gap_3();
-        let cover_width = mod_detail_cover_width(panel_width).min(104.0);
-        let has_artwork = cover_path.is_some();
-        let artwork = mod_thumbnail(
-            cover_path,
-            cover_width,
-            (cover_width * 9.0 / 16.0).round(),
-            true,
-            "\u{e8b9}",
-            false,
-        );
+        let mut detail = card().min_h_full().p_4().gap_3();
+        if let Some(path) = cover_path {
+            let banner = div()
+                .w_full()
+                .h(px(148.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .bg(gpui::rgb(theme::BG()))
+                .border_1()
+                .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                .overflow_hidden()
+                .child(img(path).size_full().object_fit(ObjectFit::Contain));
+            detail = detail.child(banner);
+        }
         let heading = div()
-            .flex_1()
+            .w_full()
             .min_w_0()
             .flex()
             .flex_col()
@@ -280,26 +276,7 @@ impl AppView {
                         .whitespace_normal(),
                 )
             });
-        detail = detail.child(
-            div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap_3()
-                .when(has_artwork, |row| row.child(div().flex_shrink_0().child(artwork)))
-                .child(heading)
-                .when(!self.narrow && panel_width >= 320.0, |row| row.child(
-                    KitButton::new("modlib-collapse-detail").small().ghost()
-                        .label("×")
-                        .tooltip(pick(lang, "收起详情", "Close details"))
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            with_page_state(|state| state.detail_closed = true);
-                            cx.notify();
-                        }))
-                )),
-        );
+        detail = detail.child(heading);
 
         let author = meta
             .author
@@ -311,33 +288,9 @@ impl AppView {
             (Some(author), _) => format!("{author} · {source_label}"),
             (None, _) => source_label.to_string(),
         };
-        let mut facts = attribution;
-        if let Some((package, kind)) = cities1 {
-            facts.push_str(&format!(" · {kind}"));
-            if !package.can_add() {
-                // Say plainly that this item cannot be a playset member
-                // rather than showing a disabled add button with no reason.
-                facts.push_str(pick(lang, " · 不加入播放集", " · not a playset member"));
-            }
-        } else if known_version(&entry.version) {
-            facts.push_str(&format!(
-                " · {} {}",
-                pick(lang, "版本", "version"),
-                entry.version.trim()
-            ));
-        }
-        if entry.size_bytes > 0 {
-            facts.push_str(&format!(" · {}", format_size(entry.size_bytes)));
-        }
-        detail = detail.child(
-            mod_typography_label(facts, helper, &ui_font, theme::MUTED(), false)
-                .w_full()
-                .min_w_0()
-                .whitespace_normal(),
-        );
 
         if !missing_deps.is_empty() {
-            detail = detail.child(detail_note(
+            detail = detail.child(detail_warning_note(
                 format!(
                     "{}：{}",
                     pick(lang, "缺少前置", "Missing prerequisite"),
@@ -345,10 +298,9 @@ impl AppView {
                 ),
                 helper,
                 &ui_font,
-                theme::GOLD(),
             ));
         } else if mismatch {
-            detail = detail.child(detail_note(
+            detail = detail.child(detail_warning_note(
                 format!(
                     "{} {} · {} {}",
                     pick(lang, "声明支持", "Targets"),
@@ -358,7 +310,6 @@ impl AppView {
                 ),
                 helper,
                 &ui_font,
-                theme::GOLD(),
             ));
         }
         if let Some((package, _)) = cities1 {
@@ -381,18 +332,139 @@ impl AppView {
                 warning.to_string()
             };
             if !remainder.is_empty() && remainder != entry.description.trim() {
-                detail = detail.child(detail_note(
-                    remainder,
-                    helper,
-                    &ui_font,
-                    theme::GOLD(),
-                ));
+                detail = detail.child(detail_warning_note(remainder, helper, &ui_font));
             }
         }
 
-        // Prose is the central body: extract every real paragraph from the
-        // descriptor and Workshop page; never invent a purpose or show a
-        // truncated "summary". Each translated paragraph follows its source.
+        detail = detail.child(self.modlib_detail_actions(cx, game, entry.clone(), workshop_target));
+
+        // Structured metadata rows keep the inspector informative even when
+        // the Workshop page has no prose description.
+        let target_playset = page_state_snapshot().target_playset_id.and_then(|id| {
+            self.modlib_playsets_for(game)
+                .into_iter()
+                .find(|set| set.id == id)
+        });
+        let joined = target_playset
+            .as_ref()
+            .is_some_and(|set| member_of(set, &entry));
+        let joined_disabled = target_playset
+            .as_ref()
+            .and_then(|set| member_enabled(set, &entry))
+            .is_some_and(|enabled| !enabled);
+        let can_add = cities1.as_ref().map_or(true, |(package, _)| package.can_add());
+        let mut meta_rows: Vec<(String, String, u32)> = Vec::new();
+        meta_rows.push((
+            pick(lang, "来源", "Source").to_string(),
+            attribution,
+            theme::TEXT(),
+        ));
+        if let Some((package, kind)) = cities1 {
+            let value = if !package.can_add() {
+                format!("{kind} · {}", pick(lang, "不加入播放集", "not a playset member"))
+            } else {
+                kind.to_string()
+            };
+            meta_rows.push((pick(lang, "类型", "Type").to_string(), value, theme::TEXT()));
+        }
+        if known_version(&supported) {
+            meta_rows.push((
+                pick(lang, "支持游戏版本", "Game version").to_string(),
+                supported.clone(),
+                if mismatch { theme::GOLD() } else { theme::TEXT() },
+            ));
+        }
+        if known_version(&entry.version) {
+            meta_rows.push((
+                pick(lang, "Mod 版本", "Mod version").to_string(),
+                entry.version.trim().to_string(),
+                theme::TEXT(),
+            ));
+        }
+        if entry.size_bytes > 0 {
+            meta_rows.push((
+                pick(lang, "大小", "Size").to_string(),
+                format_size(entry.size_bytes),
+                theme::TEXT(),
+            ));
+        }
+        if let Some(target_set) = target_playset.as_ref() {
+            let status = if !can_add {
+                pick(lang, "仅查看", "View only").to_string()
+            } else if joined_disabled {
+                format!("{}（{}）", target_set.name.trim(), pick(lang, "已停用", "disabled"))
+            } else if joined {
+                format!("{}（{}）", target_set.name.trim(), pick(lang, "已加入", "joined"))
+            } else {
+                format!("{}（{}）", target_set.name.trim(), pick(lang, "未加入", "not joined"))
+            };
+            meta_rows.push((
+                pick(lang, "目标播放集", "Target playset").to_string(),
+                status,
+                theme::TEXT(),
+            ));
+        }
+        if let Some(ws_id) = entry
+            .workshop_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && *id != "0")
+        {
+            meta_rows.push((
+                pick(lang, "工坊 ID", "Workshop ID").to_string(),
+                ws_id.to_string(),
+                theme::MUTED(),
+            ));
+        }
+        let mut meta_section = div()
+            .w_full()
+            .min_w_0()
+            .pt_3()
+            .border_t_1()
+            .border_color(gpui::rgb(theme::BORDER_SOFT()))
+            .flex()
+            .flex_col()
+            .gap_2();
+        for (index, (key, value, value_color)) in meta_rows.into_iter().enumerate() {
+            meta_section = meta_section.child(
+                div()
+                    .id(("modlib-meta-row", index))
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        mod_typography_label(key, helper, &ui_font, theme::MUTED(), false)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        mod_typography_label(value, helper, &ui_font, value_color, false)
+                            .min_w_0()
+                            .truncate(),
+                    ),
+            );
+        }
+        detail = detail.child(meta_section);
+
+        let mut prose_section = div()
+            .w_full()
+            .min_w_0()
+            .pt_3()
+            .border_t_1()
+            .border_color(gpui::rgb(theme::BORDER_SOFT()))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(mod_typography_label(
+                pick(lang, "简介", "Description"),
+                helper,
+                &ui_font,
+                theme::MUTED(),
+                true,
+            ));
         if !source_text.is_empty() {
             let mut prose = div().w_full().min_w_0().flex().flex_col().gap_3();
             if let Some(blocks) = description_record.and_then(|record| record.blocks) {
@@ -437,9 +509,6 @@ impl AppView {
                     );
                 }
             } else {
-                // `description_from_text` already joined real paragraphs with
-                // a single newline; split on it so each paragraph stays whole
-                // and the full description remains visible through scrolling.
                 for (index, paragraph) in source_text
                     .split('\n')
                     .map(str::trim)
@@ -461,9 +530,9 @@ impl AppView {
                     );
                 }
             }
-            detail = detail.child(prose);
+            prose_section = prose_section.child(prose);
         } else if description_pending || cover_lookup_pending(&source_key) {
-            detail = detail.child(
+            prose_section = prose_section.child(
                 mod_typography_label(
                     pick(lang, "正在读取工坊简介…", "Loading the Workshop description…"),
                     helper,
@@ -476,7 +545,7 @@ impl AppView {
                 .whitespace_normal(),
             );
         } else if workshop_target.is_some() {
-            detail = detail.child(
+            prose_section = prose_section.child(
                 mod_typography_label(
                     pick(lang, "暂无可用简介。", "No description is available."),
                     helper,
@@ -489,7 +558,7 @@ impl AppView {
                 .whitespace_normal(),
             );
         } else {
-            detail = detail.child(
+            prose_section = prose_section.child(
                 mod_typography_label(
                     pick(
                         lang,
@@ -507,7 +576,7 @@ impl AppView {
             );
         }
 
-        detail = detail.child(self.modlib_detail_actions(cx, game, entry, workshop_target));
+        detail = detail.child(prose_section);
         column = column.child(detail);
         column.into_any_element()
     }
@@ -542,26 +611,21 @@ impl AppView {
         // The primary add action keeps the normal PlaySetService path. A code
         // plugin can be added; a pure asset package has no such action. The
         // overflow menu is omitted when it would contain no usable action.
-        let mut actions = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap_2();
+        let mut action_stack = div().w_full().min_w_0().flex().flex_col().gap_2();
         if can_add && !joined && target_playset.is_none() {
             let message = if self.modlib_playsets_for(game).is_empty() {
                 pick(lang, "请先在播放集页创建本地播放集。", "Create a local playset on the Playsets page first.")
             } else {
                 pick(lang, "请先在页头选择目标播放集。", "Choose a target playset above.")
             };
-            actions = actions.child(detail_note(message, helper, &ui_font, theme::MUTED()));
+            action_stack = action_stack.child(detail_note(message, helper, &ui_font, theme::MUTED()));
         }
         let add_is_primary = can_add && !joined && target_playset.is_some();
+        let mut has_primary_row = false;
         if add_is_primary {
             let add_id = entry.id.clone();
             let mut add = detail_button("modlib-detail-add")
+                .w_full()
                 .primary()
                 .label(pick(lang, "加入目标播放集", "Add to target playset"));
             if read_only || self.saving {
@@ -575,23 +639,25 @@ impl AppView {
                     this.modlib_add_mod_to_set(add_id.clone(), None, cx);
                 }));
             }
-            actions = actions.child(add.into_any_element());
+            action_stack = action_stack.child(add.into_any_element());
+            has_primary_row = true;
         } else if joined && can_add {
             let label = if joined_disabled {
                 pick(
                     lang,
-                    "已加入（已停用成员），去管理",
-                    "Joined (disabled member); manage in playsets",
+                    "已加入（已停用成员）· 去管理",
+                    "Joined (disabled) · manage",
                 )
             } else {
                 pick(
                     lang,
-                    "已加入目标播放集，去管理",
-                    "Joined target; manage in playsets",
+                    "已加入目标播放集 · 去管理",
+                    "Joined target · manage",
                 )
             };
-            actions = actions.child(
+            action_stack = action_stack.child(
                 detail_button("modlib-detail-joined")
+                    .w_full()
                     .secondary()
                     .label(label)
                     .tooltip(pick(
@@ -602,19 +668,31 @@ impl AppView {
                     .on_click(cx.listener(|this, _, window, cx| this.goto(Route::Playsets, window, cx)))
                     .into_any_element(),
             );
+            has_primary_row = true;
         }
+        let mut secondary_row = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2();
         if let Some((app_id, workshop_id)) = workshop_target {
             let game_id = game.id.clone();
-            let workshop_button = if add_is_primary {
+            let workshop_button = if has_primary_row {
                 detail_button("modlib-view-workshop-detail")
+                    .flex_1()
+                    .min_w_0()
                     .secondary()
                     .label(pick(lang, "查看工坊详情", "View Workshop details"))
             } else {
                 detail_button("modlib-view-workshop-detail")
+                    .flex_1()
+                    .min_w_0()
                     .primary()
                     .label(pick(lang, "查看工坊详情", "View Workshop details"))
             };
-            actions = actions.child(
+            secondary_row = secondary_row.child(
                 workshop_button
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_workshop_item_direct(
@@ -629,7 +707,9 @@ impl AppView {
                     .into_any_element(),
             );
         }
-        self.modlib_more_actions(actions, entry, game, cx)
+        let secondary_row = self.modlib_more_actions(secondary_row, entry, game, cx);
+        action_stack = action_stack.child(secondary_row);
+        action_stack.into_any_element()
     }
 
     fn modlib_more_actions(&self, mut actions: Div, entry: ModEntry, game: &GameInstallation, cx: &mut Context<Self>) -> AnyElement {
@@ -649,21 +729,17 @@ impl AppView {
         if has_menu_actions {
             let view = cx.entity().clone();
             actions = actions.child(
-                KitDropdownButton::new("modlib-detail-more")
-                    .small()
-                    .ghost()
-                    .button(
-                        detail_button("modlib-detail-more-trigger")
-                            .ghost()
-                            .label(pick(lang, "更多", "More"))
-                            .tooltip(pick(
-                                lang,
-                                "查看可用操作",
-                                "Show available actions",
-                            )),
-                    )
-                    .menu_accessibility_label(pick(lang, "更多操作", "More actions"))
-                    .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                detail_button("modlib-detail-more-trigger")
+                    .flex_shrink_0()
+                    .secondary()
+                    .label(pick(lang, "操作", "Actions"))
+                    .tooltip(pick(
+                        lang,
+                        "查看可用操作",
+                        "Show available actions",
+                    ))
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                         let mut menu = menu;
                         if has_directory {
                             let view = view.clone();
@@ -715,6 +791,38 @@ fn detail_button(id: &'static str) -> KitButton {
     KitButton::new(id).small().text_size(px(typography.table())).font_family(typography.font_family.clone())
 }
 
+/// A warning callout with the classic yellow exclamation-triangle badge.
+#[track_caller]
+fn detail_warning_note(text: impl Into<SharedString>, size: f32, family: &str) -> AnyElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .bg(gpui::rgb(theme::GOLD_SOFT()))
+        .border_1()
+        .border_color(gpui::rgb(theme::GOLD()))
+        .child(
+            div().flex_shrink_0().pt(px(1.0)).child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(14.0))
+                    .text_color(gpui::rgb(theme::GOLD())),
+            ),
+        )
+        .child(
+            mod_typography_label(text, size, family, theme::GOLD(), false)
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal(),
+        )
+        .into_any_element()
+}
+
 /// A plain, wrapped explanatory note. Unlike the shared `info_banner` it has
 /// no filled warning-button appearance, no icon slot and no fixed row height,
 /// so long sentences stay legible at the detail column's minimum width.
@@ -758,17 +866,6 @@ mod mod_library_detail_tests {
             unregistered: false,
             warning: None,
         }
-    }
-
-    #[::core::prelude::v1::test]
-    fn detail_keeps_a_small_artwork_with_a_readable_minimum() {
-        assert!(mod_detail_cover_width(f32::NAN) >= MOD_DETAIL_COVER_MIN);
-        for width in [200.0_f32, 320.0, 380.0, 900.0, f32::INFINITY] {
-            let cover = mod_detail_cover_width(width);
-            assert!(cover.is_finite());
-            assert!(cover >= MOD_DETAIL_COVER_MIN && cover <= MOD_DETAIL_COVER_MAX);
-        }
-        assert!(mod_detail_cover_width(320.0) <= 170.0);
     }
 
     #[::core::prelude::v1::test]

@@ -44,12 +44,12 @@ cargo build --release --locked --offline
 
 - `target\release\pdxnext-rust.exe`：GPUI 产品可执行文件。
 - `target\release\pdxnext-mcp.exe`：stdio JSON-RPC MCP 可执行文件。
-- `dist\installer\PdxNext-Setup-0.1.0.exe`：由 `scripts\build-installer.ps1` 生成的自包含安装器。
+- `dist\installer\PdxNext-Setup-0.1.0.exe`：由 `tools\build-installer.ps1` 生成的自包含安装器。
 
 构建安装器：
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\build-installer.ps1
 ```
 
 ## 启动
@@ -73,11 +73,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1
 ## 验证入口
 
 - 全量回归：`cargo test --locked --offline --all-targets`
-- 真实只读数据探针：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\real-data-probe.ps1 -Backend RustTest`
-- MCP 授权/拒绝/审计烟测：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\mcp-smoke.ps1`
-- 隔离安装/覆盖/卸载保留数据：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\test-installer.ps1 -Mode All`
-- 本地更新清单与哈希：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\test-updater.ps1`
-- 性能口径：`scripts\perf-bench.ps1`（当前仅报告 `PERF_RESULT=UNKNOWN`，不把响应延迟冒充当帧率）
+- 真实只读数据探针：`pwsh -NoProfile -ExecutionPolicy Bypass -File tools\real-data-probe.ps1 -Backend RustTest`
+- MCP 授权/拒绝/审计烟测：`pwsh -NoProfile -ExecutionPolicy Bypass -File tools\mcp-smoke.ps1`
+- 隔离安装/覆盖/卸载保留数据：`pwsh -NoProfile -ExecutionPolicy Bypass -File tools\test-installer.ps1 -Mode All`
+- 本地更新清单与哈希：`pwsh -NoProfile -ExecutionPolicy Bypass -File tools\test-updater.ps1`
+- 性能口径：`tools\perf-bench.ps1`（当前仅报告 `PERF_RESULT=UNKNOWN`，不把响应延迟冒充当帧率）
 
 ## 界面速览
 

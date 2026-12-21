@@ -1,7 +1,6 @@
 use super::prelude::*;
 use super::model::*;
 use gpui_kit::component::sidebar::{Sidebar, SidebarCollapsible, SidebarMenu, SidebarMenuItem};
-use gpui_kit::component::Icon;
 /// The official Kit category navigation for wide windows.
 ///
 /// Entries that live on the Settings route switch the local category; the
@@ -14,18 +13,34 @@ pub(super) fn settings_category_nav(
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let weak = cx.weak_entity();
-    let mut menu = SidebarMenu::new();
+    let mut menu = SidebarMenu::new().gap_1();
     for section in SETTINGS_NAV_ORDER {
         let weak = weak.clone();
+        let is_active = is_category_active(section, active, route);
         menu = menu.child(
             SidebarMenuItem::new(section.label(lang))
-                .icon(Icon::new(section.icon()).size_4())
-                .active(is_category_active(section, active, route))
-                .px(px(10.0))
-                .h(px((theme::typography().nav_row_height() + 6.0).max(40.0)))
+                .accessibility_label(section.label(lang))
+                .active(is_active)
+                .px(px(12.0))
+                .h(px(theme::typography().nav_row_height().max(36.0)))
+                .rounded(px(6.0))
                 .justify_start()
-                .gap_2()
-                .text_color(gpui::rgb(theme::MUTED()))
+                .text_size(px(13.0))
+                .text_color(gpui::rgb(if is_active {
+                    theme::TEXT()
+                } else {
+                    theme::MUTED()
+                }))
+                .bg(if is_active {
+                    gpui::rgb(theme::SELECTED())
+                } else {
+                    gpui::rgba(0x00000000)
+                })
+                .when(is_active, |item| {
+                    item.border_l_2()
+                        .border_color(gpui::rgb(theme::ACCENT()))
+                        .font_semibold()
+                })
                 .on_click(move |_, window, app| {
                     let _ = weak.update(app, |this: &mut AppView, cx| {
                         this.open_settings_section(section, window, cx)
@@ -41,40 +56,48 @@ pub(super) fn settings_category_nav(
         .h_full()
         .min_h_0()
         .bg(gpui::rgba(0x00000000))
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
+        .border_r_0()
+        .pr_2()
         .child(menu)
         .into_any_element()
 }
 
-/// The narrow-window replacement for the category column.
+/// The narrow-window replacement for the category column, built on GPUI Kit `Select`.
 pub(super) fn settings_category_picker(
+    registry: &crate::ui::shared::SelectRegistry,
     active: SettingsSection,
     route: Route,
     lang: Lang,
+    window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
-    let weak = cx.weak_entity();
-    Button::new("settings-category-picker")
-        .label(active.label(lang))
-        .dropdown_caret(true)
-        .outline()
-        .w_full()
-        .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-            SETTINGS_NAV_ORDER.iter().fold(menu, |menu, section| {
-                let section = *section;
-                let weak = weak.clone();
-                menu.item(
-                    PopupMenuItem::new(section.label(lang))
-                        .checked(is_category_active(section, active, route))
-                        .on_click(move |_, window, app| {
-                            let _ = weak.update(app, |this: &mut AppView, cx| {
-                                this.open_settings_section(section, window, cx)
-                            });
-                        }),
-                )
-            })
-        })
-        .into_any_element()
+    let items: Vec<SelectOption> = SETTINGS_NAV_ORDER
+        .iter()
+        .enumerate()
+        .map(|(index, section)| SelectOption::new(index.to_string(), section.label(lang)))
+        .collect();
+    let selected = SETTINGS_NAV_ORDER
+        .iter()
+        .position(|section| is_category_active(*section, active, route))
+        .map(|index| index.to_string());
+    kit_select(
+        registry,
+        "settings-category-picker",
+        items,
+        selected,
+        window,
+        cx,
+        move |value, this, window, cx| {
+            if let Ok(index) = value.parse::<usize>() {
+                if let Some(section) = SETTINGS_NAV_ORDER.get(index).copied() {
+                    this.open_settings_section(section, window, cx);
+                }
+            }
+        },
+    )
+    .w_full()
+    .accessibility_label(pick(lang, "设置分类", "Settings category"))
+    .into_any_element()
 }
 
 /// Below this form width the rows stack, as docs/design/UI-SPEC.md section 5 requires.
@@ -90,7 +113,7 @@ pub(super) const ROW_GAP: f32 = 20.0;
 /// `content_width` is the real area the shell gives the page, with the sidebar
 /// and page margins already removed. The wide layout also spends the category
 /// column and its gap, so the form can only use what is left.
-pub(super) fn settings_form_narrow(content_width: f32, nav_compact: bool) -> bool {
+pub(super) fn settings_form_narrow(content_width: f32, _nav_compact: bool) -> bool {
     settings_form_width(content_width) < NARROW_FORM_WIDTH
 }
 
@@ -121,6 +144,7 @@ pub(super) fn settings_row_columns(form_width: f32) -> (f32, f32, f32) {
 
 /// A centered navigation/form pair uses the real content width, not a fixed
 /// window breakpoint. The pair never exceeds its maximum or overflows.
+#[cfg(test)]
 pub(super) fn settings_shell_width(content_width: f32) -> f32 {
     content_width.max(0.0).min(SETTINGS_MAX_WIDTH)
 }
@@ -246,20 +270,82 @@ pub(super) fn is_executable_file(path: &PathBuf) -> bool {
             .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
 }
 
-/// A group heading with the hairline that separates it from the next group.
+/// A group heading with crisp vertical rhythm for the settings cards below it.
 #[track_caller]
 pub(super) fn group(label: impl Into<SharedString>) -> Div {
+    let label = label.into();
+    let caller = *std::panic::Location::caller();
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap_1()
-        .min_h(px(group_title_height()))
-        .justify_end()
-        .pb_1()
-        .border_b_1()
+        .gap_2()
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_end()
+                .min_h(px(32.0))
+                .pb_1()
+                .child(
+                    styled_text(label, TextKind::H3, theme::TEXT(), true)
+                        .id(gpui::ElementId::CodeLocation(caller)),
+                ),
+        )
+}
+
+/// A full-width read-only path row, preventing long paths from overflowing the
+/// fixed right control column.
+#[track_caller]
+pub(super) fn path_info_row(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+) -> Div {
+    let label = label.into();
+    let value = value.into();
+    let display = if value.is_empty() {
+        SharedString::from("—")
+    } else {
+        value.clone()
+    };
+    let caller = *std::panic::Location::caller();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px_4()
+        .py_3()
+        .rounded(px(8.0))
+        .bg(gpui::rgb(theme::SURFACE()))
+        .border_1()
         .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(styled_text(label, TextKind::H3, theme::TEXT(), true))
+        .child(
+            styled_text(label.clone(), TextKind::Body, theme::TEXT(), false)
+                .id(gpui::ElementId::CodeLocation(caller)),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .px_3()
+                .py_2()
+                .rounded(px(6.0))
+                .bg(gpui::rgb(theme::BG()))
+                .border_1()
+                .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                .overflow_hidden()
+                .child(
+                    Label::new(display)
+                        .id(format!("settings-path-{label}"))
+                        .w_full()
+                        .min_w_0()
+                        .font_family(theme::FONT_MONO.to_string())
+                        .text_size(px(12.0))
+                        .text_color(gpui::rgb(theme::MUTED()))
+                        .truncate(),
+                ),
+        )
 }
 
 /// A label, an optional description and one control on the shared right edge.
@@ -296,9 +382,10 @@ pub(super) fn row_with_width(
     narrow: bool,
     form_width: f32,
 ) -> Div {
+    let label = label.into();
     let description = description.into();
     let row_id = gpui::ElementId::CodeLocation(*std::panic::Location::caller());
-    let (label_width, control_width, gap) = settings_row_columns(form_width);
+    let (_label_width, control_width, gap) = settings_row_columns(form_width);
     let height = if description.is_empty() {
         ROW_HEIGHT
     } else {
@@ -309,9 +396,14 @@ pub(super) fn row_with_width(
         .flex()
         .gap(px(if narrow { 8.0 } else { gap }))
         .min_h(px(height))
-        .py(px(ROW_VERTICAL_PADDING))
+        .px_4()
+        .py_3()
+        .rounded(px(8.0))
+        .bg(gpui::rgb(theme::SURFACE()))
+        .border_1()
+        .border_color(gpui::rgb(theme::BORDER_SOFT()))
         .when(narrow, |row| row.flex_col().items_start())
-        .when(!narrow, |row| row.items_start())
+        .when(!narrow, |row| row.items_center())
         .child(
             div()
                 .id(row_id)
@@ -319,32 +411,43 @@ pub(super) fn row_with_width(
                 .flex_col()
                 .gap_1()
                 .min_w_0()
-                .when(!narrow, |label| label.w(px(label_width)))
-                .flex_none()
+                .when(!narrow, |label| label.flex_1())
+                .when(narrow, |label| label.w_full())
                 .when(description.is_empty(), |text| {
-                    text.justify_center().min_h(px(theme::typography().control_height()))
+                    text.justify_center()
+                        .min_h(px(theme::typography().control_height()))
                 })
-                .child(styled_text(label, TextKind::Body, theme::TEXT(), false).w_full())
+                .child(
+                    styled_text(label.clone(), TextKind::Body, theme::TEXT(), false)
+                        .id(format!("settings-row-label-{label}"))
+                        .w_full(),
+                )
                 .when(!description.is_empty(), |text| {
-                    text.child(styled_text(description, TextKind::Small, theme::MUTED(), false).w_full())
+                    text.child(
+                        styled_text(description, TextKind::Small, theme::MUTED(), false)
+                            .id(format!("settings-row-desc-{label}"))
+                            .w_full(),
+                    )
                 }),
         )
         .child(
             div()
                 .min_w_0()
+                .overflow_hidden()
                 .when(narrow, |area| area.w_full())
                 .when(!narrow, |area| {
                     area.w(px(control_width))
                         .flex_none()
                         .flex()
-                        .items_start()
+                        .items_center()
                 })
                 .child(
                     div()
                         .w_full()
+                        .min_w_0()
                         .flex()
                         .justify_end()
-                        .items_start()
+                        .items_center()
                         .child(control),
                 ),
         )
@@ -359,7 +462,9 @@ pub(super) fn preview_line(
     color: u32,
     semibold: bool,
 ) -> Label {
+    let caller = *std::panic::Location::caller();
     let label = Label::new(text)
+        .id(gpui::ElementId::CodeLocation(caller))
         .w_full()
         .min_w_0()
         .font_family(family.to_string())

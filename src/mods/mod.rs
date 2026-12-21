@@ -281,7 +281,7 @@ fn parse_metadata_file(path: &Path) -> Result<DescriptorData, String> {
             .map(str::to_string)
     };
     let mut data = DescriptorData::default();
-    data.name = get_str("name");
+    data.name = get_str("name").or_else(|| get_str("title"));
     data.version = get_str("version");
     data.supported_version = get_str("supported_game_version");
     data.picture = get_str("picture").or_else(|| get_str("thumbnail"));

@@ -6,7 +6,12 @@ use super::helpers::*;
 
 impl AppView {
     /// Provider, target language and credentials for content translation.
-    pub(super) fn translation_group(&self, form_narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn translation_group(
+        &self,
+        form_narrow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.lang;
         let locale = |zh, en| pick(lang, zh, en);
         let settings = &self.settings;
@@ -26,6 +31,7 @@ impl AppView {
                         ChoiceOption::new(locale("OpenAI 兼容", "OpenAI compatible"), "openai"),
                         ChoiceOption::new(locale("关闭", "Off"), "off"),
                     ],
+                    window,
                     cx,
                 ),
                 form_narrow,
@@ -46,6 +52,7 @@ impl AppView {
                                 ChoiceOption::new("中文", "zh-CN"),
                                 ChoiceOption::new("English", "en-US"),
                             ],
+                            window,
                             cx,
                         ),
                         form_narrow,
@@ -135,59 +142,64 @@ impl AppView {
         &self,
         section: SettingsSection,
         content: AnyElement,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.lang;
         let nav_compact = settings_nav_compact(self.content_width);
-        let height = self.content_height.max(SETTINGS_MIN_HEIGHT);
+        let animated_content = self.settings_content_motion(section, content, cx);
         let form = div()
             .id("settings-content")
             .w_full()
-            .max_w(px(CONTENT_WIDTH))
+            .max_w(px(860.0))
             .min_w_0()
             .flex_1()
             .h_full()
             .min_h_0()
+            .pr_2()
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .child(content);
+            .child(animated_content);
         let columns = if nav_compact {
             div()
                 .w_full()
+                .h_full()
+                .min_h_0()
                 .flex()
                 .flex_col()
-                .items_center()
+                .items_start()
                 .gap_4()
-                .child(settings_category_picker(section, self.route, lang, cx))
+                .child(settings_category_picker(
+                    &self.selects,
+                    section,
+                    self.route,
+                    lang,
+                    window,
+                    cx,
+                ))
                 .child(form)
         } else {
             div()
                 .w_full()
+                .h_full()
+                .min_h_0()
                 .flex()
                 .flex_row()
-                .justify_center()
-                .gap_6()
+                .items_start()
+                .gap_5()
                 .child(settings_category_nav(section, self.route, lang, cx))
                 .child(form)
         };
         div()
             .w_full()
-            .h(px(height))
+            .h_full()
             .min_h(px(SETTINGS_MIN_HEIGHT))
+            .min_h_0()
             .flex()
-            .justify_center()
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(SETTINGS_MAX_WIDTH))
-                    .h_full()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .pb_6()
-                    .child(columns.h_full().min_h_0()),
-            )
+            .flex_col()
+            .pb_4()
+            .child(columns)
             .into_any_element()
     }
 

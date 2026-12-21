@@ -298,8 +298,6 @@ fn memory_status() -> Option<(u64, u64)> {
 
 #[cfg(windows)]
 mod pdh {
-    use super::{GpuDetails, GpuProcessUsage, MetricGap, PdhQuery};
-
     pub(super) type PdhHandle = *mut core::ffi::c_void;
 
     #[repr(C)]

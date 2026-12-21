@@ -349,10 +349,8 @@ pub(crate) fn filtered_mods_with_translations(
     let query = query.trim().to_lowercase();
     let mut rows: Vec<ModEntry> = mods
         .iter()
-        .filter(|entry| match filter {
+        .filter(|_entry| match filter {
             ModFilter::All => true,
-            ModFilter::Enabled => entry.enabled,
-            ModFilter::Disabled => !entry.enabled,
         })
         .filter(|entry| {
             query.is_empty()
@@ -483,7 +481,7 @@ mod mod_row_search_tests {
         let enabled_hits = filtered_mods_with_translations(
             &rows,
             "征募",
-            crate::ui::shell::ModFilter::Enabled,
+            crate::ui::shell::ModFilter::All,
             crate::ui::shell::ModSort::NameAsc,
             &translations,
         );
@@ -491,7 +489,7 @@ mod mod_row_search_tests {
         let disabled_hits = filtered_mods_with_translations(
             &rows,
             "征募",
-            crate::ui::shell::ModFilter::Disabled,
+            crate::ui::shell::ModFilter::All,
             crate::ui::shell::ModSort::NameAsc,
             &translations,
         );
@@ -513,7 +511,7 @@ mod mod_row_search_tests {
         let enabled = filtered_mods_with_translations(
             &rows,
             "",
-            crate::ui::shell::ModFilter::Enabled,
+            crate::ui::shell::ModFilter::All,
             crate::ui::shell::ModSort::NameAsc,
             &translations,
         );

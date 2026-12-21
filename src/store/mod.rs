@@ -34,7 +34,7 @@ pub use repo::{
     DocumentRepo, FileFingerprint, ImageReconcile, ImageRecord, ImageRepo, LaunchSession,
     McpKeyRecord, McpRepo, ModRepo, OfficialImport, OfficialImportOutcome, OfficialSnapshotRepo,
     ParseCacheKey, PlaySetHistoryEntry, PlaySetRepo, RestoreTask, SaveSelection, ScanRepo,
-    ScanState, SettingsRepo, StoreRepos, StoredOfficialSnapshot, StudioImport,
+    ScanState, SearchHistoryRepo, SettingsRepo, StoreRepos, StoredOfficialSnapshot, StudioImport,
     StudioImportOutcome, StudioPreferences, StudioProject, StudioPublication, StudioRepo,
     StudioSnapshot, ThemeMode, ThemeRepo, UpdateCheck, UpdatePackage, UpdateRepo, UpdateTransfer,
     WorkshopItemRow, WorkshopRepo, normalize_color, normalize_token,

@@ -1,8 +1,14 @@
-//! Local DLC discovery, load-state toggling and read-only patch inspection.
+//! Local DLC discovery, load-state toggling and local authorization patch.
 
 pub mod ownership;
 pub(crate) mod catalog;
 pub(crate) mod localization;
+pub mod patch;
+
+pub use patch::{
+    apply_patch, apply_patch_confirmed, patch_status, restore_patch, DlcPatchStatus,
+};
+pub use patch::DlcPatchState;
 
 use crate::contracts::{AppError, AppResult, DlcEntry, ErrorKind, GameInstallation};
 use crate::games::loadfile::{format_for_game, read_disabled_dlcs, toggle_dlc, LoadFileKind};
@@ -20,19 +26,6 @@ const THUMBNAIL_CANDIDATES: &[&str] = &[
     "thumbnail.bmp",
     "thumbnail.dds",
 ];
-const PATCH_INI_MARKER: &str = "; PdxNext";
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DlcPatchStatus {
-    pub supported: bool,
-    pub loader_present: bool,
-    pub backup_present: bool,
-    pub configured: bool,
-    pub patched_files: Vec<PathBuf>,
-    pub backups: Vec<PathBuf>,
-    pub note: String,
-}
-
 /// Scan all installed DLC descriptors for a game and combine them with the
 /// current disabled-DLC list from the game's load file.
 ///
@@ -187,82 +180,6 @@ pub fn set_dlc_enabled(
     scan_dlc(game)
 }
 
-/// Read-only inspection of local CreamAPI-style patch files and backups.
-pub fn patch_status(game: &GameInstallation) -> DlcPatchStatus {
-    let mut api_files = Vec::new();
-    let mut backups = Vec::new();
-    let mut ini_files = Vec::new();
-    collect_patch_files(
-        &game.install_root,
-        0,
-        &mut api_files,
-        &mut backups,
-        &mut ini_files,
-    );
-    api_files.sort();
-    backups.sort();
-    ini_files.sort();
-    let mut loader_present = false;
-    let mut backup_present = !backups.is_empty();
-    for api in &api_files {
-        let backup = backup_path(api);
-        if backup.is_file() {
-            backup_present = true;
-            let current = fs::read(api).ok();
-            let original = fs::read(&backup).ok();
-            if let (Some(current), Some(original)) = (current, original) {
-                if current != original {
-                    loader_present = true;
-                }
-            }
-        }
-    }
-    let configured = ini_files.iter().any(|path| {
-        fs::read_to_string(path)
-            .map(|text| text.contains(PATCH_INI_MARKER))
-            .unwrap_or(false)
-    });
-    let supported = !api_files.is_empty();
-    let mut patched_files = Vec::new();
-    if loader_present || configured {
-        patched_files.extend(api_files.iter().cloned());
-        patched_files.extend(ini_files.iter().cloned());
-    }
-    patched_files.sort();
-    patched_files.dedup();
-    let note = if !supported {
-        "未找到 steam_api64.dll / steam_api.dll，无法检查补丁状态。".to_string()
-    } else if loader_present || configured {
-        "检测到可能的本地 DLC 补丁文件；本版本仅只读展示，不执行打补丁或恢复。".to_string()
-    } else if backup_present {
-        "检测到 _o 备份但当前 API 文件与备份相同，可能已被 Steam 更新覆盖。".to_string()
-    } else {
-        "已检查本地 API 文件；未检测到补丁标记或备份。".to_string()
-    };
-    DlcPatchStatus {
-        supported,
-        loader_present,
-        backup_present,
-        configured,
-        patched_files,
-        backups,
-        note,
-    }
-}
-
-/// Local patch installation is intentionally not wired in this build.
-pub fn apply_patch(_game: &GameInstallation) -> AppResult<()> {
-    Err(AppError::unsupported(
-        "本地 DLC 补丁写入尚未实现 (NOT_IMPLEMENTED)；当前仅提供只读状态检查。",
-    ))
-}
-
-/// Local patch restoration is intentionally not wired in this build.
-pub fn restore_patch(_game: &GameInstallation) -> AppResult<()> {
-    Err(AppError::unsupported(
-        "本地 DLC 补丁恢复尚未实现 (NOT_IMPLEMENTED)；请使用原始备份人工恢复。",
-    ))
-}
 
 /// Victoria 3 1.15+ stores new DLCs as Clausewitz blocks:
 /// `dlc019 = { name = "State and Revolution" steam_id = "4314660" }`.
@@ -843,60 +760,6 @@ fn dedupe_entries(entries: &mut Vec<DlcEntry>) {
         };
         seen.insert(key)
     });
-}
-
-fn backup_path(api_path: &Path) -> PathBuf {
-    let stem = api_path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("steam_api64");
-    let extension = api_path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or("dll");
-    api_path.with_file_name(format!("{stem}_o.{extension}"))
-}
-
-fn collect_patch_files(
-    root: &Path,
-    depth: usize,
-    api_files: &mut Vec<PathBuf>,
-    backups: &mut Vec<PathBuf>,
-    ini_files: &mut Vec<PathBuf>,
-) {
-    if depth > 3 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if file_type.is_dir() {
-            collect_patch_files(&path, depth + 1, api_files, backups, ini_files);
-            continue;
-        }
-        if !file_type.is_file() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name == "steam_api64.dll" || name == "steam_api.dll" {
-            api_files.push(path);
-        } else if name == "steam_api64_o.dll" || name == "steam_api_o.dll" {
-            backups.push(path);
-        } else if name == "cream_api.ini" {
-            ini_files.push(path);
-        }
-    }
-}
-
-// Keep error construction localized for future patch-write work.
-#[allow(dead_code)]
-fn _invalid(message: &str) -> AppError {
-    AppError::new(ErrorKind::InvalidData, message)
 }
 
 #[cfg(test)]

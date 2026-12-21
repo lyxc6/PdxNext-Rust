@@ -22,11 +22,68 @@ pub(super) fn studio_control_height() -> f32 {
     theme::typography().control_height()
 }
 
+/// Detail panel tab for the selected draft.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum StudioDetailTab {
+    #[default]
+    Basic,
+    Media,
+    Publish,
+}
+
+impl StudioDetailTab {
+    pub(crate) const ALL: [Self; 3] = [Self::Basic, Self::Media, Self::Publish];
+
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::Basic => 0,
+            Self::Media => 1,
+            Self::Publish => 2,
+        }
+    }
+
+    pub(crate) fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(Self::Basic)
+    }
+}
+
+/// Filter for the left draft list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum StudioDraftFilter {
+    #[default]
+    All,
+    Unpublished,
+    Bound,
+}
+
+impl StudioDraftFilter {
+    pub(crate) const ALL: [Self; 3] = [Self::All, Self::Unpublished, Self::Bound];
+
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::All => 0,
+            Self::Unpublished => 1,
+            Self::Bound => 2,
+        }
+    }
+
+    pub(crate) fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(Self::All)
+    }
+}
+
 /// Ephemeral page state that does not need to live in the global shell.
 pub(crate) struct StudioUi {
     pub(crate) studio_drafts: Vec<ModDraft>,
     pub(crate) studio_game_id: Option<String>,
     pub(crate) studio_selected: Option<String>,
+    pub(crate) studio_dirty: bool,
+    pub(crate) detail_tab: StudioDetailTab,
+    pub(crate) draft_filter: StudioDraftFilter,
+    pub(crate) create_dialog_open: bool,
+    pub(crate) create_advanced_open: bool,
+    pub(crate) desc_preview_open: bool,
+    pub(crate) populating: bool,
     pub(crate) studio_error: Option<String>,
     pub(crate) studio_preview: Option<PublishPreview>,
     pub(crate) studio_package_path: Option<PathBuf>,
@@ -55,6 +112,8 @@ pub(crate) struct StudioUi {
     pub(crate) studio_visibility: String,
     pub(crate) new_folder_input: Entity<InputState>,
     pub(crate) new_name_input: Entity<InputState>,
+    pub(crate) draft_search_input: Entity<InputState>,
+    pub(crate) custom_tag_input: Entity<InputState>,
     /// The user edited the folder field, so the name no longer drives it.
     pub(crate) new_folder_edited: bool,
     /// Guards the programmatic folder update from looking like a user edit.
@@ -78,6 +137,13 @@ impl StudioUi {
             studio_drafts: Vec::new(),
             studio_game_id: None,
             studio_selected: None,
+            studio_dirty: false,
+            detail_tab: StudioDetailTab::Basic,
+            draft_filter: StudioDraftFilter::All,
+            create_dialog_open: false,
+            create_advanced_open: false,
+            desc_preview_open: false,
+            populating: false,
             studio_error: None,
             studio_preview: None,
             studio_package_path: None,
@@ -104,6 +170,8 @@ impl StudioUi {
             studio_visibility: "public".to_string(),
             new_folder_input: studio_input(window, cx, "my_mod", ""),
             new_name_input: studio_input(window, cx, "", ""),
+            draft_search_input: studio_input(window, cx, "", ""),
+            custom_tag_input: studio_input(window, cx, "", ""),
             new_folder_edited: false,
             syncing_folder: false,
             name_input: studio_input(window, cx, "", ""),
@@ -156,6 +224,26 @@ impl StudioUi {
             },
         )
         .detach();
+        cx.subscribe_in(
+            &studio_ui.draft_search_input,
+            window,
+            |_this, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &studio_ui.custom_tag_input,
+            window,
+            |this, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_custom_studio_tag(window, cx);
+                }
+            },
+        )
+        .detach();
         studio_ui
     }
 
@@ -165,11 +253,13 @@ impl StudioUi {
         window: &mut Window,
         cx: &mut Context<AppView>,
     ) {
+        self.populating = true;
         self.set_input(&self.name_input, &draft.name, window, cx);
         self.set_input(&self.version_input, &draft.version, window, cx);
         self.set_input(&self.supported_input, &draft.supported_version, window, cx);
         let tags = draft.tags.join(", ");
         self.set_input(&self.tags_input, &tags, window, cx);
+        self.set_input(&self.custom_tag_input, "", window, cx);
         self.description_input.update(cx, |state, cx| {
             state.set_value(draft.description.clone(), window, cx);
         });
@@ -177,6 +267,8 @@ impl StudioUi {
         let workshop_id = draft.workshop_id.clone().unwrap_or_default();
         self.set_input(&self.workshop_id_input, &workshop_id, window, cx);
         self.studio_visibility = normalize_visibility_choice(&draft.visibility).to_string();
+        self.studio_dirty = false;
+        self.populating = false;
     }
 
     fn set_input(

@@ -4,11 +4,10 @@
 
 
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::button::Button as KitButton;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
-use gpui_kit::component::Sizable as _;
 
 
 use crate::ui::shared::*;
@@ -39,6 +38,7 @@ pub(crate) fn decode_playset_sort_preview(value: &str) -> Option<PlaysetSortPrev
     serde_json::from_str(body).ok()
 }
 
+#[cfg(test)]
 pub(crate) fn encode_playset_order_edit(set_id: &str, mod_id: &str) -> String {
     format!("{PLAYSET_ORDER_EDIT_PREFIX}{set_id}\u{1f}{mod_id}")
 }
@@ -114,45 +114,6 @@ impl Render for PlaysetDragGhost {
 }
 
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PlaysetListMetrics {
-    pub(crate) row_height: f32,
-    pub(crate) header_height: f32,
-    /// Whether a row has room for the secondary metadata line.
-    pub(crate) two_line: bool,
-    pub(crate) position_width: f32,
-    pub(crate) status_width: f32,
-    pub(crate) action_width: f32,
-    /// Minimum click target height inside a row.
-    pub(crate) hit_height: f32,
-}
-
-pub(crate) fn playset_list_metrics() -> PlaysetListMetrics {
-    let typography = theme::typography();
-    let row_height = typography.line_height();
-    PlaysetListMetrics {
-        row_height,
-        header_height: (row_height - 6.0).clamp(24.0, 34.0),
-        two_line: row_height >= 34.0,
-        position_width: 24.0,
-        status_width: 40.0,
-        action_width: 160.0,
-        hit_height: (row_height * 0.5).max(24.0),
-    }
-}
-
-/// Viewport height for a playset list, kept an exact multiple of the row
-/// height so a virtual list never leaves a half row at the edge.
-pub(crate) fn playset_viewport_height(
-    row_height: f32,
-    min_rows: f32,
-    max_rows: f32,
-    item_count: f32,
-) -> f32 {
-    let rows = item_count.clamp(min_rows, max_rows);
-    (rows * row_height).max(row_height)
-}
-
 /// A label that follows the shared typography instead of the rem presets.
 #[track_caller]
 pub(crate) fn playset_typography_label(
@@ -173,85 +134,6 @@ pub(crate) fn playset_typography_label(
     }
 }
 
-/// Column header of the load order table, aligned with the row columns.
-pub(crate) fn playset_load_order_header(
-    lang: Lang,
-    metrics: &PlaysetListMetrics,
-    enabled: usize,
-    total: usize,
-) -> Div {
-    let typography = theme::typography();
-    let size = typography.helper();
-    let family = typography.font_family.clone();
-    div()
-        .w_full()
-        .h(px(metrics.header_height))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .border_b_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(
-            div()
-                .w(px(metrics.position_width))
-                .flex_shrink_0()
-                .child(playset_typography_label(
-                    "#",
-                    size,
-                    &family,
-                    theme::MUTED(),
-                    false,
-                )),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(playset_typography_label(
-                    format!(
-                        "{} · {} / {}",
-                        pick(lang, "加载顺序", "Load order"),
-                        enabled,
-                        total
-                    ),
-                    size,
-                    &family,
-                    theme::MUTED(),
-                    false,
-                )),
-        )
-        .child(
-            div()
-                .w(px(metrics.status_width))
-                .flex_shrink_0()
-                .child(playset_typography_label(
-                    pick(lang, "状态", "Status"),
-                    size,
-                    &family,
-                    theme::MUTED(),
-                    false,
-                )),
-        )
-        .child(
-            div()
-                .w(px(metrics.action_width))
-                .flex_shrink_0()
-                .flex()
-                .justify_end()
-                .child(playset_typography_label(
-                    pick(lang, "操作", "Action"),
-                    size,
-                    &family,
-                    theme::MUTED(),
-                    false,
-                )),
-        )
-}
-
-
-
 /// Shared visual specification for every button on the playset page.
 /// All tones use the same compact height, padding and six-DIP rounding so the
 /// top toolbar, row actions and subpage footer cannot drift apart.
@@ -260,9 +142,9 @@ pub(crate) enum PlaysetButtonTone {
     Primary,
     Secondary,
     Ghost,
-    Danger,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlaysetButtonSpec {
     pub(crate) height: u32,
@@ -270,11 +152,8 @@ pub(crate) struct PlaysetButtonSpec {
     pub(crate) compact: bool,
 }
 
+#[cfg(test)]
 impl PlaysetButtonSpec {
-    pub(crate) fn for_typography(typography: &theme::Typography) -> Self {
-        Self::for_scale(typography.scale())
-    }
-
     pub(crate) fn for_scale(scale: f32) -> Self {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale.clamp(0.75, 2.0)
@@ -287,38 +166,21 @@ impl PlaysetButtonSpec {
             compact: true,
         }
     }
-
-    pub(crate) fn control_height(self) -> f32 {
-        self.height as f32
-    }
-}
-
-pub(crate) fn playset_button_spec() -> PlaysetButtonSpec {
-    PlaysetButtonSpec::for_typography(&theme::typography())
 }
 
 /// The single style entry point for every visible playset action button.
-/// Keeping tone selection here means the toolbar, row actions, forms and
-/// subpage footers cannot diverge in height, rounding, border or states.
+/// Delegates to the shared `kit_button` helper so height, rounding, border
+/// and interaction states match every other page.
 fn playset_button_base(
     id: impl Into<ElementId>,
     tone: PlaysetButtonTone,
 ) -> KitButton {
-    let spec = playset_button_spec();
-    match tone {
-        PlaysetButtonTone::Primary => KitButton::new(id).primary(),
-        PlaysetButtonTone::Secondary => KitButton::new(id).secondary(),
-        PlaysetButtonTone::Ghost => KitButton::new(id).ghost(),
-        PlaysetButtonTone::Danger => KitButton::new(id).danger(),
-    }
-    .small()
-    .compact()
-    .outline()
-    .h(px(spec.control_height()))
-    .px_2()
-    .rounded(px(spec.radius as f32))
-    .gap_1()
-    .whitespace_nowrap()
+    let kind = match tone {
+        PlaysetButtonTone::Primary => ButtonKind::Primary,
+        PlaysetButtonTone::Secondary => ButtonKind::Secondary,
+        PlaysetButtonTone::Ghost => ButtonKind::Ghost,
+    };
+    kit_button(id, kind).px_2()
 }
 
 pub(crate) fn playset_kit_button(
@@ -354,7 +216,17 @@ pub(crate) fn playset_icon_button(
     tone: PlaysetButtonTone,
 ) -> KitButton {
     let label: SharedString = label.into();
-    playset_button_base(id, tone)
+    let kind = match tone {
+        PlaysetButtonTone::Primary => ButtonKind::Primary,
+        PlaysetButtonTone::Secondary => ButtonKind::Secondary,
+        PlaysetButtonTone::Ghost => ButtonKind::Ghost,
+    };
+    let size = theme::typography().control_height();
+    kit_button(id, kind)
+        .w(px(size))
+        .h(px(size))
+        .px_0()
+        .flex_shrink_0()
         .icon(icon)
         .accessibility_label(label.clone())
         .tooltip(label)
@@ -370,7 +242,8 @@ mod playset_button_style_tests {
         let chrome = include_str!("chrome.rs");
         let render = include_str!("render.rs");
         for needle in [
-            "playset_kit_button(\"playsets-selector\"",
+            "kit_select(",
+            "\"playsets-selector\"",
             "playsets-add-mods",
             "playsets-more",
             "playset-add-confirm",
@@ -410,7 +283,7 @@ mod playset_button_style_tests {
         let add_tail = &compact[add_start..];
         let add_end = add_tail.find(".icon(").expect("add mods icon");
         let add_call = &add_tail[..add_end];
-        assert!(add_call.contains("PlaysetButtonTone::Secondary"));
+        assert!(add_call.contains("PlaysetButtonTone::Primary"));
         assert!(!add_call.contains("PlaysetButtonTone::Ghost"));
 
         let layout_start = compact

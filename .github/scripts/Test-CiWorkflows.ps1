@@ -168,7 +168,7 @@ Invoke-Case 'release-draft-uploads-the-whole-package-set' {
 }
 
 Invoke-Case 'workflow-helper-scripts-exist' {
-    foreach ($rel in @('scripts\ci\CiCommon.ps1', 'scripts\ci\Assemble-DevPreview.ps1', 'scripts\ci\Verify-ReleaseArtifacts.ps1')) {
+    foreach ($rel in @('.github\scripts\CiCommon.ps1', '.github\scripts\Assemble-DevPreview.ps1', '.github\scripts\Verify-ReleaseArtifacts.ps1')) {
         Assert-CiTrue (Test-Path -LiteralPath (Join-Path $root $rel) -PathType Leaf) "Missing helper: $rel"
     }
 }

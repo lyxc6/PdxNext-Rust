@@ -95,6 +95,7 @@ pub(crate) fn member_enabled(playset: &PlaySet, entry: &ModEntry) -> Option<bool
         .map(|item| item.enabled)
 }
 
+#[cfg(test)]
 pub(crate) fn rebuild_memberships(playsets: &[PlaySet], mods: &[ModEntry]) -> HashMap<String, HashSet<String>> {
     let mut map: HashMap<String, HashSet<String>> = HashMap::new();
     for playset in playsets {

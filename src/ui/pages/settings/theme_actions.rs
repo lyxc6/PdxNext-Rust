@@ -198,47 +198,4 @@ impl AppView {
         cx.notify();
     }
 
-    /// Short horizontal fade between the in-page settings categories.
-    ///
-    /// The tab bar keeps its own focus and keyboard handling; only the content
-    /// below it moves. Reversing mid-flight seeds the next run from the painted
-    /// opacity and offset, and the shared resolution drops the movement for
-    /// reduced motion or snaps when motion is off.
-    pub(super) fn settings_section_motion(
-        &self,
-        content: AnyElement,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if self.settings_fields.section_generation == 0 {
-            return content;
-        }
-        let resolution = motion::resolution(
-            &self.settings.ui_motion,
-            self.prefs.reduced_motion || cx.reduce_motion(),
-        );
-        let resolved = MotionSpec::preset(MotionPreset::Quick)
-            .easing(Easing::EaseInOut)
-            .resolve(resolution);
-        let from = self.settings_fields.section_from.clamp(0.0, 1.0);
-        let start_offset = if resolution == MotionResolution::Animate {
-            self.settings_fields.section_offset
-        } else {
-            0.0
-        };
-        let painted = self.settings_fields.section_painted.clone();
-        page_motion(
-            div().w_full().child(content),
-            ("settings-section", self.settings_fields.section_generation),
-            resolved,
-            move |content, resolved, raw| {
-                let progress = resolved.progress(raw);
-                let opacity = from + (1.0 - from) * progress;
-                painted.set(opacity);
-                content
-                    .relative()
-                    .left(px(start_offset * (1.0 - progress)))
-                    .opacity(opacity)
-            },
-        )
-    }
 }

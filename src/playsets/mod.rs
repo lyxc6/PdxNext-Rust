@@ -1560,6 +1560,25 @@ impl PlaySetService {
         mods: &[ModEntry],
         merge_into: Option<&str>,
     ) -> AppResult<PlaySetImportResult> {
+        self.import_checked(source, mods, merge_into, None)
+    }
+
+    pub(crate) fn import_for_game(
+        &self,
+        source: &Path,
+        mods: &[ModEntry],
+        game_id: &str,
+    ) -> AppResult<PlaySetImportResult> {
+        self.import_checked(source, mods, None, Some(game_id))
+    }
+
+    fn import_checked(
+        &self,
+        source: &Path,
+        mods: &[ModEntry],
+        merge_into: Option<&str>,
+        expected_game: Option<&str>,
+    ) -> AppResult<PlaySetImportResult> {
         let text = fs_util::read_text(source)?;
         let root: Value = serde_json::from_str(&text).map_err(|error| {
             AppError::new(
@@ -1576,6 +1595,10 @@ impl PlaySetService {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| AppError::new(ErrorKind::InvalidData, "分享文件缺少 game"))?;
+        if expected_game.is_some_and(|expected| !expected.eq_ignore_ascii_case(game_id)) {
+            return Err(AppError::new(ErrorKind::InvalidData, "分享文件属于其他游戏"));
+        }
+        let cities = crate::mods::cities1::is_supported_id(game_id);
         let name = object
             .get("name")
             .and_then(Value::as_str)
@@ -1660,6 +1683,10 @@ impl PlaySetService {
         let mut missing = Vec::new();
         for item in shared {
             let matched = mods.iter().find(|entry| {
+                if cities && (!entry.game_id.eq_ignore_ascii_case(game_id)
+                    || !entry.tags.iter().any(|tag| tag == "plugin")) {
+                    return false;
+                }
                 item.steam_id.as_deref().is_some_and(|id| {
                     entry
                         .workshop_id
@@ -1670,7 +1697,7 @@ impl PlaySetService {
                     pdx_id_from_entry(entry)
                         .map(|candidate| candidate.eq_ignore_ascii_case(id))
                         .unwrap_or(false)
-                }) || (item.display_name != ""
+                }) || (!cities && item.display_name != ""
                     && entry.name.eq_ignore_ascii_case(&item.display_name))
             });
             if let Some(entry) = matched {
@@ -1678,7 +1705,8 @@ impl PlaySetService {
                     .iter()
                     .any(|(existing_id, _)| existing_id.eq_ignore_ascii_case(&entry.id))
                 {
-                    resolved.push((entry.id.clone(), item.enabled));
+                    let required = cities && entry.tags.iter().any(|tag| tag == "required");
+                    resolved.push((entry.id.clone(), item.enabled || required));
                 }
             } else {
                 missing.push(PlaySetMissingMod {

@@ -264,16 +264,6 @@ pub(super) fn sort_label(sort: WorkshopSort, lang: Lang) -> &'static str {
     }
 }
 
-pub(super) fn cover(path: Option<&PathBuf>, width: f32, height: f32, fit: ObjectFit) -> Div {
-    cover_frame(path, height, fit, false)
-        .w(px(width))
-        .flex_shrink_0()
-}
-
-pub(super) fn cover_frame(path: Option<&PathBuf>, height: f32, fit: ObjectFit, loading: bool) -> Div {
-    cover_frame_with_backdrop(path, None, height, fit, loading)
-}
-
 pub(super) fn cover_frame_with_backdrop(
     path: Option<&PathBuf>,
     backdrop: Option<&PathBuf>,

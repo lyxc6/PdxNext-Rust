@@ -74,7 +74,6 @@ pub(super) struct AchievementsPage {
     pub(super) pending_reveal: Option<String>,
     pub(super) translation: Option<TranslationState>,
     pub(super) translation_epoch: u64,
-    pub(super) prefs_path: Option<PathBuf>,
     /// Data root the store-backed preferences belong to.
     pub(super) data_root: Option<PathBuf>,
     /// Keeps the collection wall's scroll position across view switches.
@@ -118,7 +117,6 @@ impl Default for AchievementsPage {
             pending_reveal: None,
             translation: None,
             translation_epoch: 0,
-            prefs_path: None,
             data_root: None,
             wall_scroll: ScrollHandle::new(),
             game_id: None,
@@ -180,7 +178,6 @@ pub(crate) fn ensure_page_state(app: &mut AppView, cx: &mut Context<AppView>) {
         .join("page-preferences.json");
     cx.set_global(AchievementsPage {
         data_root: Some(data_root.clone()),
-        prefs_path: Some(legacy_path.clone()),
         ..AchievementsPage::default()
     });
     // Opening the store, importing the legacy document and reading it all run

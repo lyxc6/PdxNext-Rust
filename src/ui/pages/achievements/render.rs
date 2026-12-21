@@ -49,7 +49,11 @@ pub(super) fn detail_layout(narrow: bool, viewport_width: f32, content_width: f3
 }
 
 /// Render the achievements page.
-pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
+pub(crate) fn render(
+    app: &mut AppView,
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
     ensure_page_state(app, cx);
     let lang = app.lang;
     let Some(game) = app.active_game() else {
@@ -348,7 +352,6 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
         game_name: game_name.clone(),
         total,
         unlocked,
-        unknown_total,
         confirmed,
         completion,
         loading,
@@ -364,14 +367,14 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
         icon_prewarm,
         refresh_policy,
         refresh_minutes,
-        // Below this width the secondary controls move into the overflow
-        // menu so the search and the state filter stay on one line.
-        tight: narrow || (viewport_width > 0.0 && viewport_width < 1400.0),
+        // Below 1040 DIP the secondary controls collapse into the submenu
+        // dropdown so the search field and state filter stay on one line.
+        tight: narrow || (viewport_width > 0.0 && viewport_width < 1040.0),
         lang,
     };
 
     if !supports_achievements {
-        let header = achievement_header(app, cx, &header_data, metrics.height);
+        let header = achievement_header(app, window, cx, &header_data, metrics.height);
         return app.page_shell(
             div()
                 .flex()
@@ -408,7 +411,7 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
         720.0
     };
     let body: AnyElement = if let Some(message) = error {
-        let header = achievement_header(app, cx, &header_data, metrics.height);
+        let header = achievement_header(app, window, cx, &header_data, metrics.height);
         div()
             .flex()
             .flex_col()
@@ -429,20 +432,23 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
             ))
             .into_any_element()
     } else if loading && state.is_none() {
-        let header = achievement_header(app, cx, &header_data, metrics.height);
+        let header = achievement_header(app, window, cx, &header_data, metrics.height);
         div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .gap_3()
             .child(header)
             .child(loading_state(pick(
                 lang,
-                "正在读取 Steam 成就数据…",
-                "Reading Steam achievement data…",
+                "正在读取本地成就…",
+                "Loading local achievements…",
             )))
             .into_any_element()
     } else if rows.is_empty() {
-        let header = achievement_header(app, cx, &header_data, metrics.height);
+        let header = achievement_header(app, window, cx, &header_data, metrics.height);
         let content: AnyElement = match no_entries {
             Some((icon, title, body)) => {
                 let retry = state
@@ -510,7 +516,7 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
                         .unwrap_or(false)
             })
             .collect();
-        let header = achievement_header(app, cx, &header_data, metrics.height);
+        let header = achievement_header(app, window, cx, &header_data, metrics.height);
         if wall_rows.is_empty() {
             div()
                 .flex()
@@ -590,7 +596,7 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
                     handle_achievement_key(this, event, &row_ids, cx);
                 })
             })
-            .child(achievement_header(app, cx, &header_data, metrics.height))
+            .child(achievement_header(app, window, cx, &header_data, metrics.height))
             .child(achievement_column_header(lang, &metrics))
             .child(
                 div().w_full().h(px(list_height)).child({
@@ -648,7 +654,13 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
     let body = view_run.animate(
         motion::MotionSpec::preset(motion::MotionPreset::Quick),
         motion_resolution,
-        div().child(body),
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(body),
         |content, value| content.opacity(value),
     );
 
@@ -796,14 +808,17 @@ pub(crate) fn render(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement
     } else {
         div()
             .w_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_row()
-            .items_start()
+            .items_stretch()
             .gap_3()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .child(body),

@@ -11,6 +11,7 @@ use super::state::Metrics;
 /// The search, filter, rarity, sort and view controls.
 pub(super) fn achievement_controls(
     app: &mut AppView,
+    window: &mut Window,
     cx: &mut Context<AppView>,
     data: &HeaderData,
 ) -> Div {
@@ -54,33 +55,100 @@ pub(super) fn achievement_controls(
             queue_page_preferences(cx, &next_filter);
         }));
 
-    let view_group = segmented_group("achievement-view")
-        .children(
-            [
-                (AchievementView::List, pick(lang, "列表", "List")),
-                (AchievementView::Wall, pick(lang, "收藏墙", "Wall")),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(index, (value, label))| {
-                segment_item(("achievement-view-toggle", index), value == data.view)
-                    .label(label)
-            }),
-        )
-        .on_click(cx.listener(|this, states: &Vec<bool>, _, cx| {
-            let Some(index) = states.iter().position(|checked| *checked) else {
-                return;
-            };
-            let view = if index == 1 {
-                AchievementView::Wall
-            } else {
-                AchievementView::List
-            };
-            let filter = this.achievement_filter.clone();
-            cx.update_global::<AchievementsPage, _>(|state, _| state.view = view);
-            queue_page_preferences(cx, &filter);
-            cx.notify();
-        }));
+    let weak = cx.weak_entity();
+    let sort_options = [
+        AchievementSort::Default,
+        AchievementSort::RarityRarest,
+        AchievementSort::RarityCommonest,
+        AchievementSort::UnlockNewest,
+        AchievementSort::UnlockOldest,
+        AchievementSort::Name,
+        AchievementSort::LockedFirst,
+    ];
+    let sort_items: Vec<crate::ui::shared::SelectOption> = sort_options
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            crate::ui::shared::SelectOption::new(
+                index.to_string(),
+                match lang {
+                    Lang::Zh => value.label_zh(),
+                    Lang::En => value.label_en(),
+                },
+            )
+        })
+        .collect();
+    let sort_selected = sort_options
+        .iter()
+        .position(|value| *value == data.sort)
+        .map(|index| index.to_string());
+    let sort_button = crate::ui::shared::kit_select(
+        &app.selects,
+        "achievement-sort",
+        sort_items,
+        sort_selected,
+        window,
+        cx,
+        move |value, this, _, cx| {
+            if let Ok(index) = value.parse::<usize>() {
+                if let Some(sort) = sort_options.get(index).copied() {
+                    let filter = this.achievement_filter.clone();
+                    cx.update_global::<AchievementsPage, _>(|state, _| state.sort = sort);
+                    queue_page_preferences(cx, &filter);
+                    cx.notify();
+                }
+            }
+        },
+    )
+    .min_w(px(132.0))
+    .accessibility_label(pick(lang, "成就排序", "Achievement sort"));
+
+    let rarity_options = [
+        RarityFilter::All,
+        RarityFilter::Common,
+        RarityFilter::Uncommon,
+        RarityFilter::Rare,
+        RarityFilter::VeryRare,
+        RarityFilter::Legendary,
+        RarityFilter::Unknown,
+    ];
+    let rarity_items: Vec<crate::ui::shared::SelectOption> = rarity_options
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            crate::ui::shared::SelectOption::new(
+                index.to_string(),
+                match lang {
+                    Lang::Zh => value.label_zh(),
+                    Lang::En => value.label_en(),
+                },
+            )
+        })
+        .collect();
+    let rarity_selected = rarity_options
+        .iter()
+        .position(|value| *value == data.rarity)
+        .map(|index| index.to_string());
+    let rarity_button = crate::ui::shared::kit_select(
+        &app.selects,
+        "achievement-rarity",
+        rarity_items,
+        rarity_selected,
+        window,
+        cx,
+        move |value, this, _, cx| {
+            if let Ok(index) = value.parse::<usize>() {
+                if let Some(rarity) = rarity_options.get(index).copied() {
+                    let filter = this.achievement_filter.clone();
+                    cx.update_global::<AchievementsPage, _>(|state, _| state.rarity = rarity);
+                    queue_page_preferences(cx, &filter);
+                    cx.notify();
+                }
+            }
+        },
+    )
+    .min_w(px(112.0))
+    .accessibility_label(pick(lang, "成就稀有度", "Achievement rarity"));
 
     let wall_scope_group = segmented_group("achievement-wall-scope")
         .children(
@@ -110,275 +178,261 @@ pub(super) fn achievement_controls(
             cx.notify();
         }));
 
-    let weak = cx.weak_entity();
-    let sort_label = match lang {
-        Lang::Zh => data.sort.label_zh(),
-        Lang::En => data.sort.label_en(),
-    };
-    let sort_button = Button::new("achievement-sort")
-        .label(sort_label)
-        .dropdown_caret(true)
-        .outline()
-        .min_w(px(132.0))
-        .dropdown_menu_with_anchor(Anchor::TopRight, {
-            let weak = weak.clone();
-            let sort = data.sort;
-            move |menu, _, _| {
-                [
-                    AchievementSort::Default,
-                    AchievementSort::RarityRarest,
-                    AchievementSort::RarityCommonest,
-                    AchievementSort::UnlockNewest,
-                    AchievementSort::UnlockOldest,
-                    AchievementSort::Name,
-                    AchievementSort::LockedFirst,
-                ]
-                .into_iter()
-                .fold(menu, |menu, value| {
-                    let weak = weak.clone();
-                    menu.item(
-                        PopupMenuItem::new(match lang {
-                            Lang::Zh => value.label_zh(),
-                            Lang::En => value.label_en(),
-                        })
-                        .checked(value == sort)
-                        .on_click(move |_, _, app| {
-                            let _ = weak.update(app, |this, cx| {
-                                let filter = this.achievement_filter.clone();
-                                cx.update_global::<AchievementsPage, _>(|state, _| {
-                                    state.sort = value
-                                });
-                                queue_page_preferences(cx, &filter);
-                                cx.notify();
-                            });
-                        }),
-                    )
-                })
-            }
-        });
-
-    let rarity_label = match lang {
-        Lang::Zh => data.rarity.label_zh(),
-        Lang::En => data.rarity.label_en(),
-    };
-    let rarity_button = Button::new("achievement-rarity")
-        .label(rarity_label)
-        .dropdown_caret(true)
-        .outline()
-        .min_w(px(112.0))
-        .dropdown_menu_with_anchor(Anchor::TopRight, {
-            let weak = weak.clone();
-            let rarity = data.rarity;
-            move |menu, _, _| {
-                [
-                    RarityFilter::All,
-                    RarityFilter::Common,
-                    RarityFilter::Uncommon,
-                    RarityFilter::Rare,
-                    RarityFilter::VeryRare,
-                    RarityFilter::Legendary,
-                    RarityFilter::Unknown,
-                ]
-                .into_iter()
-                .fold(menu, |menu, value| {
-                    let weak = weak.clone();
-                    menu.item(
-                        PopupMenuItem::new(match lang {
-                            Lang::Zh => value.label_zh(),
-                            Lang::En => value.label_en(),
-                        })
-                        .checked(value == rarity)
-                        .on_click(move |_, _, app| {
-                            let _ = weak.update(app, |this, cx| {
-                                let filter = this.achievement_filter.clone();
-                                cx.update_global::<AchievementsPage, _>(|state, _| {
-                                    state.rarity = value
-                                });
-                                queue_page_preferences(cx, &filter);
-                                cx.notify();
-                            });
-                        }),
-                    )
-                })
-            }
-        });
-
-    // In a narrow window the secondary controls move into one overflow menu
-    // so the search field and the state filter stay on one line.
-    let overflow = Button::new("achievement-overflow")
-        .label(pick(lang, "视图", "View"))
-        .dropdown_caret(true)
-        .outline()
-        .min_w(px(96.0))
-        .dropdown_menu_with_anchor(Anchor::TopRight, {
-            let weak = weak.clone();
-            let sort = data.sort;
-            let rarity = data.rarity;
-            let view = data.view;
-            let wall_scope = data.wall_scope;
-            let only_tracked = data.only_tracked;
-            let only_hidden = data.only_hidden;
-            move |menu, _, _| {
-                let menu = menu.item(PopupMenuItem::separator());
-                let menu = [
-                    RarityFilter::All,
-                    RarityFilter::Common,
-                    RarityFilter::Uncommon,
-                    RarityFilter::Rare,
-                    RarityFilter::VeryRare,
-                    RarityFilter::Legendary,
-                    RarityFilter::Unknown,
-                ]
-                .into_iter()
-                .fold(menu, |menu, value| {
-                    let weak = weak.clone();
-                    menu.item(
-                        PopupMenuItem::new(format!(
-                            "{} · {}",
-                            pick(lang, "稀有度", "Rarity"),
-                            match lang {
-                                Lang::Zh => value.label_zh(),
-                                Lang::En => value.label_en(),
-                            }
-                        ))
-                        .checked(value == rarity)
-                        .on_click(move |_, _, app| {
-                            let _ = weak.update(app, |this, cx| {
-                                let filter = this.achievement_filter.clone();
-                                cx.update_global::<AchievementsPage, _>(|state, _| {
-                                    state.rarity = value
-                                });
-                                queue_page_preferences(cx, &filter);
-                                cx.notify();
-                            });
-                        }),
-                    )
-                });
-                let menu = menu.item(PopupMenuItem::separator());
-                let menu = [
-                    AchievementSort::Default,
-                    AchievementSort::RarityRarest,
-                    AchievementSort::RarityCommonest,
-                    AchievementSort::UnlockNewest,
-                    AchievementSort::UnlockOldest,
-                    AchievementSort::Name,
-                    AchievementSort::LockedFirst,
-                ]
-                .into_iter()
-                .fold(menu, |menu, value| {
-                    let weak = weak.clone();
-                    menu.item(
-                        PopupMenuItem::new(format!(
-                            "{} · {}",
-                            pick(lang, "排序", "Sort"),
-                            match lang {
-                                Lang::Zh => value.label_zh(),
-                                Lang::En => value.label_en(),
-                            }
-                        ))
-                        .checked(value == sort)
-                        .on_click(move |_, _, app| {
-                            let _ = weak.update(app, |this, cx| {
-                                let filter = this.achievement_filter.clone();
-                                cx.update_global::<AchievementsPage, _>(|state, _| {
-                                    state.sort = value
-                                });
-                                queue_page_preferences(cx, &filter);
-                                cx.notify();
-                            });
-                        }),
-                    )
-                });
-                let menu = menu.item(PopupMenuItem::separator());
-                let menu = [AchievementView::List, AchievementView::Wall]
-                    .into_iter()
-                    .fold(menu, |menu, value| {
-                        let weak = weak.clone();
-                        menu.item(
-                            PopupMenuItem::new(match value {
-                                AchievementView::List => pick(lang, "列表视图", "List view"),
-                                AchievementView::Wall => {
-                                    pick(lang, "收藏墙视图", "Collection wall")
-                                }
-                            })
-                            .checked(value == view)
-                            .on_click(move |_, _, app| {
-                                let _ = weak.update(app, |this, cx| {
-                                    let filter = this.achievement_filter.clone();
-                                    cx.update_global::<AchievementsPage, _>(|state, _| {
-                                        state.view = value
-                                    });
-                                    queue_page_preferences(cx, &filter);
-                                    cx.notify();
-                                });
-                            }),
-                        )
-                    });
-                let menu = menu.item(PopupMenuItem::separator());
-                let menu = menu.item(
-                    PopupMenuItem::new(pick(lang, "仅已追踪", "Tracked only"))
-                        .checked(only_tracked)
-                        .on_click({
-                            let weak = weak.clone();
-                            move |_, _, app| {
-                                let _ = weak.update(app, |this, cx| {
-                                    cx.update_global::<AchievementsPage, _>(|state, _| {
-                                        state.only_tracked = !state.only_tracked
-                                    });
-                                    let filter = this.achievement_filter.clone();
-                                    queue_page_preferences(cx, &filter);
-                                    cx.notify();
-                                });
-                            }
-                        }),
-                );
-                let menu = menu.item(
-                    PopupMenuItem::new(pick(lang, "仅隐藏", "Hidden only"))
-                        .checked(only_hidden)
-                        .on_click({
-                            let weak = weak.clone();
-                            move |_, _, app| {
-                                let _ = weak.update(app, |this, cx| {
-                                    cx.update_global::<AchievementsPage, _>(|state, _| {
-                                        state.only_hidden = !state.only_hidden
-                                    });
-                                    let filter = this.achievement_filter.clone();
-                                    queue_page_preferences(cx, &filter);
-                                    cx.notify();
-                                });
-                            }
-                        }),
-                );
-                if view != AchievementView::Wall {
-                    return menu;
+    // In a narrow window (< 1040 DIP) the secondary controls collapse into a
+    // compact Popover with official GroupBox, Select and Checkbox controls.
+    let overflow_rarity_state = crate::ui::shared::kit_select_state(
+        &app.selects,
+        "achievement-overflow-rarity",
+        rarity_options
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| {
+                crate::ui::shared::SelectOption::new(
+                    index.to_string(),
+                    match lang {
+                        Lang::Zh => value.label_zh(),
+                        Lang::En => value.label_en(),
+                    },
+                )
+            })
+            .collect(),
+        rarity_options
+            .iter()
+            .position(|value| *value == data.rarity)
+            .map(|index| index.to_string()),
+        window,
+        cx,
+        move |value, this, _, cx| {
+            if let Ok(index) = value.parse::<usize>() {
+                if let Some(rarity) = rarity_options.get(index).copied() {
+                    let filter = this.achievement_filter.clone();
+                    cx.update_global::<AchievementsPage, _>(|state, _| state.rarity = rarity);
+                    queue_page_preferences(cx, &filter);
+                    cx.notify();
                 }
-                [WallScope::Unlocked, WallScope::All]
-                    .into_iter()
-                    .fold(menu, |menu, value| {
-                        let weak = weak.clone();
-                        menu.item(
-                            PopupMenuItem::new(match value {
-                                WallScope::Unlocked => {
-                                    pick(lang, "墙：仅已解锁", "Wall: unlocked")
-                                }
-                                WallScope::All => pick(lang, "墙：全部", "Wall: all"),
-                            })
-                            .checked(value == wall_scope)
-                            .on_click(move |_, _, app| {
-                                let _ = weak.update(app, |this, cx| {
-                                    let filter = this.achievement_filter.clone();
-                                    cx.update_global::<AchievementsPage, _>(|state, _| {
-                                        state.wall_scope = value
-                                    });
-                                    queue_page_preferences(cx, &filter);
-                                    cx.notify();
-                                });
-                            }),
-                        )
-                    })
             }
+        },
+    );
+    let overflow_sort_state = crate::ui::shared::kit_select_state(
+        &app.selects,
+        "achievement-overflow-sort",
+        sort_options
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| {
+                crate::ui::shared::SelectOption::new(
+                    index.to_string(),
+                    match lang {
+                        Lang::Zh => value.label_zh(),
+                        Lang::En => value.label_en(),
+                    },
+                )
+            })
+            .collect(),
+        sort_options
+            .iter()
+            .position(|value| *value == data.sort)
+            .map(|index| index.to_string()),
+        window,
+        cx,
+        move |value, this, _, cx| {
+            if let Ok(index) = value.parse::<usize>() {
+                if let Some(sort) = sort_options.get(index).copied() {
+                    let filter = this.achievement_filter.clone();
+                    cx.update_global::<AchievementsPage, _>(|state, _| state.sort = sort);
+                    queue_page_preferences(cx, &filter);
+                    cx.notify();
+                }
+            }
+        },
+    );
+    let wall_scopes = [WallScope::Unlocked, WallScope::All];
+    let overflow_wall_state = crate::ui::shared::kit_select_state(
+        &app.selects,
+        "achievement-overflow-wall-scope",
+        wall_scopes
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| {
+                crate::ui::shared::SelectOption::new(
+                    index.to_string(),
+                    match value {
+                        WallScope::Unlocked => pick(lang, "仅已解锁", "Unlocked only"),
+                        WallScope::All => pick(lang, "全部", "All"),
+                    },
+                )
+            })
+            .collect(),
+        wall_scopes
+            .iter()
+            .position(|value| *value == data.wall_scope)
+            .map(|index| index.to_string()),
+        window,
+        cx,
+        move |value, this, _, cx| {
+            if let Ok(index) = value.parse::<usize>() {
+                if let Some(scope) = wall_scopes.get(index).copied() {
+                    let filter = this.achievement_filter.clone();
+                    cx.update_global::<AchievementsPage, _>(|state, _| state.wall_scope = scope);
+                    queue_page_preferences(cx, &filter);
+                    cx.notify();
+                }
+            }
+        },
+    );
+    let view = data.view;
+    let only_tracked = data.only_tracked;
+    let only_hidden = data.only_hidden;
+    let overflow = gpui_kit::component::popover::Popover::new("achievement-overflow")
+        .anchor(Anchor::TopRight)
+        .trigger(
+            crate::ui::shared::kit_button("achievement-overflow-trigger", ButtonKind::Secondary)
+                .label(pick(lang, "筛选", "Filters"))
+                .min_w(px(88.0)),
+        )
+        .content(move |_, _, _| {
+            use gpui_kit::component::checkbox::Checkbox;
+            use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
+            use gpui_kit::component::select::Select;
+            use gpui_kit::component::Sizable as _;
+            let mut filter_group = GroupBox::new()
+                .outline()
+                .title(pick(lang, "筛选与排序", "Filter & sort"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(styled_text(
+                            pick(lang, "稀有度", "Rarity"),
+                            TextKind::Tiny,
+                            theme::MUTED(),
+                            false,
+                        ))
+                        .child(
+                            Select::new(&overflow_rarity_state)
+                                .id("achievement-overflow-rarity-select")
+                                .small()
+                                .w_full()
+                                .accessibility_label(pick(lang, "稀有度", "Rarity")),
+                        )
+                        .child(styled_text(
+                            pick(lang, "排序", "Sort"),
+                            TextKind::Tiny,
+                            theme::MUTED(),
+                            false,
+                        ))
+                        .child(
+                            Select::new(&overflow_sort_state)
+                                .id("achievement-overflow-sort-select")
+                                .small()
+                                .w_full()
+                                .accessibility_label(pick(lang, "排序", "Sort")),
+                        ),
+                );
+            if view == AchievementView::Wall {
+                filter_group = filter_group.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .pt_2()
+                        .child(styled_text(
+                            pick(lang, "收藏墙范围", "Wall scope"),
+                            TextKind::Tiny,
+                            theme::MUTED(),
+                            false,
+                        ))
+                        .child(
+                            Select::new(&overflow_wall_state)
+                                .id("achievement-overflow-wall-scope-select")
+                                .small()
+                                .w_full()
+                                .accessibility_label(pick(lang, "收藏墙范围", "Wall scope")),
+                        ),
+                );
+            }
+            let weak_tracked = weak.clone();
+            let weak_hidden = weak.clone();
+            let options_group = GroupBox::new()
+                .outline()
+                .title(pick(lang, "显示选项", "Display options"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            Checkbox::new("achievement-overflow-tracked")
+                                .label(pick(lang, "仅已追踪", "Tracked only"))
+                                .checked(only_tracked)
+                                .on_click(move |_, _, app| {
+                                    let _ = weak_tracked.update(app, |this, cx| {
+                                        cx.update_global::<AchievementsPage, _>(|state, _| {
+                                            state.only_tracked = !state.only_tracked
+                                        });
+                                        let filter = this.achievement_filter.clone();
+                                        queue_page_preferences(cx, &filter);
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Checkbox::new("achievement-overflow-hidden")
+                                .label(pick(lang, "仅隐藏", "Hidden only"))
+                                .checked(only_hidden)
+                                .on_click(move |_, _, app| {
+                                    let _ = weak_hidden.update(app, |this, cx| {
+                                        cx.update_global::<AchievementsPage, _>(|state, _| {
+                                            state.only_hidden = !state.only_hidden
+                                        });
+                                        let filter = this.achievement_filter.clone();
+                                        queue_page_preferences(cx, &filter);
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                );
+            div()
+                .w(px(248.0))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(filter_group)
+                .child(options_group)
         });
 
+    let ach_suggest_items: Vec<SuggestItem> = app
+        .achievements_state
+        .as_ref()
+        .map(|state| {
+            state
+                .entries
+                .iter()
+                .map(|entry| {
+                    SuggestItem::new(
+                        entry.name.clone(),
+                        pick(lang, "成就", "Achievement"),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let ach_repo = app
+        .app_data
+        .as_ref()
+        .map(|d| d.repos().search_history.clone());
+    let ach_suggest = search_suggest_state(
+        &app.search_suggests,
+        "achievements",
+        &app.achievement_input,
+        ach_repo,
+        ach_suggest_items,
+        lang,
+        window,
+        cx,
+        None,
+    );
     let mut row = div()
         .w_full()
         .flex()
@@ -388,11 +442,12 @@ pub(super) fn achievement_controls(
         .min_w_0()
         .child(
             div()
-                .w(px(200.0))
-                .min_w(px(110.0))
+                .w(px(230.0))
+                .min_w(px(140.0))
                 .flex_shrink(1.0)
                 .child(
                     Input::new(&app.achievement_input)
+                        .list(&ach_suggest)
                         .w_full()
                         .h(px(typography.control_height())),
                 ),
@@ -428,11 +483,10 @@ pub(super) fn achievement_controls(
         row = row.child(overflow);
     } else {
         row = row
-            .child(tracked_chip)
-            .child(hidden_chip)
             .child(rarity_button)
             .child(sort_button)
-            .child(view_group);
+            .child(tracked_chip)
+            .child(hidden_chip);
         if data.view == AchievementView::Wall {
             row = row.child(wall_scope_group);
         }

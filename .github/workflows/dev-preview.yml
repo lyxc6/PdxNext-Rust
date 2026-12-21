@@ -57,7 +57,7 @@ jobs:
       - name: Test CI workflow contracts
         shell: pwsh
         run: |
-          pwsh -NoProfile -NonInteractive -File scripts\ci\Test-CiWorkflows.ps1
+          pwsh -NoProfile -NonInteractive -File .github\scripts\Test-CiWorkflows.ps1
           if ($LASTEXITCODE -ne 0) { throw "Workflow contract tests failed with exit code $LASTEXITCODE" }
 
       - name: Assemble portable preview folder
@@ -68,7 +68,7 @@ jobs:
           PREVIEW_COMMIT: ${{ github.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
-          pwsh -NoProfile -NonInteractive -File scripts\ci\Assemble-DevPreview.ps1 -RepoRoot (Get-Location).Path -OutRoot (Join-Path (Get-Location) 'dist\dev-preview') -Ref $env:PREVIEW_REF -Commit $env:PREVIEW_COMMIT
+          pwsh -NoProfile -NonInteractive -File .github\scripts\Assemble-DevPreview.ps1 -RepoRoot (Get-Location).Path -OutRoot (Join-Path (Get-Location) 'dist\dev-preview') -Ref $env:PREVIEW_REF -Commit $env:PREVIEW_COMMIT
           if ($LASTEXITCODE -ne 0) { throw "Preview assembly failed with exit code $LASTEXITCODE" }
 
       - name: Smoke test assembled preview

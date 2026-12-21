@@ -132,7 +132,7 @@ impl AppView {
                 div().into_any_element()
             }
         } else {
-            self.render_performance(lang, layout, report_path, cx)
+            self.render_performance(lang, layout, report_path, window, cx)
         };
         content
             .child(swap.render("diagnostics-swap", resolution, body))
@@ -141,7 +141,7 @@ impl AppView {
     pub(super) fn diagnostics_tabs(
         &self,
         lang: Lang,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = self.diagnostics_tab;
@@ -233,9 +233,10 @@ impl AppView {
         lang: Lang,
         layout: DiagnosticsLayout,
         report_path: Option<PathBuf>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let monitor = self.render_monitor(lang, self.content_width, cx);
+        let monitor = self.render_monitor(lang, self.content_width, window, cx);
         let metrics = self.render_metrics(lang, cx);
         let runtime = self.render_runtime_perf(lang, cx);
         let timings = self.render_timings(lang);

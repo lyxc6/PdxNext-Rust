@@ -32,8 +32,6 @@ pub(super) const COLUMN_QUOTA: f32 = 200.0;
 pub(super) const NAME_LIMIT: usize = 42;
 /// Maximum number of characters shown for a file name in a narrow window.
 pub(super) const NAME_LIMIT_NARROW: usize = 24;
-/// Number of rows the table keeps in view before it scrolls.
-pub(super) const VISIBLE_ROWS: f32 = 11.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Section {
@@ -422,6 +420,7 @@ impl SavesChrome {
 
     /// True when the active section has no rows after filtering, and the
     /// collapsed state does not already replace the whole page.
+    #[cfg(test)]
     pub(crate) fn section_empty(&self) -> bool {
         !self.has_rows && !self.collapsed_empty()
     }
@@ -440,6 +439,7 @@ impl SavesChrome {
     }
 
     /// Filtered-empty keeps a one-click way back to the full list.
+    #[cfg(test)]
     pub(crate) fn show_clear_search(&self) -> bool {
         self.has_query && !self.has_rows && !self.collapsed_empty()
     }

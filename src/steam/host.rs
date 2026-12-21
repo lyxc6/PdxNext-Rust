@@ -433,7 +433,6 @@ fn restore_app_id(previous: Option<std::ffi::OsString>) {
 /// filled in later. When the slot is still zero the call would jump to
 /// address zero, so the export counts as missing.
 fn is_safe_to_invoke(address: *mut c_void) -> bool {
-    const SCAN_WINDOW_BYTES: usize = 32;
     let Some(slot) = find_forward_slot(address) else {
         // The entry point is real code, not a forwarding shell.
         return true;

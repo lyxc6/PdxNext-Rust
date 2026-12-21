@@ -6,11 +6,9 @@ pub(super) use std::path::PathBuf;
 pub(super) use std::rc::Rc;
 
 pub(super) use gpui_kit::base::StyledExt as _;
-pub(super) use gpui_kit::component::button::Button;
 pub(super) use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
 pub(super) use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 pub(super) use gpui_kit::component::label::Label;
-pub(super) use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 pub(super) use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 pub(super) use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 pub(super) use gpui_kit::component::switch::Switch;
@@ -19,13 +17,13 @@ pub(super) use gpui_kit::*;
 
 pub(super) use crate::ui::pages::shared_page::{page_motion, segmented_choice};
 pub(super) use crate::ui::shared::{
-    action_button, pick, styled_text, ButtonKind, Lang, TextKind, Tone,
+    action_button, kit_select, pick, styled_text, ButtonKind, Lang, SelectOption, TextKind, Tone,
 };
 pub(super) use crate::ui::shell::AppView;
 pub(super) use crate::ui::theme;
 pub(super) use crate::contracts::Route;
 pub(super) use crate::ui::motion::{
-    self, Easing, MotionMode, MotionPreset, MotionResolution, MotionSpec,
+    Easing, MotionMode, MotionPreset, MotionResolution, MotionSpec,
 };
 pub(super) use crate::ui::palette::{self, Appearance as PaletteAppearance};
 pub(super) use crate::settings::{

@@ -53,7 +53,7 @@ pub fn game_installation(options: &LaunchOptions, snapshot: Option<&Snapshot>) -
                 .find_map(|row| descriptor_field(&row.descriptor_path, "supported_version"))
         })
         .unwrap_or_else(|| "版本待识别".to_string());
-    let source = match options.mode {
+    let _source = match options.mode {
         LaunchMode::Demo => "demo",
         LaunchMode::UserDir => "local",
     };
@@ -146,50 +146,6 @@ fn extract_ugc_id(id: &str) -> Option<String> {
         None
     } else {
         Some(digits)
-    }
-}
-
-pub fn playsets_from_snapshot(snapshot: &Snapshot, mods: &[ModEntry]) -> Vec<PlaySet> {
-    let enabled: Vec<_> = mods
-        .iter()
-        .filter(|entry| entry.enabled)
-        .enumerate()
-        .map(|(index, entry)| PlaySetMod {
-            mod_id: entry.id.clone(),
-            enabled: true,
-            position: index,
-        })
-        .collect();
-    vec![PlaySet {
-        id: "current".to_string(),
-        game_id: "hoi4".to_string(),
-        name: "当前启用集合".to_string(),
-        active: true,
-        mods: enabled,
-        disabled_dlcs: Vec::new(),
-        updated_at: format!("{} 个 Mod", snapshot.enabled_count()),
-    }]
-}
-
-pub fn current_playset(game_id: &str, mods: &[ModEntry]) -> PlaySet {
-    let enabled: Vec<_> = mods
-        .iter()
-        .filter(|entry| entry.enabled)
-        .enumerate()
-        .map(|(index, entry)| PlaySetMod {
-            mod_id: entry.id.clone(),
-            enabled: true,
-            position: index,
-        })
-        .collect();
-    PlaySet {
-        id: format!("current-{game_id}"),
-        game_id: game_id.to_string(),
-        name: "当前启用集合".to_string(),
-        active: true,
-        mods: enabled,
-        disabled_dlcs: Vec::new(),
-        updated_at: "live".to_string(),
     }
 }
 

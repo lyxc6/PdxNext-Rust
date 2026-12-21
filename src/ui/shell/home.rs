@@ -22,6 +22,13 @@ fn home_backdrop_image(frame: &HomeBackdropFrame) -> AnyElement {
 }
 
 
+fn is_settings_shell_route(route: Route) -> bool {
+    matches!(
+        route,
+        Route::Settings | Route::Accounts | Route::Mcp | Route::Updates
+    )
+}
+
 impl AppView {
     pub(super) fn home_ink(&self) -> (u32, u32) {
         (theme::TEXT(), theme::MUTED())
@@ -40,9 +47,13 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let route = self.route;
+        let settings_internal = is_settings_shell_route(self.page_transition_route)
+            && is_settings_shell_route(route);
         if self.page_transition_route != route {
             self.page_transition_route = route;
-            self.page_transition_epoch = self.page_transition_epoch.wrapping_add(1);
+            if !settings_internal {
+                self.page_transition_epoch = self.page_transition_epoch.wrapping_add(1);
+            }
         }
         let resolved = crate::ui::motion::MotionSpec::preset(crate::ui::motion::MotionPreset::Standard)
             .resolve(crate::ui::motion::resolution(
@@ -63,7 +74,13 @@ impl AppView {
             .when(
                 matches!(
                     route,
-                    Route::Playsets | Route::ModLibrary | Route::Workshop
+                    Route::Playsets
+                        | Route::ModLibrary
+                        | Route::Workshop
+                        | Route::Settings
+                        | Route::Accounts
+                        | Route::Mcp
+                        | Route::Updates
                 ),
                 |this| this.h_full().min_h_0().flex().flex_col(),
             )
