@@ -10,7 +10,7 @@ use crate::workshop::WorkshopSort;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 pub(super) fn page_controls(
@@ -26,8 +26,7 @@ pub(super) fn page_controls(
         div()
             .flex_shrink_0()
             .child(
-                Button::new(format!("{id}-{suffix}"))
-                    .ghost()
+                crate::ui::shared::kit_button(format!("{id}-{suffix}"), crate::ui::shared::ButtonKind::Ghost)
                     .tab_stop(true)
                     .h(px(workshop_control_height()))
                     .label(label)
@@ -79,8 +78,7 @@ pub(super) fn workshop_tile(
         ),
         None => String::new(),
     };
-    Button::new(format!("workshop-item-{}", item.id))
-        .ghost()
+    crate::ui::shared::kit_button(format!("workshop-item-{}", item.id), crate::ui::shared::ButtonKind::Ghost)
         .tab_stop(true)
         .p_0()
         .w_full()
@@ -340,8 +338,7 @@ pub(super) fn workshop_list_row(
         })
         .unwrap_or_default();
     let selected = item.clone();
-    Button::new(format!("workshop-list-{}", item.id))
-        .ghost()
+    crate::ui::shared::kit_button(format!("workshop-list-{}", item.id), crate::ui::shared::ButtonKind::Ghost)
         .tab_stop(true)
         .p_2()
         .w_full()

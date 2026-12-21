@@ -13,7 +13,7 @@ use crate::workshop::{self, WorkshopSort};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle, ToggleGroup};
+use gpui_kit::component::button::{ButtonVariants as _, Toggle, ToggleGroup};
 use gpui_kit::component::{Icon, IconName};
 pub(super) const GALLERY_GAP: f32 = 12.0;
 
@@ -743,7 +743,7 @@ impl AppView {
             })))
             .when(!self.narrow, |row| row.children(pages.iter().map(|target| {
                 let target = *target;
-                Button::new(format!("workshop-page-{target}")).ghost().tab_stop(true).h(px(workshop_control_height())).label(format!("{target}")).disabled(ui.loading).when(target == paging.page, |button| button.secondary()).on_click(cx.listener(move |this, _, _, cx| {
+                crate::ui::shared::kit_button(format!("workshop-page-{target}"), crate::ui::shared::ButtonKind::Ghost).tab_stop(true).h(px(workshop_control_height())).label(format!("{target}")).disabled(ui.loading).when(target == paging.page, |button| button.secondary()).on_click(cx.listener(move |this, _, _, cx| {
                     this.load_workshop_page(target, false, false, cx);
                 }))
             })))

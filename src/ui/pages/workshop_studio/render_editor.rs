@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{
-    Button, ButtonVariants as _, Toggle, ToggleGroup, ToggleVariants as _,
+    Toggle, ToggleGroup, ToggleVariants as _,
 };
 use gpui_kit::component::collapsible::Collapsible;
 use gpui_kit::component::dialog::Dialog;
@@ -1257,9 +1257,7 @@ impl AppView {
                     )
                     .when(recovery.can_restore && !offline_disk, |row| {
                         row.child(
-                            Button::new(format!("studio-restore-{restore_id}"))
-                                .outline()
-                                .small()
+                            crate::ui::shared::kit_button(format!("studio-restore-{restore_id}"), crate::ui::shared::ButtonKind::Secondary)
                                 .tab_stop(true)
                                 .label(pick(lang, "恢复快照", "Restore snapshot"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1485,8 +1483,7 @@ impl AppView {
                                 .gap_1()
                                 .child(display)
                                 .child(
-                                    Button::new(format!("studio-selected-tag-{index}"))
-                                        .ghost()
+                                    crate::ui::shared::kit_button(format!("studio-selected-tag-{index}"), crate::ui::shared::ButtonKind::Ghost)
                                         .xsmall()
                                         .tab_stop(true)
                                         .tooltip(tip)
@@ -1680,8 +1677,7 @@ impl AppView {
                                         .child(item.problem.clone().unwrap_or(meta)),
                                 )
                                 .child(
-                                    Button::new(format!("studio-media-remove-{index}"))
-                                        .ghost()
+                                    crate::ui::shared::kit_button(format!("studio-media-remove-{index}"), crate::ui::shared::ButtonKind::Ghost)
                                         .xsmall()
                                         .tab_stop(true)
                                         .icon(Icon::new(IconName::Close))

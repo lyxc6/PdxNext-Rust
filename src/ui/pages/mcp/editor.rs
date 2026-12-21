@@ -187,16 +187,14 @@ pub(super) fn key_editor(
     let mut actions = div().flex().flex_row().flex_wrap().gap_2();
     if editing.is_none() {
         actions = actions.child(
-            Button::new("mcp-editor-create")
+            crate::ui::shared::kit_button("mcp-editor-create", crate::ui::shared::ButtonKind::Primary)
                 .label(pick(lang, "生成密钥", "Create key"))
-                .primary()
                 .on_click(cx.listener(|this, _, _, cx| create_key(this, cx))),
         );
     }
     actions = actions.child(
-        Button::new("mcp-editor-close")
+        crate::ui::shared::kit_button("mcp-editor-close", crate::ui::shared::ButtonKind::Ghost)
             .label(pick(lang, "完成", "Done"))
-            .ghost()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.mcp_page.editor_open = false;
                 this.mcp_page.editing = None;

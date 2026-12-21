@@ -5,7 +5,6 @@ use super::browse::workshop_control_height;
 use crate::ui::theme;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 
 impl AppView {
     pub(super) fn workshop_comments(&self, detail: &ItemDetail, cx: &mut Context<Self>) -> Div {
@@ -280,8 +279,7 @@ fn render_translated_body(
         body = body
             .child(workshop_notice(&error, theme::RED()))
             .child(
-                Button::new(format!("workshop-translate-retry-{}", key))
-                    .ghost()
+                crate::ui::shared::kit_button(format!("workshop-translate-retry-{}", key), crate::ui::shared::ButtonKind::Ghost)
                     .tab_stop(true)
                     .h(px(workshop_control_height()))
                     .label(pick(lang, "重试翻译", "Retry translation"))

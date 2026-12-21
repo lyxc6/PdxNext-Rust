@@ -6,7 +6,6 @@ use super::shared::*;
 use crate::ui::motion::{self, MotionResolution, MotionRun};
 use crate::ui::theme;
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::Sizable as _;
@@ -441,12 +440,17 @@ impl AppView {
                     )
                     .into_any_element();
             };
-            Button::new("workshop-subscription")
+            crate::ui::shared::kit_button(
+                "workshop-subscription",
+                if state.subscribed {
+                    crate::ui::shared::ButtonKind::Secondary
+                } else {
+                    crate::ui::shared::ButtonKind::Primary
+                },
+            )
                 .tab_stop(true)
                 .w_full()
                 .h(px(workshop_control_height()))
-                .when(state.subscribed, |button| button.secondary())
-                .when(!state.subscribed, |button| button.primary())
                 .label(if state.subscribed {
                     pick(lang, "取消订阅", "Unsubscribe")
                 } else {

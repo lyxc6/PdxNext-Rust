@@ -16,7 +16,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -531,13 +531,11 @@ fn session_action(
     let can_clear =
         snapshot.is_some_and(|snapshot| snapshot.local_session == LocalSession::Present);
     let pending = busy != Busy::Idle;
-    let button = Button::new("accounts-clear-session")
+    let button = crate::ui::shared::kit_button("accounts-clear-session", crate::ui::shared::ButtonKind::Danger)
         .accessibility_id("accounts.clear-session")
         .label(pick(lang, "清除会话记录", "Clear session record"))
-        .danger()
         .loading(busy == Busy::Clearing)
-        .disabled(!can_clear || pending)
-        .h(px(32.0));
+        .disabled(!can_clear || pending);
     if can_clear && !pending {
         button.on_click(cx.listener(|view, _, _, cx| clear_local_session(view, cx)))
     } else {

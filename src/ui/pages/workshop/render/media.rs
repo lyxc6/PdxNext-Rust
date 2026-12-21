@@ -8,7 +8,6 @@ use crate::ui::theme;
 use crate::workshop::online::{DescriptionKind, RelatedItem};
 use gpui_kit::base::Disableable as _;
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -148,8 +147,7 @@ impl AppView {
                                 false,
                             ))
                             .child(
-                                Button::new(("workshop-inline-image-retry", index))
-                                    .secondary()
+                                crate::ui::shared::kit_button(("workshop-inline-image-retry", index), crate::ui::shared::ButtonKind::Secondary)
                                     .tab_stop(true)
                                     .h(px(workshop_control_height()))
                                     .label(pick(lang, "图片重试", "Retry image"))
@@ -303,8 +301,7 @@ impl AppView {
                             .gap_2()
                             .children(rows.iter().map(|row| {
                                 let placeholder = related_workshop_item(app_id, row);
-                                Button::new(format!("workshop-{group}-{}", row.id))
-                                    .secondary()
+                                crate::ui::shared::kit_button(format!("workshop-{group}-{}", row.id), crate::ui::shared::ButtonKind::Secondary)
                                     .tab_stop(true)
                                     .h(px(workshop_control_height()))
                                     .label(ellipsize(&item_title(&placeholder), 42))
@@ -412,8 +409,7 @@ fn render_translation_node(
         node = node
             .child(workshop_notice(&error, theme::RED()))
             .child(
-                Button::new(format!("workshop-translate-retry-{}", key))
-                    .ghost()
+                crate::ui::shared::kit_button(format!("workshop-translate-retry-{}", key), crate::ui::shared::ButtonKind::Ghost)
                     .tab_stop(true)
                     .h(px(workshop_control_height()))
                     .label(pick(lang, "重试翻译", "Retry translation"))
@@ -614,8 +610,7 @@ pub(super) fn workshop_media_overlay(
                     .children(images.iter().enumerate().map(|(index, url)| {
                         let is_active = index == active_index;
                         let image = detail.gallery.get(url);
-                        Button::new(("workshop-media-image", index))
-                            .ghost()
+                        crate::ui::shared::kit_button(("workshop-media-image", index), crate::ui::shared::ButtonKind::Ghost)
                             .p_0()
                             .flex_shrink_0()
                             .w(px(112.0))

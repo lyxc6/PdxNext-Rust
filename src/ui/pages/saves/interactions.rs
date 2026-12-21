@@ -35,7 +35,7 @@ pub(super) fn row_actions(
     let menu_builder = row_menu(row, section, selected, lang, cx);
     let menu_label = pick(lang, "更多操作", "More actions");
     let label = labelled.then(|| pick(lang, "操作", "Actions"));
-    let menu = Button::new(format!("saves-actions-{index}"))
+    let menu = crate::ui::shared::kit_button(format!("saves-actions-{index}"), crate::ui::shared::ButtonKind::Ghost)
         .ghost()
         .compact()
         .tab_stop(true)
@@ -169,7 +169,7 @@ pub(super) fn preview_button(
     } else {
         pick(lang, "查看详情与 Mod 差异", "View details and mod differences")
     };
-    Button::new(format!("saves-act-preview-{index}"))
+    crate::ui::shared::kit_button(format!("saves-act-preview-{index}"), crate::ui::shared::ButtonKind::Ghost)
         .ghost()
         .compact()
         .tab_stop(true)

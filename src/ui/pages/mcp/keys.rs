@@ -23,9 +23,8 @@ pub(super) fn keys_group(
             pick(lang, "访问密钥", "Access keys"),
             layout,
             Some(
-                Button::new("mcp-new-key")
+                crate::ui::shared::kit_button("mcp-new-key", crate::ui::shared::ButtonKind::Secondary)
                     .label(pick(lang, "新建密钥", "New key"))
-                    .secondary()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.mcp_page.editor_open = true;
                         this.mcp_page.editing = None;
@@ -106,9 +105,8 @@ pub(super) fn keys_group(
                                 )),
                         )
                         .child(
-                            Button::new("mcp-legacy-key-revoke")
+                            crate::ui::shared::kit_button("mcp-legacy-key-revoke", crate::ui::shared::ButtonKind::Ghost)
                                 .label(pick(lang, "撤销", "Revoke"))
-                                .ghost()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     match mcp::revoke_access_key(&this.settings_store) {
                                         Ok(settings) => {
@@ -176,9 +174,8 @@ pub(super) fn keys_group(
                             .flex_row()
                             .gap_2()
                             .child(
-                                Button::new("mcp-copy-key")
+                                crate::ui::shared::kit_button("mcp-copy-key", crate::ui::shared::ButtonKind::Primary)
                                     .label(pick(lang, "复制密钥", "Copy key"))
-                                    .primary()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(key) = this.mcp_page.new_key.clone() {
                                             cx.write_to_clipboard(ClipboardItem::new_string(key));
@@ -191,9 +188,8 @@ pub(super) fn keys_group(
                                     })),
                             )
                             .child(
-                                Button::new("mcp-dismiss-key")
+                                crate::ui::shared::kit_button("mcp-dismiss-key", crate::ui::shared::ButtonKind::Ghost)
                                     .label(pick(lang, "完成", "Done"))
-                                    .ghost()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.mcp_page.clear_key_preview();
                                         cx.notify();
@@ -279,9 +275,8 @@ pub(super) fn key_row(view: &AppView, key: &KeyInfo, cx: &mut Context<AppView>) 
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    Button::new(format!("mcp-key-permissions-{id}"))
+                    crate::ui::shared::kit_button(format!("mcp-key-permissions-{id}"), crate::ui::shared::ButtonKind::Ghost)
                         .label(pick(lang, "权限", "Permissions"))
-                        .ghost()
                         .on_click(cx.listener({
                             let id = id.clone();
                             let capability_set = capability_set.clone();
@@ -295,13 +290,12 @@ pub(super) fn key_row(view: &AppView, key: &KeyInfo, cx: &mut Context<AppView>) 
                         })),
                 )
                 .child(
-                    Button::new(format!("mcp-key-toggle-{id}"))
+                    crate::ui::shared::kit_button(format!("mcp-key-toggle-{id}"), crate::ui::shared::ButtonKind::Ghost)
                         .label(if enabled {
                             pick(lang, "停用", "Disable")
                         } else {
                             pick(lang, "启用", "Enable")
                         })
-                        .ghost()
                         .on_click(cx.listener({
                             let id = id.clone();
                             move |this, _, _, cx| {
@@ -324,9 +318,8 @@ pub(super) fn key_row(view: &AppView, key: &KeyInfo, cx: &mut Context<AppView>) 
                         })),
                 )
                 .child(
-                    Button::new(format!("mcp-key-rotate-{id}"))
+                    crate::ui::shared::kit_button(format!("mcp-key-rotate-{id}"), crate::ui::shared::ButtonKind::Ghost)
                         .label(pick(lang, "轮换", "Rotate"))
-                        .ghost()
                         .on_click(cx.listener({
                             let id = id.clone();
                             move |this, _, window, cx| {
@@ -335,9 +328,8 @@ pub(super) fn key_row(view: &AppView, key: &KeyInfo, cx: &mut Context<AppView>) 
                         })),
                 )
                 .child(
-                    Button::new(format!("mcp-key-revoke-{id}"))
+                    crate::ui::shared::kit_button(format!("mcp-key-revoke-{id}"), crate::ui::shared::ButtonKind::Ghost)
                         .label(pick(lang, "撤销", "Revoke"))
-                        .ghost()
                         .on_click(cx.listener({
                             let id = id.clone();
                             move |this, _, window, cx| {

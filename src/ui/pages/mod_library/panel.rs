@@ -9,10 +9,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::*;
@@ -265,25 +264,19 @@ impl AppView {
                         let add_button: AnyElement = if !show_action {
                             div().into_any_element()
                         } else if joined {
-                            KitButton::new(("modlib-row-joined", index))
-                                .small()
-                                .ghost()
+                            kit_button(("modlib-row-joined", index), ButtonKind::Ghost)
                                 .disabled(true)
                                 .label(pick(lang, "✓ 已加入", "✓ Joined"))
                                 .into_any_element()
                         } else if cities && !is_plugin(&entry) {
                             mod_typography_label(pick(lang, "仅查看", "View only"), helper, &font, theme::MUTED(), false).into_any_element()
                         } else if read_only || saving {
-                            KitButton::new(("modlib-row-readonly", index))
-                                .small()
-                                .ghost()
+                            kit_button(("modlib-row-readonly", index), ButtonKind::Ghost)
                                 .disabled(true)
                                 .label(pick(lang, "＋ 加入", "＋ Add"))
                                 .into_any_element()
                         } else {
-                            KitButton::new(("modlib-row-add", index))
-                                .small()
-                                .secondary()
+                            kit_button(("modlib-row-add", index), ButtonKind::Secondary)
                                 .label(pick(lang, "＋ 加入", "＋ Add"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();

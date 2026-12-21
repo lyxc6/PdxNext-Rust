@@ -3,8 +3,7 @@
 use crate::ui::pages::*;
 use crate::dlc::{ownership};
 use crate::contracts::{DlcEntry};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _, Size};
+use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -86,11 +85,9 @@ pub(super) fn render_details(
         .when_some(ownership::entry_app_id(entry), |this, app_id| {
             let label = pick(lang, "Steam 商店", "Steam Store");
             this.child(
-                Button::new(format!("dlc-store-{}", entry.id))
+                crate::ui::shared::kit_button(format!("dlc-store-{}", entry.id), crate::ui::shared::ButtonKind::Ghost)
                     .label(label)
                     .tooltip(label)
-                    .with_size(Size::Small)
-                    .ghost()
                     .on_click(move |_, _, cx| {
                         cx.open_url(&format!("https://store.steampowered.com/app/{app_id}/"))
                     }),
@@ -104,11 +101,9 @@ pub(super) fn render_details(
                 pick(lang, "翻译简介", "Translate")
             };
             this.child(
-                Button::new(format!("dlc-translate-{}", entry.id))
+                crate::ui::shared::kit_button(format!("dlc-translate-{}", entry.id), crate::ui::shared::ButtonKind::Ghost)
                     .label(label)
                     .tooltip(label)
-                    .with_size(Size::Small)
-                    .ghost()
                     .disabled(translating)
                     .on_click(cx.listener({
                         let id = entry.id.clone();

@@ -2,9 +2,8 @@
 
 use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use crate::ui::pages::*;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input};
-use gpui_kit::component::{Disableable as _, Sizable as _, Size};
+use gpui_kit::component::Disableable as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 
@@ -186,11 +185,9 @@ pub(crate) fn render(
     } else {
         pick(lang, "授权未知", "Ownership unknown")
     };
-    let refresh = Button::new("dlc-refresh")
+    let refresh = crate::ui::shared::kit_button("dlc-refresh", crate::ui::shared::ButtonKind::Ghost)
         .label(refresh_label)
         .tooltip(refresh_label)
-        .with_size(Size::Small)
-        .ghost()
         .disabled(tools_busy)
         .on_click(cx.listener(|this, _, _, cx| this.refresh_dlc_page(cx)));
     let mut content = div().w_full().flex().flex_col().gap_4().pb_6()
@@ -379,26 +376,22 @@ pub(crate) fn render(
             .gap_2()
             .flex_wrap()
             .child(
-                Button::new("dlc-patch-apply")
+                crate::ui::shared::kit_button("dlc-patch-apply", crate::ui::shared::ButtonKind::Primary)
                     .label(if busy {
                         pick(lang, "处理中...", "Working...")
                     } else {
                         apply_label
                     })
                     .tooltip(apply_label)
-                    .with_size(Size::Small)
-                    .primary()
                     .disabled(!apply_enabled)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.confirm_apply_patch(window, cx);
                     })),
             )
             .child(
-                Button::new("dlc-patch-restore")
+                crate::ui::shared::kit_button("dlc-patch-restore", crate::ui::shared::ButtonKind::Danger)
                     .label(restore_label)
                     .tooltip(restore_label)
-                    .with_size(Size::Small)
-                    .danger()
                     .disabled(!restore_enabled)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.confirm_restore_patch(window, cx);
@@ -412,10 +405,8 @@ pub(crate) fn render(
                 .gap_2()
                 .flex_wrap()
                 .child(
-                    Button::new("dlc-patch-open-folder")
+                    crate::ui::shared::kit_button("dlc-patch-open-folder", crate::ui::shared::ButtonKind::Ghost)
                         .label(pick(lang, "打开安装目录", "Open install folder"))
-                        .with_size(Size::Small)
-                        .ghost()
                         .on_click(cx.listener(|this, _, _, cx| {
                             let Some(path) = this
                                 .dlc_page
@@ -441,10 +432,8 @@ pub(crate) fn render(
                         })),
                 )
                 .child(
-                    Button::new("dlc-patch-refresh")
+                    crate::ui::shared::kit_button("dlc-patch-refresh", crate::ui::shared::ButtonKind::Ghost)
                         .label(pick(lang, "重新检查", "Check again"))
-                        .with_size(Size::Small)
-                        .ghost()
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.dlc_page.patch_message = None;
@@ -459,11 +448,9 @@ pub(crate) fn render(
             .items_center()
             .gap_2()
             .child(
-                Button::new("dlc-patch-info")
+                crate::ui::shared::kit_button("dlc-patch-info", crate::ui::shared::ButtonKind::Ghost)
                     .label(patch_label)
                     .tooltip(patch_label)
-                    .with_size(Size::Small)
-                    .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.dlc_page.show_patch = !this.dlc_page.show_patch;
                         cx.notify();

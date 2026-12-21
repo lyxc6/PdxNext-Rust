@@ -94,9 +94,8 @@ pub(super) fn client_group(
                         .flex_row()
                         .gap_2()
                         .child(
-                            Button::new("mcp-copy-config")
+                            crate::ui::shared::kit_button("mcp-copy-config", crate::ui::shared::ButtonKind::Secondary)
                                 .label(pick(lang, "复制配置", "Copy configuration"))
-                                .secondary()
                                 .on_click(cx.listener({
                                     let template = template.clone();
                                     move |this, _, _, cx| {
@@ -136,13 +135,12 @@ pub(super) fn client_group(
             pick(lang, "客户端配置", "Client configuration"),
             layout,
             Some(
-                Button::new("mcp-config-disclosure")
+                crate::ui::shared::kit_button("mcp-config-disclosure", crate::ui::shared::ButtonKind::Ghost)
                     .label(if config_open {
                         pick(lang, "收起配置", "Hide configuration")
                     } else {
                         pick(lang, "展开配置", "Show configuration")
                     })
-                    .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.mcp_page.config_open = !this.mcp_page.config_open;
                         cx.notify();
@@ -184,9 +182,8 @@ pub(super) fn client_group(
                     "该客户端还没有可用密钥，模板暂按免密只读生成。先新建密钥再复制。",
                     "No usable key for this client yet, so the template stays keyless. Create a key first.",
                 ),
-                Button::new("mcp-client-new-key")
+                crate::ui::shared::kit_button("mcp-client-new-key", crate::ui::shared::ButtonKind::Secondary)
                     .label(pick(lang, "新建密钥", "New key"))
-                    .secondary()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.mcp_page.editor_open = true;
                         this.mcp_page.editing = None;
