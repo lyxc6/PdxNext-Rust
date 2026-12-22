@@ -38,7 +38,7 @@ function Get-Text {
     param([string]$Relative)
     $path = Join-Path $root $Relative
     Assert-CiTrue (Test-Path -LiteralPath $path -PathType Leaf) "Missing file: $Relative"
-    return [IO.File]::ReadAllText($path)
+    return ([IO.File]::ReadAllText($path) -replace "\r\n", "`n")
 }
 
 function Get-Section {

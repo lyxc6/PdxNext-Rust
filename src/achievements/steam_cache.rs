@@ -965,9 +965,22 @@ mod tests {
     fn missing_game_reports_missing_schema() {
         let mut installation = game("cities_skylines", Some(4_294_000_000));
         installation.app_id = Some(4_294_000_000);
-        assert_eq!(
-            read(&installation, "english").unwrap_err(),
+        let expected = if find_steam_root().is_some() {
             SteamCacheError::MissingSchema
+        } else {
+            SteamCacheError::NoSteam
+        };
+        assert_eq!(read(&installation, "english").unwrap_err(), expected);
+        let temp = std::env::temp_dir().join(format!(
+            "pdxnext-missing-schema-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp);
+        fs::create_dir_all(&temp).unwrap();
+        assert_eq!(
+            read_binary_schema(&temp, 4_294_000_000).err(),
+            Some(SteamCacheError::MissingSchema)
         );
+        let _ = fs::remove_dir_all(&temp);
     }
 }

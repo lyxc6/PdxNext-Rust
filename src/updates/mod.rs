@@ -614,10 +614,10 @@ mod tests {
     fn derives_safe_setup_filename_from_release_url() {
         assert_eq!(
             setup_file_name_from_url(
-                "https://github.com/lyxc6/PdxNext-Rust/releases/download/v0.1.1/PdxNext-Setup-0.1.1.exe",
+                "https://github.com/lyxc6/PdxNext-Rust/releases/download/v0.1.2/PdxNext-Setup-0.1.2.exe",
                 DEFAULT_SETUP_FILE_NAME
             ),
-            "PdxNext-Setup-0.1.1.exe"
+            "PdxNext-Setup-0.1.2.exe"
         );
         assert_eq!(
             setup_file_name_from_url(

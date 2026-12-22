@@ -6,7 +6,7 @@
 ; include file that defines AppVersion / RepoRoot / Payload / OutputDir.
 ;
 ; Direct compile:
-;   ISCC /DAppVersion=0.1.1 /DRepoRoot=../.. installer/inno/PdxNext.iss
+;   ISCC /DAppVersion=0.1.2 /DRepoRoot=../.. installer/inno/PdxNext.iss
 ;
 ; Privileges: the installer always runs as the invoking user. It never asks
 ; for administrator rights by default and keeps files, shortcuts and the
