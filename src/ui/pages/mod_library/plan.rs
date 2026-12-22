@@ -30,6 +30,9 @@ pub(crate) struct ModLibraryPageState {
     /// Cached derived flags for the current Mod inventory signature.
     pub(crate) derived: DerivedFlags,
     pub(crate) derived_sig: String,
+    pub(crate) derived_pending_sig: String,
+    /// Cached descriptor dependencies keyed by `mod_stable_key`.
+    pub(crate) dependencies: HashMap<String, Vec<String>>,
     /// The last playsets the page read from the local store; used for
     /// membership lookups while async annotations catch up.
     pub(crate) playsets: Vec<PlaySet>,
@@ -46,6 +49,8 @@ impl Default for ModLibraryPageState {
             last_sync_sig: String::new(),
             derived: DerivedFlags::default(),
             derived_sig: String::new(),
+            derived_pending_sig: String::new(),
+            dependencies: HashMap::new(),
             playsets: Vec::new(),
             context_key: String::new(),
             detail_closed: false,

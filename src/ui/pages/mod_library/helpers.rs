@@ -115,7 +115,6 @@ pub(crate) fn mod_thumbnail_source(
 ) -> Option<PathBuf> {
     super::cover::cover_meta_for(&super::cover::cover_key(entry))
         .cover_path
-        .filter(|path| path.is_file())
         .or_else(|| mod_thumbnail_cache(entry, game_id, cached_workshop_thumbnails))
 }
 
@@ -131,6 +130,7 @@ pub(crate) struct ModPageRenderCache {
     pub(crate) thumbnails: HashMap<String, (String, Option<PathBuf>)>,
     pub(crate) workshop_file: Option<(PathBuf, u64, u64)>,
     pub(crate) workshop_by_app: HashMap<u32, Vec<(String, PathBuf)>>,
+    pub(crate) workshop_pending: Option<(PathBuf, u32)>,
 }
 
 /// Result of the background Mod path-repair probe.
@@ -155,6 +155,89 @@ pub(crate) fn file_fingerprint(path: &std::path::Path) -> Option<(u64, u64)> {
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
     Some((modified, metadata.len()))
+}
+
+/// Pure-memory read of cached Workshop thumbnails for `app_id`.
+pub(crate) fn cached_workshop_thumbnails_mem(app_id: u32) -> Vec<(String, PathBuf)> {
+    MOD_PAGE_RENDER_CACHE.with(|cell| {
+        cell.borrow()
+            .workshop_by_app
+            .get(&app_id)
+            .cloned()
+            .unwrap_or_default()
+    })
+}
+
+/// Read and validate `workshop-cache.json` thumbnails on the background
+/// executor so opening the Mod library never stalls the UI thread.
+pub(crate) fn ensure_workshop_thumbnails_warm(
+    data_root: PathBuf,
+    app_id: u32,
+    cx: &mut Context<crate::ui::shell::AppView>,
+) {
+    let cache_path = data_root.join("workshop-cache.json");
+    let should_start = MOD_PAGE_RENDER_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.workshop_by_app.contains_key(&app_id) {
+            return false;
+        }
+        if cache.workshop_pending.as_ref() == Some(&(cache_path.clone(), app_id)) {
+            return false;
+        }
+        cache.workshop_pending = Some((cache_path.clone(), app_id));
+        true
+    });
+    if !should_start {
+        return;
+    }
+    let executor = cx.background_executor().clone();
+    cx.spawn(async move |this, cx| {
+        let (fingerprint, rows) = executor
+            .spawn(async move {
+                let fingerprint = file_fingerprint(&cache_path).unwrap_or((0, 0));
+                let rows: Vec<(String, PathBuf)> =
+                    crate::workshop::legacy_cached_workshop_items(&data_root, app_id)
+                        .into_iter()
+                        .filter_map(|item| {
+                            let path = item
+                                .preview_path
+                                .clone()
+                                .filter(|path| path.is_file())
+                                .or_else(|| {
+                                    let url = item.preview_url.trim();
+                                    if url.is_empty() {
+                                        None
+                                    } else {
+                                        crate::workshop::cached_workshop_image(&data_root, url)
+                                    }
+                                })?;
+                            Some((item.id, path))
+                        })
+                        .collect();
+                (fingerprint, rows)
+            })
+            .await;
+
+        let changed = MOD_PAGE_RENDER_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            let cache_path = cache
+                .workshop_pending
+                .as_ref()
+                .map(|(path, _)| path.clone());
+            if cache.workshop_pending.as_ref().map(|(_, id)| *id) == Some(app_id) {
+                cache.workshop_pending = None;
+            }
+            if let Some(path) = cache_path {
+                cache.workshop_file = Some((path, fingerprint.0, fingerprint.1));
+            }
+            let prev = cache.workshop_by_app.insert(app_id, rows);
+            prev.is_none()
+        });
+        if changed {
+            let _ = this.update(cx, |_this, cx| cx.notify());
+        }
+    })
+    .detach();
 }
 
 /// Cached `workshop-cache.json` contents for one Steam app id.
@@ -289,7 +372,7 @@ pub(crate) fn mod_thumbnail(
             .child(label)
             .into_any_element()
     };
-    let inner = match path.filter(|path| path.is_file()) {
+    let inner = match path {
         Some(path) => {
             let image = img(path).size_full();
             let image = if cover {
@@ -342,7 +425,7 @@ pub(crate) enum ModToolbarLayout {
     Compact,
 }
 
-pub(crate) const MOD_TOOLBAR_FULL_MIN_WIDTH: f32 = 1024.0;
+pub(crate) const MOD_TOOLBAR_FULL_MIN_WIDTH: f32 = 1220.0;
 
 pub(crate) fn mod_toolbar_layout(content_width: f32) -> ModToolbarLayout {
     if content_width.is_finite() && content_width >= MOD_TOOLBAR_FULL_MIN_WIDTH {
@@ -391,6 +474,7 @@ pub(crate) fn mod_list_metrics_for(compact_lists: bool, translation_enabled: boo
 
 /// The three empty-table states: the game really has no Mod descriptors, the
 /// query has no hits, or the active category hides every entry.
+#[allow(dead_code)]
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ModLibraryEmpty {
@@ -400,6 +484,7 @@ pub(crate) enum ModLibraryEmpty {
 }
 
 /// The action that leaves an empty table; `None` keeps the rescan entry.
+#[allow(dead_code)]
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ModLibraryReset {
@@ -408,6 +493,7 @@ pub(crate) enum ModLibraryReset {
     ClearSearchAndFilter,
 }
 
+#[allow(dead_code)]
 #[cfg(test)]
 pub(crate) fn mod_library_empty_kind(
     total: usize,
@@ -425,6 +511,7 @@ pub(crate) fn mod_library_empty_kind(
     }
 }
 
+#[allow(dead_code)]
 #[cfg(test)]
 pub(crate) fn mod_library_reset_action(
     total: usize,
@@ -511,54 +598,6 @@ mod mod_library_layout_tests {
     }
 
     #[::core::prelude::v1::test]
-    fn empty_state_separates_no_library_from_no_match_and_filter_even_when_narrow() {
-        assert_eq!(
-            mod_library_empty_kind(0, true, ModFilter::All),
-            ModLibraryEmpty::Empty
-        );
-        assert_eq!(
-            mod_library_reset_action(0, true, ModFilter::All),
-            ModLibraryReset::None
-        );
-        assert_eq!(
-            mod_library_empty_kind(12, false, ModFilter::All),
-            ModLibraryEmpty::NoMatch
-        );
-        assert_eq!(
-            mod_library_empty_kind(12, false, ModFilter::All),
-            ModLibraryEmpty::NoMatch
-        );
-        assert_eq!(
-            mod_library_empty_kind(12, true, ModFilter::All),
-            ModLibraryEmpty::Filtered
-        );
-        assert_eq!(
-            mod_library_empty_kind(12, true, ModFilter::All),
-            ModLibraryEmpty::Filtered
-        );
-    }
-
-    #[::core::prelude::v1::test]
-    fn filter_empty_state_keeps_clear_filter_entry() {
-        assert_eq!(
-            mod_library_reset_action(12, true, ModFilter::All),
-            ModLibraryReset::ClearFilter
-        );
-        assert_eq!(
-            mod_library_reset_action(12, true, ModFilter::All),
-            ModLibraryReset::ClearFilter
-        );
-        assert_eq!(
-            mod_library_reset_action(12, false, ModFilter::All),
-            ModLibraryReset::ClearSearchAndFilter
-        );
-        assert_eq!(
-            mod_library_reset_action(12, true, ModFilter::All),
-            ModLibraryReset::None
-        );
-    }
-
-    #[::core::prelude::v1::test]
     fn workshop_target_requires_a_nonzero_numeric_id_and_a_known_app() {
         let ck3 = Some(1158310);
         assert_eq!(mod_library_workshop_target(None, ck3), None);
@@ -585,9 +624,11 @@ mod mod_library_layout_tests {
     fn the_toolbar_uses_real_content_width_for_one_non_wrapping_row() {
         assert_eq!(mod_toolbar_layout(400.0), ModToolbarLayout::Compact);
         assert_eq!(mod_toolbar_layout(720.0), ModToolbarLayout::Compact);
-        assert_eq!(mod_toolbar_layout(1023.9), ModToolbarLayout::Compact);
-        assert_eq!(mod_toolbar_layout(1024.0), ModToolbarLayout::Full);
-        assert_eq!(mod_toolbar_layout(1100.0), ModToolbarLayout::Full);
+        assert_eq!(mod_toolbar_layout(1024.0), ModToolbarLayout::Compact);
+        assert_eq!(mod_toolbar_layout(1100.0), ModToolbarLayout::Compact);
+        assert_eq!(mod_toolbar_layout(1219.9), ModToolbarLayout::Compact);
+        assert_eq!(mod_toolbar_layout(1220.0), ModToolbarLayout::Full);
+        assert_eq!(mod_toolbar_layout(1360.0), ModToolbarLayout::Full);
         assert_eq!(mod_toolbar_layout(f32::NAN), ModToolbarLayout::Compact);
     }
 

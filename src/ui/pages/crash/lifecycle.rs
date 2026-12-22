@@ -168,7 +168,6 @@ impl AppView {
         let token = self.crash_page.analysis_token.wrapping_add(1);
         self.crash_page.analysis_token = token;
         self.crash_page.selected = Some(index);
-        self.crash_page.list_scroll.scroll_to_item(index);
         self.crash_page.analysis = None;
         self.crash_page.report = None;
         self.crash_page.preview = None;
@@ -211,7 +210,7 @@ impl AppView {
                             fresh
                         }
                     };
-                    let runtime = Some(crash_runtime(&game, &mods, &data_root));
+                    let runtime = Some(crash_runtime(&game, &mods, &data_root, store.clone()));
                     let markdown = crash::render_redacted_report(&game, &record, &analysis);
                     (analysis, CrashReport { markdown }, runtime)
                 })
@@ -268,13 +267,14 @@ fn crash_runtime(
     game: &crate::contracts::GameInstallation,
     mods: &[ModEntry],
     data_root: &Path,
+    store: Option<Store>,
 ) -> CrashRuntime {
     let mut runtime = CrashRuntime::default();
     if !game.capabilities.playsets {
         return runtime;
     }
     runtime.available = true;
-    let store = Store::open(data_root).ok();
+    let store = store.or_else(|| Store::open(data_root).ok());
     let documents = store.as_ref().map(|store| store.repos().documents);
     let service = match store.clone() {
         Some(store) => crate::playsets::PlaySetService::from_store(data_root, store),

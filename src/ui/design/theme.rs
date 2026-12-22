@@ -292,6 +292,7 @@ pub fn SELECTED() -> u32 { crate::ui::palette::effective().selected }
 // raw hex color literals (`UI-SPEC 0.2`).
 #[allow(non_snake_case)]
 pub const fn MODAL_BACKDROP() -> u32 { 0x0508_0DCC }
+#[allow(dead_code)]
 #[allow(non_snake_case)]
 pub const fn SCRIM_LIGHT() -> u32 { 0x0000_0033 }
 #[allow(non_snake_case)]

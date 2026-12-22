@@ -78,12 +78,15 @@ impl AppView {
                 div()
                     .w_full()
                     .py_2()
-                    .child(styled_text(
-                        locale("正在读取或保存主题…", "Loading or saving themes…"),
-                        TextKind::Small,
-                        theme::MUTED(),
-                        false,
-                    ))
+                    .child(
+                        styled_text(
+                            locale("正在读取或保存主题…", "Loading or saving themes…"),
+                            TextKind::Small,
+                            theme::MUTED(),
+                            false,
+                        )
+                        .id("settings-theme-busy"),
+                    )
                     .into_any_element(),
             );
         }
@@ -96,12 +99,15 @@ impl AppView {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(styled_text(
-                        error.clone(),
-                        TextKind::Small,
-                        theme::RED(),
-                        false,
-                    ))
+                    .child(
+                        styled_text(
+                            error.clone(),
+                            TextKind::Small,
+                            theme::RED(),
+                            false,
+                        )
+                        .id("settings-theme-error"),
+                    )
                     .child(action_button(
                         "theme-retry",
                         locale("重试", "Retry"),
@@ -246,21 +252,32 @@ impl AppView {
             .into_any_element()
     }
 
+    /// Colour control for the global accent colour.
+    pub(super) fn accent_color_control(&self) -> AnyElement {
+        ColorSelect::new(&self.settings_fields.accent_picker)
+            .w_full()
+            .accessibility_label(pick(self.lang, "强调色", "Accent color"))
+            .into_any_element()
+    }
+
     /// A small mock of the shell painted with the draft colours.
     pub(super) fn theme_preview(&self) -> AnyElement {
         let Some(theme) = &self.settings_fields.theme_draft else {
             return div()
                 .w_full()
-                .child(styled_text(
-                    pick(
-                        self.lang,
-                        "新建或选择一个主题后显示预览。",
-                        "Create or pick a theme to preview it.",
-                    ),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                ))
+                .child(
+                    styled_text(
+                        pick(
+                            self.lang,
+                            "新建或选择一个主题后显示预览。",
+                            "Create or pick a theme to preview it.",
+                        ),
+                        TextKind::Small,
+                        theme::MUTED(),
+                        false,
+                    )
+                    .id("settings-theme-preview-empty"),
+                )
                 .into_any_element();
         };
         let color = |token: ThemeToken| parse_theme_color(token.color(theme)).unwrap_or(0);
@@ -292,9 +309,10 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(Label::new("PdxNext").text_color(gpui::rgb(text)))
+                    .child(Label::new("PdxNext").id("settings-theme-preview-brand").text_color(gpui::rgb(text)))
                     .child(
                         Label::new(pick(self.lang, "常规", "General"))
+                            .id("settings-theme-preview-nav")
                             .text_color(gpui::rgb(muted)),
                     ),
             )
@@ -308,6 +326,7 @@ impl AppView {
                     .gap_2()
                     .child(
                         Label::new("Aa 中文 English 0123")
+                            .id("settings-theme-preview-sample")
                             .text_color(gpui::rgb(text)),
                     )
                     .child(
@@ -316,6 +335,7 @@ impl AppView {
                             "次要说明文字",
                             "Secondary text",
                         ))
+                        .id("settings-theme-preview-secondary")
                         .text_color(gpui::rgb(muted)),
                     )
                     .child(
@@ -335,6 +355,7 @@ impl AppView {
                                         "主操作",
                                         "Primary",
                                     ))
+                                    .id("settings-theme-preview-primary")
                                     .text_color(gpui::rgb(text))),
                             ),
                     )
@@ -364,13 +385,16 @@ impl AppView {
                 .flex_col()
                 .gap_1()
                 .py_2()
-                .child(styled_text(
-                    pick(lang, "对比度提醒", "Contrast check"),
-                    TextKind::Small,
-                    theme::TEXT(),
-                    true,
-                ))
-                .children(warnings.into_iter().map(move |warning| {
+                .child(
+                    styled_text(
+                        pick(lang, "对比度提醒", "Contrast check"),
+                        TextKind::Small,
+                        theme::TEXT(),
+                        true,
+                    )
+                    .id("settings-theme-warnings-title"),
+                )
+                .children(warnings.into_iter().enumerate().map(move |(index, warning)| {
                     styled_text(
                         format!(
                             "{} · {:.1}:1 < {:.1}:1",
@@ -382,6 +406,7 @@ impl AppView {
                         theme::RED(),
                         false,
                     )
+                    .id(format!("settings-theme-warning-{index}"))
                 }))
                 .into_any_element(),
         )

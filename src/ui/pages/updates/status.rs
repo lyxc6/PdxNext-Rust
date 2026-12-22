@@ -130,7 +130,10 @@ pub(super) fn progress_row(lang: Lang, phase: Phase, received: u64, total: Optio
                     })
                     .w_full(),
             )
-            .child(styled_text(detail, TextKind::Tiny, theme::MUTED(), false))
+            .child(
+                styled_text(detail, TextKind::Tiny, theme::MUTED(), false)
+                    .id("updates-progress-detail"),
+            )
             .into_any_element(),
     )
 }

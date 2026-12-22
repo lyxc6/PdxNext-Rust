@@ -367,9 +367,9 @@ pub(crate) fn render(
         icon_prewarm,
         refresh_policy,
         refresh_minutes,
-        // Below 1040 DIP the secondary controls collapse into the submenu
+        // Below 1220 DIP the secondary controls collapse into the submenu
         // dropdown so the search field and state filter stay on one line.
-        tight: narrow || (viewport_width > 0.0 && viewport_width < 1040.0),
+        tight: narrow || (viewport_width > 0.0 && viewport_width < 1220.0),
         lang,
     };
 
@@ -399,17 +399,9 @@ pub(crate) fn render(
         );
     }
 
-    // Fill the real window height so seven 88 DIP rows are visible on the
-    // first screen at 1924x1210 @150%. The header and the column header stay
-    // fixed; only this list scrolls, so there is no nested scroll hiding rows.
-    let viewport_height = app.home_news.viewport_height;
-    let list_height = if viewport_height > 0.0 {
-        (viewport_height - 210.0).clamp(160.0, 1600.0)
-    } else if narrow {
-        420.0
-    } else {
-        720.0
-    };
+    // The page fills the real viewport height via flex_1().min_h_0(); only
+    // the inner list or wall scrolls, so there is no fixed subtraction cutting
+    // off the bottom of the screen.
     let body: AnyElement = if let Some(message) = error {
         let header = achievement_header(app, window, cx, &header_data, metrics.height);
         div()
@@ -537,9 +529,10 @@ pub(crate) fn render(
                 .id("achievements-wall-panel")
                 .track_focus(&app.achievement_list_focus)
                 .w_full()
-                .h(px(list_height))
-                .overflow_y_scroll()
-                .track_scroll(&wall_scroll)
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
                 .on_key_down({
                     let row_ids = row_ids.clone();
                     cx.listener(move |this, event: &KeyDownEvent, _, cx| {
@@ -549,20 +542,30 @@ pub(crate) fn render(
                 .child(header)
                 .child(
                     div()
+                        .id("achievements-wall-scroll")
                         .w_full()
-                        .flex()
-                        .flex_wrap()
-                        .gap_3()
-                        .p_1()
-                        .children(wall_rows.into_iter().map(|index| {
-                            let Some(entry) = entries.get(index).cloned() else {
-                                return div().into_any_element();
-                            };
-                            let masked = achievement_masked(&entry, &revealed);
-                            let selected =
-                                selected_for_wall.as_deref() == Some(entry.api_name.as_str());
-                            wall_tile(entry, index, selected, masked, lang, &icons, cx)
-                        })),
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&wall_scroll)
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_wrap()
+                                .gap_3()
+                                .p_1()
+                                .pb_4()
+                                .children(wall_rows.into_iter().map(|index| {
+                                    let Some(entry) = entries.get(index).cloned() else {
+                                        return div().into_any_element();
+                                    };
+                                    let masked = achievement_masked(&entry, &revealed);
+                                    let selected = selected_for_wall.as_deref()
+                                        == Some(entry.api_name.as_str());
+                                    wall_tile(entry, index, selected, masked, lang, &icons, cx)
+                                })),
+                        ),
                 )
                 .into_any_element()
         }
@@ -578,6 +581,8 @@ pub(crate) fn render(
             .id("achievements-list-panel")
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .track_focus(&app.achievement_list_focus)
             .w_full()
             .on_key_down({
@@ -596,7 +601,7 @@ pub(crate) fn render(
             .child(achievement_header(app, window, cx, &header_data, metrics.height))
             .child(achievement_column_header(lang, &metrics))
             .child(
-                div().w_full().h(px(list_height)).child({
+                div().w_full().flex_1().min_h_0().child({
                     // The row delegate outlives this scope, so it gets its own
                     // copy of the icon map; the detail panel below still uses
                     // the original.

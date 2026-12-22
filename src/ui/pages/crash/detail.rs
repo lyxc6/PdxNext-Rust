@@ -36,10 +36,11 @@ impl AppView {
         &self,
         report: &RecordAnalysis,
         record: &CrashRecord,
+        show_files: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match self.crash_page.panel {
-            CrashPanel::Results => self.crash_results(report, record, cx),
+            CrashPanel::Results => self.crash_results(report, record, show_files, cx),
             CrashPanel::Mods => self.crash_mods(report, cx),
             CrashPanel::Runtime => self.crash_runtime_panel(report, record, cx),
             CrashPanel::Troubleshooting => self.crash_troubleshooting(report, cx),
@@ -51,11 +52,17 @@ impl AppView {
         &self,
         report: &RecordAnalysis,
         record: &CrashRecord,
+        show_files: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.lang;
         let mut panel = div().w_full().flex().flex_col().gap_3();
-        panel = panel.child(self.crash_scope(report, lang));
+        if report.scope.files_truncated > 0
+            || report.truncated_logs > 0
+            || report.scope.findings_truncated
+        {
+            panel = panel.child(self.crash_scope(report, lang));
+        }
         let items: Vec<&RecordEvidence> = report.evidence.iter().collect();
         if items.is_empty() {
             panel = panel.child(card().child(muted(pick(
@@ -65,6 +72,7 @@ impl AppView {
             ))));
         } else {
             let mut list = div().w_full().flex().flex_col().gap_2();
+            let mut evidence_index = 0usize;
             for group in group_evidence(&items) {
                 let folded = group.items.len() > FOLD_LIMIT;
                 let expanded = folded && self.crash_page.expanded_evidence.contains(&group.key);
@@ -74,7 +82,8 @@ impl AppView {
                     group.items.iter().collect()
                 };
                 for item in shown {
-                    list = list.child(self.crash_evidence_card(item, cx));
+                    list = list.child(self.crash_evidence_card(item, "crash-evidence", evidence_index, cx));
+                    evidence_index += 1;
                 }
                 if folded {
                     let key = group.key.clone();
@@ -82,6 +91,7 @@ impl AppView {
                     let _already_hidden = self.crash_page.expanded_evidence.contains(&key);
                     list = list.child(
                         div()
+                            .id(format!("crash-fold-row:{}", group.key))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -113,9 +123,10 @@ impl AppView {
         }
         if !report.advisories.is_empty() {
             let mut notices = div().w_full().flex().flex_col().gap_2();
-            for notice in &report.advisories {
+            for (index, notice) in report.advisories.iter().enumerate() {
                 notices = notices.child(
                     card()
+                        .id(("crash-advisory", index))
                         .gap_2()
                         .child(
                             div()
@@ -156,13 +167,13 @@ impl AppView {
         }
         if !report.supplements.is_empty() {
             let mut supplements = div().w_full().flex().flex_col().gap_2();
-            for supplement in &report.supplements {
+            for (index, supplement) in report.supplements.iter().enumerate() {
                 let mut lines = div().w_full().flex().flex_col().gap_1().min_w_0();
-                for line in &supplement.evidence {
+                for (line_index, line) in supplement.evidence.iter().enumerate() {
                     let full = line.clone();
                     lines = lines.child(
                         div()
-                            .id(format!("crash-supplement-line:{}:{}", supplement.dedupe_key, full))
+                            .id(format!("crash-supplement-line:{}:{line_index}", supplement.dedupe_key))
                             .min_w_0()
                             .w_full()
                             .tooltip(move |window, cx| {
@@ -178,6 +189,7 @@ impl AppView {
                 }
                 supplements = supplements.child(
                     card()
+                        .id(("crash-supplement", index))
                         .gap_2()
                         .child(
                             div()
@@ -218,8 +230,8 @@ impl AppView {
         }
         if !report.historical_evidence.is_empty() {
             let mut rows = div().w_full().flex().flex_col().gap_1();
-            for item in &report.historical_evidence {
-                rows = rows.child(self.crash_evidence_card(item, cx));
+            for (index, item) in report.historical_evidence.iter().enumerate() {
+                rows = rows.child(self.crash_evidence_card(item, "crash-history", index, cx));
             }
             panel = panel
                 .child(self.crash_group_title(
@@ -230,26 +242,29 @@ impl AppView {
         }
         if !report.unreadable.is_empty() {
             let mut rows = div().w_full().flex().flex_col().gap_1();
-            for (path, error) in &report.unreadable {
-                rows = rows.child(styled_text(
-                    format!(
-                        "{} · {} · {error}",
-                        pick(lang, "读取失败", "Read failed"),
-                        path.to_string_lossy().replace('\\', "/")
-                    ),
-                    TextKind::Small,
-                    theme::RED(),
-                    false,
-                ));
+            for (index, (path, error)) in report.unreadable.iter().enumerate() {
+                rows = rows.child(
+                    div().id(("crash-unreadable", index)).child(styled_text(
+                        format!(
+                            "{} · {} · {error}",
+                            pick(lang, "读取失败", "Read failed"),
+                            path.to_string_lossy().replace('\\', "/")
+                        ),
+                        TextKind::Small,
+                        theme::RED(),
+                        false,
+                    )),
+                );
             }
             panel = panel.child(rows);
         }
-        if !record.logs.is_empty() {
+        if show_files && !record.logs.is_empty() {
             panel = panel.child(self.crash_files(record, cx));
         }
         panel.into_any_element()
     }
 
+    #[track_caller]
     fn crash_group_title(&self, title: &'static str, count: usize) -> AnyElement {
         div()
             .w_full()
@@ -310,7 +325,13 @@ impl AppView {
             .into_any_element()
     }
 
-    fn crash_evidence_card(&self, item: &RecordEvidence, cx: &mut Context<Self>) -> AnyElement {
+    fn crash_evidence_card(
+        &self,
+        item: &RecordEvidence,
+        scope: &'static str,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.lang;
         let path = item.path.clone();
         let location = evidence_location(item);
@@ -321,7 +342,7 @@ impl AppView {
             item.summary.clone()
         };
         let mut positions = div().w_full().flex().flex_col().gap_1().min_w_0();
-        for reference in &item.files {
+        for (ref_index, reference) in item.files.iter().enumerate() {
             let text = if reference.line > 0 {
                 format!("{}:{}", reference.path.to_string_lossy().replace('\\', "/"), reference.line)
             } else {
@@ -332,7 +353,7 @@ impl AppView {
                 div()
                     .min_w_0()
                     .w_full()
-                    .id(format!("crash-evidence-path:{text}"))
+                    .id(format!("crash-evidence-path:{ref_index}:{text}"))
                     .child(
                         mono_muted(ellipsize(&text, PATH_CHARS))
                             .min_w_0()
@@ -375,6 +396,7 @@ impl AppView {
             ));
         }
         let mut card = card()
+            .id((scope, index))
             .w_full()
             .gap_2()
             .child(
@@ -535,9 +557,10 @@ impl AppView {
                     })
                     .when_some(facts.diff.as_ref(), |card, diff| {
                         let mut lines = div().w_full().flex().flex_col().gap_1();
-                        for entry in diff.needs_attention().take(12) {
+                        for (index, entry) in diff.needs_attention().take(12).enumerate() {
                             lines = lines.child(
                                 div()
+                                    .id(("crash-diff-entry", index))
                                     .flex()
                                     .flex_row()
                                     .flex_wrap()
@@ -589,8 +612,8 @@ impl AppView {
                 pick(lang, "数据库覆盖冲突", "Database override conflicts"),
                 conflicts.len(),
             ));
-            for item in conflicts {
-                panel = panel.child(self.crash_evidence_card(item, cx));
+            for (index, item) in conflicts.into_iter().enumerate() {
+                panel = panel.child(self.crash_evidence_card(item, "crash-conflict", index, cx));
             }
             panel = panel.child(tiny(pick(
                 lang,
@@ -636,9 +659,10 @@ impl AppView {
                 .w_full()
                 .gap_2()
                 .child(section_label(lang, "启动与本机加载文件", "Launch and local load file"))
-                .children(runtime_facts(runtime, lang).into_iter().map(|fact| {
+                .children(runtime_facts(runtime, lang).into_iter().enumerate().map(|(index, fact)| {
                     let tone = fact.tone.colors().1;
                     div()
+                        .id(("crash-runtime-fact", index))
                         .w_full()
                         .flex()
                         .flex_row()
@@ -720,8 +744,9 @@ impl AppView {
                 })
                 .when(!history.is_empty(), |card| {
                     let mut rows = div().w_full().flex().flex_col().gap_2();
-                    for run in history.iter().take(8) {
+                    for (index, run) in history.iter().take(8).enumerate() {
                         let mut line = div()
+                            .id(("crash-run-history", index))
                             .w_full()
                             .flex()
                             .flex_col()
@@ -749,11 +774,15 @@ impl AppView {
                                         pick(lang, "个 Mod", "mods")
                                     ))),
                             );
-                        for warning in run.warnings.iter().take(2) {
-                            line = line.child(tiny(format!(
-                                "{} · {warning}",
-                                pick(lang, "采集缺口", "Capture gap")
-                            )));
+                        for (warning_index, warning) in run.warnings.iter().take(2).enumerate() {
+                            line = line.child(
+                                div()
+                                    .id(("crash-run-warning", warning_index))
+                                    .child(tiny(format!(
+                                        "{} · {warning}",
+                                        pick(lang, "采集缺口", "Capture gap")
+                                    ))),
+                            );
                         }
                         rows = rows.child(line);
                     }
@@ -804,7 +833,7 @@ impl AppView {
                     cx.listener(|this, _, window, cx| this.goto(Route::Playsets, window, cx)),
                 )));
             } else {
-                for session in sessions {
+                for (index, session) in sessions.iter().enumerate() {
                     let plan = crate::crash::troubleshoot::plan_action(session).ok();
                     let plan_text = match plan {
                         Some(crate::crash::troubleshoot::PlanAction::Trial(trial)) => format!(
@@ -836,6 +865,7 @@ impl AppView {
                         }
                     };
                     let mut card = card()
+                        .id(("crash-session", index))
                         .w_full()
                         .gap_2()
                         .child(
@@ -894,11 +924,15 @@ impl AppView {
                     }
                     if !session.warnings.is_empty() {
                         let mut warnings = div().w_full().flex().flex_col().gap_1();
-                        for warning in session.warnings.iter().take(3) {
-                            warnings = warnings.child(tiny(format!(
-                                "{} · {warning}",
-                                pick(lang, "依赖告警", "Dependency warning")
-                            )));
+                        for (warning_index, warning) in session.warnings.iter().take(3).enumerate() {
+                            warnings = warnings.child(
+                                div()
+                                    .id(("crash-session-warning", warning_index))
+                                    .child(tiny(format!(
+                                        "{} · {warning}",
+                                        pick(lang, "依赖告警", "Dependency warning")
+                                    ))),
+                            );
                         }
                         card = card.child(warnings);
                     }

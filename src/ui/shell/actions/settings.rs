@@ -3,6 +3,22 @@ use super::super::prelude::*;
 
 impl AppView {
 
+    /// Resolve the global accent colour from the active game or the user's
+    /// custom colour and push it into the runtime palette. Returns whether the
+    /// palette changed.
+    pub(crate) fn sync_global_accent(&self) -> bool {
+        let game_id = self
+            .active_game_id
+            .as_deref()
+            .or(self.settings.selected_game_id.as_deref());
+        let accent = crate::ui::palette::resolve_accent_override(
+            &self.settings,
+            game_id,
+            crate::ui::palette::appearance(),
+        );
+        crate::ui::palette::set_accent_override(accent)
+    }
+
     pub(crate) fn persist_settings(
         &mut self,
         mutator: impl FnOnce(&mut AppSettings),

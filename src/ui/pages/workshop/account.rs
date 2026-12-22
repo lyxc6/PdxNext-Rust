@@ -2,7 +2,6 @@ use super::super::*;
 use super::state::*;
 use super::service::requires_steam_host;
 use std::sync::atomic::Ordering;
-use crate::workshop::subscription;
 impl AppView {
     pub(super) fn workshop_subscription(&mut self, subscribe: Option<bool>, cx: &mut Context<Self>) {
         if !requires_steam_host(subscribe) {
@@ -15,39 +14,36 @@ impl AppView {
         let Some((game, app_id)) = self.workshop_game() else {
             return;
         };
-        let ui = &mut self.workshop_ui;
-        let Some(detail) = ui.detail.as_mut() else {
-            return;
+        let (id, tracked_item) = {
+            let ui = &mut self.workshop_ui;
+            let Some(detail) = ui.detail.as_mut() else {
+                return;
+            };
+            let Ok(id) = detail.item.id.parse::<u64>() else {
+                return;
+            };
+            let operation = AccountOperation::from_intent(subscribe);
+            if ui.account_ops.contains_key(&(app_id, id)) {
+                return;
+            }
+            ui.account_ops.insert((app_id, id), operation);
+            detail.account_error = None;
+            let item = detail
+                .online
+                .as_ref()
+                .map(|o| o.value.item.clone())
+                .unwrap_or_else(|| detail.item.clone());
+            (id, item)
         };
-        let Ok(id) = detail.item.id.parse::<u64>() else {
-            return;
-        };
-        let operation = AccountOperation::from_intent(subscribe);
-        if ui.account_ops.contains_key(&(app_id, id)) {
-            return;
-        }
-        ui.account_ops.insert((app_id, id), operation);
-        detail.account_error = None;
-        let epoch = ui.detail_epoch.load(Ordering::Relaxed);
-        let cache = self.data_root.join("workshop-cache");
-        cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let result = if change {
-                        subscription::subscribe(app_id, id)
-                    } else {
-                        subscription::unsubscribe(app_id, id)
-                    };
-                    if let Ok(state) = &result {
-                        subscription::remember_state(&cache, app_id, id, *state);
-                    }
-                    result
-                })
-                .await;
-            let _ = view.update(cx, |this, cx| {
+        let epoch = self.workshop_ui.detail_epoch.load(Ordering::Relaxed);
+        let game_id = game.id.clone();
+        self.execute_workshop_subscription_change(
+            app_id,
+            id,
+            change,
+            move |this, result, cx| {
                 this.workshop_ui.account_ops.remove(&(app_id, id));
-                if !this.is_current_workshop(&game.id, app_id) {
+                if !this.is_current_workshop(&game_id, app_id) {
                     return;
                 }
                 match &result {
@@ -74,19 +70,32 @@ impl AppView {
                         }
                     }
                 }
-                if subscribe.is_some() && result.is_ok() {
-                    this.start_load_active(cx);
-                    let page = this
-                        .workshop_ui
-                        .request
-                        .as_ref()
-                        .map_or(1, |request| request.page);
-                    this.load_workshop_page(page, false, true, cx);
+                if subscribe.is_some() {
+                    if let Ok(state) = &result {
+                        if change {
+                            this.track_workshop_download(
+                                game_id.clone(),
+                                &tracked_item,
+                                *state,
+                                None,
+                                cx,
+                            );
+                        } else {
+                            this.untrack_workshop_download(app_id, id);
+                        }
+                        this.start_load_active(cx);
+                        let page = this
+                            .workshop_ui
+                            .request
+                            .as_ref()
+                            .map_or(1, |request| request.page);
+                        this.load_workshop_page(page, false, true, cx);
+                    }
                 }
                 cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
         cx.notify();
     }
 

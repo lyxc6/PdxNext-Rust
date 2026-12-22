@@ -12,7 +12,6 @@ use crate::ui::shared::*;
 use crate::ui::shell::{AppView, LoadState};
 use crate::ui::theme;
 
-use super::super::shared_page::*;
 use super::cover::LIBRARY_POSTER_RATIO;
 use super::detail::{library_detail_panel, LIBRARY_DETAIL_WIDTH};
 use super::grid::LibraryGridContext;

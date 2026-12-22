@@ -428,6 +428,7 @@ impl AppView {
 
             let kv_row = |label: &'static str, value: String, value_color: u32, use_mono: bool| {
                 div()
+                    .id(format!("playset-sheet-kv-{label}"))
                     .w_full()
                     .flex()
                     .flex_row()
@@ -598,9 +599,10 @@ impl AppView {
                         true,
                     ),
                 );
-                for (dep_name, dep_missing) in deps {
+                for (dep_index, (dep_name, dep_missing)) in deps.into_iter().enumerate() {
                     deps_section = deps_section.child(
                         div()
+                            .id(("playset-sheet-dep", dep_index))
                             .w_full()
                             .flex()
                             .flex_row()

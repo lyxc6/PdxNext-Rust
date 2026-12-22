@@ -125,6 +125,7 @@ pub(crate) struct StudioUi {
     pub(crate) description_input: Entity<TextareaState>,
     pub(crate) youtube_input: Entity<InputState>,
     pub(crate) workshop_id_input: Entity<InputState>,
+    #[allow(dead_code)]
     pub(crate) draft_scroll: UniformListScrollHandle,
     pub(super) feedback_motion: MotionSlot,
     pub(super) feedback_motion_key: u64,
@@ -170,7 +171,7 @@ impl StudioUi {
             studio_visibility: "public".to_string(),
             new_folder_input: studio_input(window, cx, "my_mod", ""),
             new_name_input: studio_input(window, cx, "", ""),
-            draft_search_input: studio_input(window, cx, "", ""),
+            draft_search_input: studio_input(window, cx, "搜索草稿", ""),
             custom_tag_input: studio_input(window, cx, "", ""),
             new_folder_edited: false,
             syncing_folder: false,

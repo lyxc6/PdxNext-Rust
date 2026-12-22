@@ -31,7 +31,7 @@ pub use crate::ui::motion::MotionResolution;
 pub use preferences::{
     apply_always_on_top, clear_workshop_cache, expired_workshop_images, parse_launch_arguments,
     resolve_executable, validate_background_image, validate_backup_directory, validate_proxy,
-    BackgroundFit, ModBackupMissingAction, ModBackupPreferences,
+    BackgroundFit, ModBackupMissingAction, ModBackupPreferences, WorkshopHostMode,
 };
 pub use translation::{
     parse_translation, test_translation, valid_translation_base, OpenAiTranslator,
@@ -69,6 +69,9 @@ fn default_update_manifest() -> String {
 fn default_true() -> bool {
     true
 }
+fn default_workshop_host_mode() -> String {
+    WorkshopHostMode::ShortLived.key().to_string()
+}
 fn default_ui_density() -> String {
     "standard".to_string()
 }
@@ -91,6 +94,14 @@ fn default_ui_motion() -> String {
 fn default_ui_appearance() -> String {
     "system".to_string()
 }
+fn default_accent_mode() -> String {
+    "follow_game".to_string()
+}
+fn normalize_accent_color(value: &str) -> String {
+    crate::ui::palette::parse_hex_color(value)
+        .map(|color| format!("#{color:06x}"))
+        .unwrap_or_else(|| "#e9b44c".to_string())
+}
 
 /// Everything persisted under `<data_root>/settings.json`.
 ///
@@ -102,6 +113,8 @@ pub struct AppSettings {
     pub language: String,
     pub theme: String,
     pub accent_color: String,
+    /// Accent colour source: `follow_game` (default) or `custom`.
+    pub accent_mode: String,
     pub background_mode: String,
     pub background_image: Option<PathBuf>,
     /// Directory for Mod Studio backups; `None` uses the app default.
@@ -164,6 +177,9 @@ pub struct AppSettings {
     pub ui_appearance: String,
     /// Performance and rendering profile shared with the shell and Store.
     pub performance: PerformanceSettings,
+    /// Steam Workshop host mode: `short_lived` (default) or `persistent`.
+    #[serde(default = "default_workshop_host_mode")]
+    pub workshop_host_mode: String,
 }
 
 impl Default for AppSettings {
@@ -172,6 +188,7 @@ impl Default for AppSettings {
             language: default_language(),
             theme: default_theme(),
             accent_color: "#e9b44c".to_string(),
+            accent_mode: default_accent_mode(),
             background_mode: default_background_mode(),
             background_image: None,
             mod_backup_dir: None,
@@ -215,6 +232,7 @@ impl Default for AppSettings {
             ui_motion: default_ui_motion(),
             ui_appearance: default_ui_appearance(),
             performance: PerformanceSettings::default(),
+            workshop_host_mode: default_workshop_host_mode(),
         }
     }
 }
@@ -240,6 +258,10 @@ impl AppSettings {
     }
 
     pub fn normalized(mut self) -> Self {
+        if !matches!(self.accent_mode.as_str(), "follow_game" | "custom") {
+            self.accent_mode = default_accent_mode();
+        }
+        self.accent_color = normalize_accent_color(&self.accent_color);
         if !matches!(self.proxy_mode.as_str(), "direct" | "system" | "manual") {
             self.proxy_mode = "direct".to_string();
         }
@@ -276,6 +298,9 @@ impl AppSettings {
         if !matches!(self.mod_backup_missing.as_str(), "prompt" | "restore") {
             self.mod_backup_missing = "prompt".to_string();
         }
+        self.workshop_host_mode = WorkshopHostMode::parse(&self.workshop_host_mode)
+            .key()
+            .to_string();
         self.thumbnail_cache_days = self.thumbnail_cache_days.clamp(1, 3650);
         self.max_log_bytes = self.max_log_bytes.clamp(64 * 1024, 256 * 1024 * 1024);
         self.proxy_url = self.proxy_url.trim().trim_matches('"').to_string();
@@ -623,5 +648,27 @@ mod tests {
         assert!(!redacted.proxy_url.contains("secret"));
         assert!(redacted.proxy_summary().contains("***"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalizes_accent_mode_and_color() {
+        let mut settings = AppSettings::default();
+        assert_eq!(settings.accent_mode, "follow_game");
+        assert_eq!(settings.accent_color, "#e9b44c");
+
+        settings.accent_mode = "unsupported".into();
+        settings.accent_color = "not-a-colour".into();
+        let normalized = settings.normalized();
+        assert_eq!(normalized.accent_mode, "follow_game");
+        assert_eq!(normalized.accent_color, "#e9b44c");
+
+        let custom = AppSettings {
+            accent_mode: "custom".into(),
+            accent_color: " #ABC ".into(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(custom.accent_mode, "custom");
+        assert_eq!(custom.accent_color, "#aabbcc");
     }
 }

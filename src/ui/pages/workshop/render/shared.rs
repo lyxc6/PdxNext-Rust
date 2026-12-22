@@ -43,7 +43,10 @@ pub(super) fn page_controls(
         button("previous", pick(lang, "上一页", "Previous"), prev),
         div()
             .flex_shrink_0()
-            .child(styled_text(caption, TextKind::Tiny, theme::MUTED(), false))
+            .child(
+                styled_text(caption, TextKind::Tiny, theme::MUTED(), false)
+                    .id(format!("{id}-caption")),
+            )
             .into_any_element(),
         button("next", pick(lang, "下一页", "Next"), next),
     ]
@@ -51,6 +54,8 @@ pub(super) fn page_controls(
 
 pub(super) fn workshop_tile(
     item: &WorkshopItem,
+    translated_title: Option<&str>,
+    reserve_translation_line: bool,
     path: Option<&PathBuf>,
     backdrop: Option<&PathBuf>,
     cover_loading: bool,
@@ -63,6 +68,19 @@ pub(super) fn workshop_tile(
     let typography = theme::typography();
     let selected = item.clone();
     let title = item_title(item);
+    let translated = translated_title
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != title.trim());
+    let accessibility_title = match translated {
+        Some(translated) => format!("{title} ({translated})"),
+        None => title.clone(),
+    };
+    let text_height = gallery_text_height(&typography)
+        + if reserve_translation_line {
+            super::browse::gallery_translation_line_height(&typography)
+        } else {
+            0.0
+        };
     let author = item.creator.trim();
     let author = (!author.is_empty() && !author.bytes().all(|value| value.is_ascii_digit()))
         .then(|| author.to_owned());
@@ -82,11 +100,10 @@ pub(super) fn workshop_tile(
         .tab_stop(true)
         .p_0()
         .w_full()
-        .h(px(cover_height + gallery_text_height(&typography)))
+        .h(px(cover_height + text_height))
         .rounded_md()
         .accessibility_id(format!("workshop.row.{}", item.id))
-        .accessibility_label(title.clone())
-        .tooltip(title.clone())
+        .accessibility_label(accessibility_title)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.show_workshop_item(selected.clone(), scope == Scope::Collections, false, cx);
         }))
@@ -116,6 +133,16 @@ pub(super) fn workshop_tile(
                                 .font_semibold()
                                 .child(title),
                         )
+                        .when_some(translated, |this, translated| {
+                            this.child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(typography.helper()))
+                                    .text_color(rgb(theme::MUTED()))
+                                    .child(translated.to_string()),
+                            )
+                        })
                         .child(
                             div()
                                 .w_full()
@@ -316,6 +343,7 @@ pub(super) fn cover_frame_with_backdrop(
 
 pub(super) fn workshop_list_row(
     item: &WorkshopItem,
+    translated_title: Option<&str>,
     path: Option<&PathBuf>,
     backdrop: Option<&PathBuf>,
     cover_loading: bool,
@@ -324,7 +352,14 @@ pub(super) fn workshop_list_row(
     lang: Lang,
     cx: &mut Context<AppView>,
 ) -> Button {
-    let title = item_title(item);
+    let original_title = item_title(item);
+    let translated = translated_title
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != original_title.trim());
+    let title = match translated {
+        Some(translated) => format!("{original_title} · {translated}"),
+        None => original_title,
+    };
     let meta = workshop_state_label(state, item, lang)
         .map(str::to_owned)
         .or_else(|| {
@@ -506,4 +541,111 @@ pub(super) fn related_workshop_item(app_id: u32, row: &RelatedItem) -> WorkshopI
         update_available: false,
         dependency_ids: Vec::new(),
     }
+}
+
+pub(super) fn persona_status_label(
+    status: crate::workshop::online::PersonaStatus,
+    lang: Lang,
+) -> Option<&'static str> {
+    use crate::workshop::online::PersonaStatus;
+    match status {
+        PersonaStatus::InGame => Some(pick(lang, "游戏中", "In-Game")),
+        PersonaStatus::Online => Some(pick(lang, "在线", "Online")),
+        PersonaStatus::Offline => Some(pick(lang, "离线", "Offline")),
+        PersonaStatus::Unknown => None,
+    }
+}
+
+pub(super) fn persona_status_color(status: crate::workshop::online::PersonaStatus) -> u32 {
+    use crate::workshop::online::PersonaStatus;
+    match status {
+        PersonaStatus::InGame => theme::GREEN(),
+        PersonaStatus::Online => theme::BLUE(),
+        PersonaStatus::Offline | PersonaStatus::Unknown => theme::MUTED(),
+    }
+}
+
+pub(super) fn persona_avatar(
+    path: Option<std::path::PathBuf>,
+    frame_path: Option<std::path::PathBuf>,
+    status: crate::workshop::online::PersonaStatus,
+    size: f32,
+) -> AnyElement {
+    use crate::workshop::online::PersonaStatus;
+    let border_color = match status {
+        PersonaStatus::InGame => theme::GREEN(),
+        PersonaStatus::Online => theme::BLUE(),
+        PersonaStatus::Offline | PersonaStatus::Unknown => theme::BORDER_SOFT(),
+    };
+    let dot_visible = !matches!(status, PersonaStatus::Unknown);
+    // Steam scales profile_avatar_frame to 1.22x centered over the square avatar.
+    let frame_size = size * 1.22;
+    let frame_offset = (frame_size - size) * 0.5;
+    div()
+        .relative()
+        .w(px(size))
+        .h(px(size))
+        .flex_shrink_0()
+        .child(
+            div()
+                .size_full()
+                .rounded_sm()
+                .overflow_hidden()
+                .border_1()
+                .border_color(rgb(border_color))
+                .bg(rgb(theme::SURFACE()))
+                .when_some(path, |box_el, image_path| {
+                    box_el.child(
+                        img(image_path)
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .with_fallback(|| div().size_full().into_any_element())
+                            .into_any_element(),
+                    )
+                }),
+        )
+        .when_some(frame_path, |wrap, frame| {
+            wrap.child(
+                div()
+                    .absolute()
+                    .left(px(-frame_offset))
+                    .top(px(-frame_offset))
+                    .w(px(frame_size))
+                    .h(px(frame_size))
+                    .child(
+                        img(frame)
+                            .size_full()
+                            .object_fit(ObjectFit::Contain)
+                            .with_fallback(|| div().size_full().into_any_element())
+                            .into_any_element(),
+                    ),
+            )
+        })
+        .when(dot_visible, |wrap| {
+            wrap.child(
+                div()
+                    .absolute()
+                    .right(px(-2.0))
+                    .bottom(px(-2.0))
+                    .w(px(8.0))
+                    .h(px(8.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(theme::SURFACE()))
+                    .bg(rgb(persona_status_color(status))),
+            )
+        })
+        .into_any_element()
+}
+
+pub(super) fn format_grouped_count(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (idx, ch) in digits.chars().rev().enumerate() {
+        if idx > 0 && idx % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out.chars().rev().collect()
 }

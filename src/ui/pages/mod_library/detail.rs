@@ -183,7 +183,7 @@ impl AppView {
         let source_label = mod_source_label(entry.source, lang);
         let mismatch = mod_supported_mismatch(&entry.supported_version, &game.version);
         let supported = entry.supported_version.trim().to_string();
-        let dependencies = crate::mods::dependencies_for(game, &entry);
+        let dependencies = self.modlib_dependencies_for(&entry);
         let installed_ids: HashSet<String> = self.mods.iter().map(mod_stable_key).collect();
         let missing_deps: Vec<String> = dependencies
             .iter()

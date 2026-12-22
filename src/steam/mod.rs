@@ -499,6 +499,11 @@ pub fn workshop_item_url(app_id: u32, workshop_id: &str) -> String {
     )
 }
 
+/// Steam client deep link that opens a Workshop item inside Steam.
+pub fn workshop_item_steam_url(workshop_id: &str) -> String {
+    format!("steam://url/CommunityFilePage/{}", workshop_id.trim())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Kv {
     String(String),

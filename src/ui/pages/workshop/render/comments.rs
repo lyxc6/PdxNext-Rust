@@ -69,6 +69,15 @@ impl AppView {
             ))
         })
         .children(comments.items.iter().enumerate().map(|(index, comment)| {
+            let avatar_path = comment
+                .author_avatar_url
+                .as_deref()
+                .and_then(|url| detail.gallery.get(url).cloned());
+            let frame_path = comment
+                .author_avatar_frame_url
+                .as_deref()
+                .and_then(|url| detail.gallery.get(url).cloned());
+            let status_label = persona_status_label(comment.author_status, lang);
             div()
                 .id(("workshop-comment", index))
                 .pb_2()
@@ -81,7 +90,15 @@ impl AppView {
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .pl_1()
+                        .py_1()
+                        .gap_3()
+                        .child(persona_avatar(
+                            avatar_path,
+                            frame_path,
+                            comment.author_status,
+                            28.0,
+                        ))
                         .child(
                             if let Some(url) =
                                 comment.author_url.as_ref().filter(|url| is_web_url(url))
@@ -103,6 +120,14 @@ impl AppView {
                                 .into_any_element()
                             },
                         )
+                        .when_some(status_label, |row, label| {
+                            row.child(styled_text(
+                                label,
+                                TextKind::Tiny,
+                                persona_status_color(comment.author_status),
+                                false,
+                            ))
+                        })
                         .child(
                             styled_text(
                                 comment.date.clone(),

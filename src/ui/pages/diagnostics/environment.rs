@@ -46,7 +46,7 @@ impl AppView {
             ),
         };
         let mut notices = div().w_full().flex().flex_col();
-        for entry in &diag.warnings {
+        for (index, entry) in diag.warnings.iter().enumerate() {
             let color = if entry.severity == "warning" {
                 theme::GOLD()
             } else {
@@ -54,6 +54,7 @@ impl AppView {
             };
             notices = notices.child(
                 div()
+                    .id(("diagnostic-entry-warning", index))
                     .flex()
                     .flex_row()
                     .items_start()

@@ -24,7 +24,7 @@ pub(super) use crate::store::Store;
 pub(super) use crate::ui::motion;
 pub(super) use crate::ui::shared::{
     action_button, badge, card, empty_state, error_state, loading_state,
-    mono_muted, mono_text, muted, page_heading, pick, styled_text, tiny, BadgeTone,
+    mono_muted, mono_text, muted, pick, styled_text, tiny, BadgeTone,
     ButtonKind, Lang, TextKind, Tone,
 };
 pub(super) use crate::ui::shell::{AppView, DiagnosticsTab, ModFilter};

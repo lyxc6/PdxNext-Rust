@@ -100,6 +100,21 @@ pub enum DescriptionKind {
     Paragraph,
     Heading,
     ListItem,
+    Image,
+    Link,
+    Quote,
+    Code,
+    Divider,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonaStatus {
+    #[default]
+    Unknown,
+    Offline,
+    Online,
+    InGame,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +124,14 @@ pub struct WorkshopDetail {
     pub item: WorkshopItem,
     pub creator_id: Option<String>,
     pub creator_url: Option<String>,
+    #[serde(default)]
+    pub creator_avatar_url: Option<String>,
+    #[serde(default)]
+    pub creator_avatar_frame_url: Option<String>,
+    #[serde(default)]
+    pub creator_status: PersonaStatus,
+    #[serde(default)]
+    pub creator_status_text: Option<String>,
     pub images: Vec<String>,
     pub links: Vec<WorkshopLink>,
     pub dependencies: Vec<RelatedItem>,
@@ -122,6 +145,12 @@ pub struct WorkshopDetail {
 pub struct WorkshopComment {
     pub author: String,
     pub author_url: Option<String>,
+    #[serde(default)]
+    pub author_avatar_url: Option<String>,
+    #[serde(default)]
+    pub author_avatar_frame_url: Option<String>,
+    #[serde(default)]
+    pub author_status: PersonaStatus,
     pub date: String,
     pub text: String,
 }
@@ -501,6 +530,15 @@ fn parse_detail(html: &str, app_id: u32, id: &str) -> AppResult<WorkshopDetail> 
         .get(&creator)
         .cloned()
         .unwrap_or(creator);
+    let creators_block = by_class(html, "creatorsBlock").unwrap_or_default();
+    let (creator_avatar_url, creator_avatar_frame_url) = extract_avatar_layers(creators_block);
+    let creator_status = tags(creators_block)
+        .find(|tag| tag.has_class("playerAvatar") || tag.has_class("friendBlock"))
+        .map(|tag| persona_status_from_tag(&tag))
+        .unwrap_or(PersonaStatus::Unknown);
+    let creator_status_text = by_class(creators_block, "friendSmallText")
+        .map(plain_text)
+        .filter(|text| !text.is_empty());
     let creator_url = by_class(html, "creatorsBlock").and_then(|block| {
         tags(block)
             .filter_map(|tag| safe_url(tag.attr("href")?))
@@ -616,9 +654,40 @@ fn parse_detail(html: &str, app_id: u32, id: &str) -> AppResult<WorkshopDetail> 
         description: plain_text(description),
         preview_url,
         preview_path: None,
-        views: stat_any(html, &["Unique Visitors", "独立访客", "不重複訪客"]),
-        subscriptions: stat_any(html, &["Current Subscribers", "当前订阅者", "当前订户", "目前訂閱者", "目前訂戶"]),
-        favorited: stat_any(html, &["Current Favorites", "当前收藏", "当前收藏数", "目前最愛", "目前收藏"]),
+        views: stat_any(
+            html,
+            &[
+                "Unique Visitors",
+                "不重复访客数",
+                "不重复访客",
+                "独立访客",
+                "不重複訪客數",
+                "不重複訪客",
+            ],
+        ),
+        subscriptions: stat_any(
+            html,
+            &[
+                "Current Subscribers",
+                "当前订阅者",
+                "当前订户",
+                "目前訂閱者",
+                "目前訂戶",
+            ],
+        ),
+        favorited: stat_any(
+            html,
+            &[
+                "Current Favorites",
+                "当前收藏人数",
+                "当前收藏数",
+                "当前收藏",
+                "目前最愛人數",
+                "目前最愛",
+                "目前收藏人數",
+                "目前收藏",
+            ],
+        ),
         vote_score: 0,
         created: 0,
         updated: 0,
@@ -642,6 +711,10 @@ fn parse_detail(html: &str, app_id: u32, id: &str) -> AppResult<WorkshopDetail> 
         item,
         creator_id,
         creator_url,
+        creator_avatar_url,
+        creator_avatar_frame_url,
+        creator_status,
+        creator_status_text,
         images,
         links,
         dependencies,
@@ -783,6 +856,14 @@ fn parse_description_blocks(html: &str) -> Vec<DescriptionBlock> {
         match name {
             "ul" | "ol" => {}
             "/ul" | "/ol" => flush(&mut blocks, &mut pending, &mut pending_url),
+            "hr" => {
+                flush(&mut blocks, &mut pending, &mut pending_url);
+                blocks.push(DescriptionBlock {
+                    kind: DescriptionKind::Divider,
+                    text: String::new(),
+                    url: None,
+                });
+            }
             "li" => {
                 flush(&mut blocks, &mut pending, &mut pending_url);
                 blocks.push(DescriptionBlock {
@@ -790,6 +871,66 @@ fn parse_description_blocks(html: &str) -> Vec<DescriptionBlock> {
                     text: plain_text(tag.body().unwrap_or_default()),
                     url: None,
                 });
+                if let Some(end) = consume_end(&tag) {
+                    skip_until = end;
+                    offset = end;
+                }
+            }
+            "blockquote" => {
+                flush(&mut blocks, &mut pending, &mut pending_url);
+                let text = plain_text(tag.body().unwrap_or_default());
+                if !text.is_empty() {
+                    blocks.push(DescriptionBlock {
+                        kind: DescriptionKind::Quote,
+                        text,
+                        url: None,
+                    });
+                }
+                if let Some(end) = consume_end(&tag) {
+                    skip_until = end;
+                    offset = end;
+                }
+            }
+            "div" if tag.has_class("bb_quote") => {
+                flush(&mut blocks, &mut pending, &mut pending_url);
+                let text = plain_text(tag.body().unwrap_or_default());
+                if !text.is_empty() {
+                    blocks.push(DescriptionBlock {
+                        kind: DescriptionKind::Quote,
+                        text,
+                        url: None,
+                    });
+                }
+                if let Some(end) = consume_end(&tag) {
+                    skip_until = end;
+                    offset = end;
+                }
+            }
+            "pre" => {
+                flush(&mut blocks, &mut pending, &mut pending_url);
+                let text = preserve_block_text(tag.body().unwrap_or_default());
+                if !text.is_empty() {
+                    blocks.push(DescriptionBlock {
+                        kind: DescriptionKind::Code,
+                        text,
+                        url: None,
+                    });
+                }
+                if let Some(end) = consume_end(&tag) {
+                    skip_until = end;
+                    offset = end;
+                }
+            }
+            "div" if tag.has_class("bb_code") => {
+                flush(&mut blocks, &mut pending, &mut pending_url);
+                let text = preserve_block_text(tag.body().unwrap_or_default());
+                if !text.is_empty() {
+                    blocks.push(DescriptionBlock {
+                        kind: DescriptionKind::Code,
+                        text,
+                        url: None,
+                    });
+                }
                 if let Some(end) = consume_end(&tag) {
                     skip_until = end;
                     offset = end;
@@ -826,10 +967,23 @@ fn parse_description_blocks(html: &str) -> Vec<DescriptionBlock> {
             }
             "a" => {
                 let text = plain_text(tag.body().unwrap_or_default());
+                let href = tag.attr("href").and_then(safe_url).map(unwrap_steam_linkfilter);
                 if !text.is_empty() {
-                    append_text(&mut pending, &text);
-                    if pending_url.is_none() {
-                        pending_url = tag.attr("href").and_then(safe_url);
+                    if pending.trim().is_empty() {
+                        if let Some(url) = href {
+                            blocks.push(DescriptionBlock {
+                                kind: DescriptionKind::Link,
+                                text,
+                                url: Some(url),
+                            });
+                        } else {
+                            append_text(&mut pending, &text);
+                        }
+                    } else {
+                        append_text(&mut pending, &text);
+                        if pending_url.is_none() {
+                            pending_url = href;
+                        }
                     }
                 }
                 if let Some(end) = consume_end(&tag) {
@@ -842,7 +996,7 @@ fn parse_description_blocks(html: &str) -> Vec<DescriptionBlock> {
                 if let Some(src) = src {
                     flush(&mut blocks, &mut pending, &mut pending_url);
                     blocks.push(DescriptionBlock {
-                        kind: DescriptionKind::Paragraph,
+                        kind: DescriptionKind::Image,
                         text: src.clone(),
                         url: Some(src),
                     });
@@ -855,8 +1009,108 @@ fn parse_description_blocks(html: &str) -> Vec<DescriptionBlock> {
         append_text(&mut pending, &html[offset..]);
     }
     flush(&mut blocks, &mut pending, &mut pending_url);
-    blocks.retain(|block| !block.text.is_empty());
+    blocks.retain(|block| block.kind == DescriptionKind::Divider || !block.text.is_empty());
     blocks
+}
+
+fn preserve_block_text(raw: &str) -> String {
+    let with_newlines = raw
+        .replace("<br>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n")
+        .replace("<BR>", "\n")
+        .replace("<BR/>", "\n")
+        .replace("<BR />", "\n");
+    let mut text = String::with_capacity(with_newlines.len());
+    let mut in_tag = false;
+    for ch in with_newlines.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => text.push(ch),
+            _ => {}
+        }
+    }
+    decode_entities(&text).trim().to_owned()
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        if bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Unwrap Steam's `steamcommunity.com/linkfilter/?u=...` (or legacy `?url=...`)
+/// redirect wrapper back to its real destination URL when valid.
+pub fn unwrap_steam_linkfilter(url: String) -> String {
+    let lower = url.to_ascii_lowercase();
+    let is_linkfilter = lower.starts_with("https://steamcommunity.com/linkfilter/")
+        || lower.starts_with("http://steamcommunity.com/linkfilter/");
+    if !is_linkfilter {
+        return url;
+    }
+    let Some((_, query)) = url.split_once('?') else {
+        return url;
+    };
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case("u") || key.eq_ignore_ascii_case("url") {
+            let decoded = percent_decode(value);
+            if let Some(clean) = safe_url(&decoded) {
+                return clean;
+            }
+        }
+    }
+    url
+}
+
+/// Extract a Steam Workshop published file id from a Steam Community filedetails URL.
+pub fn parse_workshop_file_id(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://steamcommunity.com/")
+        .or_else(|| url.strip_prefix("http://steamcommunity.com/"))?;
+    let (path, query) = rest.split_once('?')?;
+    if !matches!(
+        path,
+        "sharedfiles/filedetails/"
+            | "sharedfiles/filedetails"
+            | "workshop/filedetails/"
+            | "workshop/filedetails"
+    ) {
+        return None;
+    }
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case("id") {
+            let digits = value.trim();
+            if !digits.is_empty() && digits.parse::<u64>().is_ok_and(|id| id != 0) {
+                return Some(digits.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// Steam accepts at most five app IDs in one browse filter.
@@ -954,6 +1208,13 @@ fn parse_comment_response(json: &str, start: u32, count: u32) -> AppResult<Works
             let author_url = tags(block)
                 .find(|tag| tag.has_class("commentthread_author_link"))
                 .and_then(|tag| safe_url(tag.attr("href")?));
+            let avatar_tag = tags(block).find(|tag| tag.has_class("playerAvatar"));
+            let author_status = avatar_tag
+                .as_ref()
+                .map(persona_status_from_tag)
+                .unwrap_or(PersonaStatus::Unknown);
+            let avatar_block = by_class(block, "commentthread_comment_avatar").unwrap_or(block);
+            let (author_avatar_url, author_avatar_frame_url) = extract_avatar_layers(avatar_block);
             let date = by_class(block, "commentthread_comment_timestamp")
                 .map(plain_text)
                 .unwrap_or_default();
@@ -961,6 +1222,9 @@ fn parse_comment_response(json: &str, start: u32, count: u32) -> AppResult<Works
             Some(WorkshopComment {
                 author: plain_text(author),
                 author_url,
+                author_avatar_url,
+                author_avatar_frame_url,
+                author_status,
                 date,
                 text,
             })
@@ -975,6 +1239,78 @@ fn parse_comment_response(json: &str, start: u32, count: u32) -> AppResult<Works
         start,
         total,
     })
+}
+
+/// Extract `(avatar_url, frame_url)` from a Steam `playerAvatar` or
+/// `creatorsBlock` fragment.
+///
+/// Steam places `<div class="profile_avatar_frame"><img ...></div>` *before*
+/// the real avatar `<img>` inside the container. Naive `.find("img")` picks
+/// the transparent frame instead of the user's avatar.
+fn extract_avatar_layers(html: &str) -> (Option<String>, Option<String>) {
+    let mut frame_url = None;
+    let mut frame_range = None;
+    if let Some(frame_tag) = tags(html).find(|tag| tag.has_class("profile_avatar_frame")) {
+        let start = html.len() - frame_tag.rest.len() - frame_tag.open.len() - 2;
+        let end = frame_tag
+            .closing()
+            .map(|closing| html.len() - closing.rest.len())
+            .unwrap_or(html.len() - frame_tag.rest.len());
+        if let Some(body) = frame_tag.body() {
+            frame_url = tags(body)
+                .find(|tag| tag.name() == "img")
+                .and_then(|tag| {
+                    tag.attr("srcset")
+                        .and_then(preferred_srcset_url)
+                        .or_else(|| tag.attr("src").and_then(safe_url))
+                });
+        }
+        frame_range = Some(start..end);
+    }
+    let avatar_url = tags(html)
+        .filter(|tag| tag.name() == "img")
+        .filter(|tag| {
+            let pos = html.len() - tag.rest.len() - tag.open.len() - 2;
+            frame_range
+                .as_ref()
+                .is_none_or(|range| !range.contains(&pos))
+        })
+        .find_map(|tag| {
+            tag.attr("srcset")
+                .and_then(preferred_srcset_url)
+                .or_else(|| tag.attr("src").and_then(safe_url))
+        });
+    (avatar_url, frame_url)
+}
+
+fn persona_status_from_tag(tag: &Tag<'_>) -> PersonaStatus {
+    if tag.has_class("in-game") {
+        PersonaStatus::InGame
+    } else if tag.has_class("online") {
+        PersonaStatus::Online
+    } else if tag.has_class("offline") {
+        PersonaStatus::Offline
+    } else {
+        PersonaStatus::Unknown
+    }
+}
+
+fn preferred_srcset_url(srcset: &str) -> Option<String> {
+    let decoded = decode_entities(srcset);
+    let mut best: Option<String> = None;
+    for candidate in decoded.split(',') {
+        let mut parts = candidate.split_whitespace();
+        let Some(url) = parts.next().and_then(safe_url) else {
+            continue;
+        };
+        if parts.next() == Some("2x") {
+            return Some(url);
+        }
+        if best.is_none() {
+            best = Some(url);
+        }
+    }
+    best
 }
 
 fn parse_changelog(html: &str) -> AppResult<Vec<WorkshopChange>> {
@@ -1647,7 +1983,9 @@ mod b1_regression_tests {
         for variant in variants {
             assert_ne!(url, browse_url(1158310, &variant, "english"), "{variant:?}");
         }
-        assert_ne!(url, browse_url(1158310, &base, "schinese"));
+        // Browse URLs intentionally omit `&l=` (see browse_url_combines_search_sort_filters_and_page);
+        // language isolation is enforced on detail cache keys instead.
+        assert_eq!(url, browse_url(1158310, &base, "schinese"));
     }
 
     #[test]
@@ -1682,10 +2020,69 @@ mod b1_regression_tests {
         assert!(blocks.iter().any(|block| block.kind == DescriptionKind::ListItem && block.text == "Second item"));
         let image = blocks
             .iter()
-            .position(|block| block.text.contains("/ugc/1/a"))
+            .position(|block| block.kind == DescriptionKind::Image && block.text.contains("/ugc/1/a"))
             .expect("inline image");
         assert_eq!(image + 2, blocks.len());
         assert_eq!(blocks.last().unwrap().text, "After");
+    }
+
+    #[test]
+    fn bare_workshop_links_are_links_not_images_and_external_img_is_image() {
+        let html = r#"<div class="bb_h1"> 12 Support Companies </div>Not compatible with Ironman<br>6 Support Companies updated:<br><a class="bb_link" href="https://steamcommunity.com/sharedfiles/filedetails/?id=2962681550" target="_blank">https://steamcommunity.com/sharedfiles/filedetails/?id=2962681550</a><br>8 Support Companies updated:<br><a class="bb_link" href="https://steamcommunity.com/sharedfiles/filedetails/?id=3576436151">https://steamcommunity.com/sharedfiles/filedetails/?id=3576436151</a><br><img src="https://i.imgur.com/fVVaDCS.gif" />"#;
+        let blocks = parse_description_blocks(html);
+        let links: Vec<_> = blocks
+            .iter()
+            .filter(|block| block.kind == DescriptionKind::Link)
+            .collect();
+        assert_eq!(links.len(), 2);
+        assert_eq!(
+            parse_workshop_file_id(links[0].url.as_deref().unwrap()).as_deref(),
+            Some("2962681550")
+        );
+        assert_eq!(
+            parse_workshop_file_id(links[1].url.as_deref().unwrap()).as_deref(),
+            Some("3576436151")
+        );
+        let images: Vec<_> = blocks
+            .iter()
+            .filter(|block| block.kind == DescriptionKind::Image)
+            .collect();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].url.as_deref(), Some("https://i.imgur.com/fVVaDCS.gif"));
+    }
+
+    #[test]
+    fn linkfilter_and_rich_bb_blocks_are_parsed() {
+        let html = r#"<a href="https://steamcommunity.com/linkfilter/?u=https%3A%2F%2Fexample.com%2Fdocs%3Fa%3D1">Docs</a><br><div class="bb_quote">Quoted note</div><div class="bb_code">line1<br>line2</div><hr>"#;
+        let blocks = parse_description_blocks(html);
+        assert_eq!(blocks[0].kind, DescriptionKind::Link);
+        assert_eq!(blocks[0].text, "Docs");
+        assert_eq!(blocks[0].url.as_deref(), Some("https://example.com/docs?a=1"));
+        assert_eq!(blocks[1].kind, DescriptionKind::Quote);
+        assert_eq!(blocks[1].text, "Quoted note");
+        assert_eq!(blocks[2].kind, DescriptionKind::Code);
+        assert_eq!(blocks[2].text, "line1\nline2");
+        assert_eq!(blocks[3].kind, DescriptionKind::Divider);
+    }
+
+    #[test]
+    fn parses_workshop_file_id_from_steam_urls() {
+        assert_eq!(
+            parse_workshop_file_id("https://steamcommunity.com/sharedfiles/filedetails/?id=2962686641").as_deref(),
+            Some("2962686641")
+        );
+        assert_eq!(
+            parse_workshop_file_id("https://steamcommunity.com/workshop/filedetails/?l=schinese&id=12345").as_deref(),
+            Some("12345")
+        );
+        assert_eq!(
+            parse_workshop_file_id("https://steamcommunity.com/sharedfiles/filedetails/discussions/2962686641"),
+            None
+        );
+        assert_eq!(
+            parse_workshop_file_id("https://example.com/sharedfiles/filedetails/?id=12345"),
+            None
+        );
     }
 
     #[test]
@@ -1723,13 +2120,33 @@ mod b1_regression_tests {
     fn parses_chinese_and_english_stats_table() {
         let zh = r#"
             <table class="stats_table">
-                <tr><td>12,345</td><td>独立访客</td></tr>
-                <tr><td>6,789</td><td>当前订阅者</td></tr>
-                <tr><td>456</td><td>当前收藏</td></tr>
+                <tr><td>74,180</td><td>不重复访客数</td></tr>
+                <tr><td>31,055</td><td>当前订阅者</td></tr>
+                <tr><td>2,564</td><td>当前收藏人数</td></tr>
             </table>
         "#;
-        assert_eq!(stat_any(zh, &["Unique Visitors", "独立访客"]), 12345);
-        assert_eq!(stat_any(zh, &["Current Subscribers", "当前订阅者"]), 6789);
-        assert_eq!(stat_any(zh, &["Current Favorites", "当前收藏"]), 456);
+        assert_eq!(stat_any(zh, &["Unique Visitors", "不重复访客数", "独立访客"]), 74180);
+        assert_eq!(stat_any(zh, &["Current Subscribers", "当前订阅者"]), 31055);
+        assert_eq!(stat_any(zh, &["Current Favorites", "当前收藏人数", "当前收藏"]), 2564);
+    }
+
+    #[test]
+    fn parses_comment_avatars_and_persona_status() {
+        let payload = serde_json::json!({
+            "success": true,
+            "total_count": 1,
+            "comments_html": r#"<div class="commentthread_comment"><div class="commentthread_comment_author"><div class="commentthread_comment_avatar playerAvatar in-game"><div class="profile_avatar_frame"><img src="https://shared.fastly.steamstatic.com/community_assets/images/items/123/frame.png"></div><a href="https://steamcommunity.com/profiles/123"><img src="https://avatars.akamai.steamstatic.com/abc.jpg" srcset="https://avatars.akamai.steamstatic.com/abc.jpg 1x, https://avatars.akamai.steamstatic.com/abc_medium.jpg 2x"></a></div><a class="commentthread_author_link" href="https://steamcommunity.com/profiles/123"><bdi>Tester</bdi></a><div class="commentthread_comment_timestamp">now</div></div><div class="commentthread_comment_text">hello</div></div>"#
+        });
+        let parsed = parse_comment_response(&payload.to_string(), 0, 10).unwrap();
+        assert_eq!(parsed.items.len(), 1);
+        assert_eq!(parsed.items[0].author_status, PersonaStatus::InGame);
+        assert_eq!(
+            parsed.items[0].author_avatar_url.as_deref(),
+            Some("https://avatars.akamai.steamstatic.com/abc_medium.jpg")
+        );
+        assert_eq!(
+            parsed.items[0].author_avatar_frame_url.as_deref(),
+            Some("https://shared.fastly.steamstatic.com/community_assets/images/items/123/frame.png")
+        );
     }
 }

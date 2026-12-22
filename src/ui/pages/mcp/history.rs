@@ -126,7 +126,10 @@ fn history_table(lang: Lang, records: &[&McpCallRecord], layout: &Layout) -> Any
         return group(empty, layout, None).into_any_element();
     }
     let body = TableBody::new().children(
-        records.iter().map(|record| history_row(lang, record, layout)),
+        records
+            .iter()
+            .enumerate()
+            .map(|(index, record)| history_row(lang, index, record, layout)),
     );
     let table = Table::new()
         .accessibility_label(pick(lang, "MCP 调用历史", "MCP call history"));
@@ -148,7 +151,7 @@ fn history_table(lang: Lang, records: &[&McpCallRecord], layout: &Layout) -> Any
     table.child(header).child(body).into_any_element()
 }
 
-fn history_result(lang: Lang, record: &McpCallRecord) -> Div {
+fn history_result(lang: Lang, index: usize, record: &McpCallRecord) -> Div {
     let (result, color) = if record.ok {
         (pick(lang, "成功", "Success"), theme::GREEN())
     } else {
@@ -160,10 +163,18 @@ fn history_result(lang: Lang, record: &McpCallRecord) -> Div {
         .items_center()
         .gap_2()
         .child(dot(color, 6.0))
-        .child(styled_text(result, TextKind::Body, color, false))
+        .child(
+            styled_text(result, TextKind::Body, color, false)
+                .id(format!("mcp-history-result-{index}")),
+        )
 }
 
-pub(super) fn history_row(lang: Lang, record: &McpCallRecord, layout: &Layout) -> TableRow {
+pub(super) fn history_row(
+    lang: Lang,
+    index: usize,
+    record: &McpCallRecord,
+    layout: &Layout,
+) -> TableRow {
     if layout.narrow {
         return TableRow::new().child(
             TableCell::new()
@@ -179,12 +190,15 @@ pub(super) fn history_row(lang: Lang, record: &McpCallRecord, layout: &Layout) -
                         .items_start()
                         .gap_2()
                         .py_2()
-                        .child(styled_text(
-                            mcp::format_call_time(&record.at),
-                            TextKind::Small,
-                            theme::MUTED(),
-                            false,
-                        ))
+                        .child(
+                            styled_text(
+                                mcp::format_call_time(&record.at),
+                                TextKind::Small,
+                                theme::MUTED(),
+                                false,
+                            )
+                            .id(format!("mcp-history-time-{index}")),
+                        )
                         .child(
                             div()
                                 .w_full()
@@ -192,20 +206,26 @@ pub(super) fn history_row(lang: Lang, record: &McpCallRecord, layout: &Layout) -
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(styled_text(
-                                    record.tool.clone(),
-                                    TextKind::Body,
-                                    theme::TEXT(),
-                                    false,
-                                ))
-                                .child(styled_text(
-                                    record.detail.clone(),
-                                    TextKind::Small,
-                                    theme::MUTED(),
-                                    false,
-                                )),
+                                .child(
+                                    styled_text(
+                                        record.tool.clone(),
+                                        TextKind::Body,
+                                        theme::TEXT(),
+                                        false,
+                                    )
+                                    .id(format!("mcp-history-tool-{index}")),
+                                )
+                                .child(
+                                    styled_text(
+                                        record.detail.clone(),
+                                        TextKind::Small,
+                                        theme::MUTED(),
+                                        false,
+                                    )
+                                    .id(format!("mcp-history-detail-{index}")),
+                                ),
                         )
-                        .child(history_result(lang, record)),
+                        .child(history_result(lang, index, record)),
                 ),
         );
     }
@@ -214,12 +234,15 @@ pub(super) fn history_row(lang: Lang, record: &McpCallRecord, layout: &Layout) -
             TableCell::new()
                 .w(px(HISTORY_TIME_WIDTH))
                 .flex_shrink_0()
-                .child(styled_text(
-                    mcp::format_call_time(&record.at),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                )),
+                .child(
+                    styled_text(
+                        mcp::format_call_time(&record.at),
+                        TextKind::Small,
+                        theme::MUTED(),
+                        false,
+                    )
+                    .id(format!("mcp-history-time-{index}")),
+                ),
         )
         .child(
             TableCell::new()
@@ -233,19 +256,27 @@ pub(super) fn history_row(lang: Lang, record: &McpCallRecord, layout: &Layout) -
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(styled_text(
-                            record.tool.clone(),
-                            TextKind::Body,
-                            theme::TEXT(),
-                            false,
-                        ))
-                        .child(styled_text(
-                            record.detail.clone(),
-                            TextKind::Small,
-                            theme::MUTED(),
-                            false,
-                        )),
+                        .child(
+                            styled_text(
+                                record.tool.clone(),
+                                TextKind::Body,
+                                theme::TEXT(),
+                                false,
+                            )
+                            .id(format!("mcp-history-tool-{index}")),
+                        )
+                        .child(
+                            styled_text(
+                                record.detail.clone(),
+                                TextKind::Small,
+                                theme::MUTED(),
+                                false,
+                            )
+                            .id(format!("mcp-history-detail-{index}")),
+                        ),
                 ),
         )
-        .child(TableCell::new().child(history_result(lang, record)))
+        .child(
+            TableCell::new().child(history_result(lang, index, record)),
+        )
 }

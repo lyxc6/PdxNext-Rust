@@ -91,11 +91,14 @@ pub(super) fn mcp_program() -> PathBuf {
 }
 
 /// Group heading with the hairline that separates it from the next group.
+#[track_caller]
 pub(super) fn group(
     title: impl Into<SharedString>,
     layout: &Layout,
     trailing: Option<AnyElement>,
 ) -> Div {
+    let title = title.into();
+    let title_id = ElementId::Name(format!("mcp-group-{title}").into());
     let mut header = div()
         .min_h(px(layout.group_height))
         .flex()
@@ -103,7 +106,7 @@ pub(super) fn group(
         .items_center()
         .justify_between()
         .gap_3()
-        .child(styled_text(title, TextKind::H3, theme::TEXT(), true));
+        .child(styled_text(title, TextKind::H3, theme::TEXT(), true).id(title_id));
     if let Some(trailing) = trailing {
         header = header.child(trailing);
     }
@@ -118,13 +121,17 @@ pub(super) fn group(
 }
 
 /// A label, an optional description and one right-aligned control.
+#[track_caller]
 pub(super) fn row(
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
     control: impl IntoElement,
     layout: &Layout,
 ) -> Div {
+    let title = title.into();
     let description = description.into();
+    let title_id = ElementId::Name(format!("mcp-row-title-{title}").into());
+    let desc_id = ElementId::Name(format!("mcp-row-desc-{title}").into());
     let height = if description.is_empty() { 44.0 } else { 60.0 };
     div()
         .w_full()
@@ -143,9 +150,12 @@ pub(super) fn row(
                 .when(!layout.narrow, |label| {
                     label.w(px(LABEL_COLUMN)).flex_shrink_0()
                 })
-                .child(styled_text(title, TextKind::Body, theme::TEXT(), false))
+                .child(styled_text(title, TextKind::Body, theme::TEXT(), false).id(title_id))
                 .when(!description.is_empty(), |label| {
-                    label.child(styled_text(description, TextKind::Small, theme::MUTED(), false))
+                    label.child(
+                        styled_text(description, TextKind::Small, theme::MUTED(), false)
+                            .id(desc_id),
+                    )
                 }),
         )
         .child(
@@ -160,12 +170,16 @@ pub(super) fn row(
 }
 
 /// A label, an optional description and content that spans the full width.
+#[track_caller]
 pub(super) fn block_row(
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
     content: impl IntoElement,
 ) -> Div {
+    let title = title.into();
     let description = description.into();
+    let title_id = ElementId::Name(format!("mcp-block-title-{title}").into());
+    let desc_id = ElementId::Name(format!("mcp-block-desc-{title}").into());
     div()
         .w_full()
         .flex()
@@ -177,15 +191,19 @@ pub(super) fn block_row(
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(styled_text(title, TextKind::Body, theme::TEXT(), false))
+                .child(styled_text(title, TextKind::Body, theme::TEXT(), false).id(title_id))
                 .when(!description.is_empty(), |label| {
-                    label.child(styled_text(description, TextKind::Small, theme::MUTED(), false))
+                    label.child(
+                        styled_text(description, TextKind::Small, theme::MUTED(), false)
+                            .id(desc_id),
+                    )
                 }),
         )
         .child(content)
 }
 
 /// Single-choice dropdown built on the official GPUI Kit `Select`.
+#[track_caller]
 pub(super) fn select_menu(
     registry: &crate::ui::shared::SelectRegistry,
     id: &'static str,
@@ -217,6 +235,7 @@ pub(super) fn select_menu(
 
 /// One connected segmented control for a small set of mutually exclusive
 /// options. The official toggle group owns hover, press and focus.
+#[track_caller]
 pub(super) fn segmented(
     id: &'static str,
     items: Vec<(&'static str, &'static str, bool)>,
@@ -237,6 +256,7 @@ pub(super) fn segmented(
 }
 
 /// Switch bound to a shared toggle callback.
+#[track_caller]
 pub(super) fn toggle<F>(id: impl Into<ElementId>, label: &'static str, on: bool, on_change: F) -> AnyElement
 where
     F: Fn(&bool, &mut Window, &mut App) + 'static,

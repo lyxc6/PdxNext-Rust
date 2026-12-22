@@ -30,6 +30,13 @@ pub(super) fn gallery_text_height(typography: &theme::Typography) -> f32 {
     typography.body() * 1.25 + 4.0 + typography.helper() * 1.25 + 8.0
 }
 
+/// Extra vertical room reserved under the original title when auto-translation
+/// is active so translated titles appear on their own line without clipping or
+/// shifting row heights as results arrive.
+pub(super) fn gallery_translation_line_height(typography: &theme::Typography) -> f32 {
+    typography.helper() * 1.25 + 4.0
+}
+
 /// Label shown on the view menu so the active layout is visible without
 /// opening the dropdown.
 pub(super) fn view_mode_label(mode: ViewMode, lang: Lang) -> &'static str {
@@ -178,6 +185,38 @@ impl AppView {
             self.workshop_ui.browse_motion_key = browse_key;
         }
         self.workshop_ui.browse_motion.advance(browse_key, 1.0);
+        let mut translation_settings = self.settings.clone();
+        let target_lang = match lang {
+            Lang::Zh => "zh-CN",
+            Lang::En => "en-US",
+        };
+        translation_settings.language = target_lang.to_string();
+        if translation_settings.translation_target_language.trim().is_empty() {
+            translation_settings.translation_target_language = target_lang.to_string();
+        }
+        let translation_enabled =
+            crate::ui::pages::mod_library::translation_wanted(&translation_settings);
+        let translations = std::sync::Arc::new(
+            translation_enabled
+                .then(crate::ui::pages::mod_library::translated_mod_names)
+                .unwrap_or_default(),
+        );
+        if translation_enabled && !self.workshop_ui.rows.is_empty() {
+            let names: Vec<String> = self
+                .workshop_ui
+                .rows
+                .iter()
+                .map(|item| item.title.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .collect();
+            crate::ui::pages::mod_library::ensure_mod_names_translated(
+                translation_settings,
+                self.data_root.clone(),
+                names,
+                cx,
+            );
+        }
+
         let ui = &self.workshop_ui;
         let filters_open = ui.filters_open;
         let page = ui.request.as_ref().map_or(1, |request| request.page);
@@ -256,6 +295,7 @@ impl AppView {
             }
         } else if view_mode == ViewMode::List {
             let row_height = 80.0;
+            let row_translations = translations.clone();
             uniform_list(
                 "workshop-detailed-list",
                 ui.rows.len(),
@@ -268,7 +308,8 @@ impl AppView {
                             let backdrop = ui.backdrops.get(&item.preview_url);
                             let state = item.id.parse::<u64>().ok().and_then(|id| ui.account_states.get(&(item.app_id, id))).copied();
                             let loading = image.is_none() && !item.preview_url.is_empty() && !ui.cover_failures.contains(&item.preview_url) && !reduced_motion;
-                            workshop_list_row(item, image, backdrop, loading, state, scope, lang, cx)
+                            let translated = row_translations.get(item.title.trim()).map(String::as_str);
+                            workshop_list_row(item, translated, image, backdrop, loading, state, scope, lang, cx)
                         }))
                     }).collect::<Vec<_>>()
                 }),
@@ -280,8 +321,17 @@ impl AppView {
             .into_any_element()
         } else {
             let typography = theme::typography();
-            let row_height = cover_height + gallery_text_height(&typography) + GALLERY_GAP;
+            let row_height = cover_height
+                + gallery_text_height(&typography)
+                + if translation_enabled {
+                    gallery_translation_line_height(&typography)
+                } else {
+                    0.0
+                }
+                + GALLERY_GAP;
             let row_count = ui.rows.len().div_ceil(columns);
+            let grid_translations = translations.clone();
+            let reserve_translation_line = translation_enabled;
             uniform_list(
                 "workshop-gallery-grid",
                 row_count,
@@ -315,8 +365,13 @@ impl AppView {
                                                 && !item.preview_url.is_empty()
                                                 && !ui.cover_failures.contains(&item.preview_url)
                                                 && !reduced_motion;
+                                            let translated = grid_translations
+                                                .get(item.title.trim())
+                                                .map(String::as_str);
                                             workshop_tile(
                                                 item,
+                                                translated,
+                                                reserve_translation_line,
                                                 image,
                                                 ui.backdrops.get(&item.preview_url),
                                                 cover_loading,
@@ -404,19 +459,7 @@ impl AppView {
                 Input::new(&ui.search)
                     .list(&workshop_suggest)
                     .aria_label(pick(lang, "搜索创意工坊", "Search Workshop"))
-                    .prefix(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(Icon::new(IconName::Search).size(px(theme::typography().icon())))
-                            .when(search_empty, |prefix| prefix.child(styled_text(
-                                pick(lang, "搜索创意工坊", "Search Workshop"),
-                                TextKind::Tiny,
-                                theme::MUTED(),
-                                false,
-                            ))),
-                    )
+                    .prefix(Icon::new(IconName::Search).size(px(theme::typography().icon())))
                     .w_full()
                     .h(px(workshop_control_height())),
             ))
@@ -470,26 +513,30 @@ impl AppView {
             .iter()
             .position(|option| *option == sort)
             .map(|index| index.to_string());
-        let sort_button = crate::ui::shared::kit_select(
-            &self.selects,
-            "workshop-sort",
-            sort_items,
-            sort_selected,
-            window,
-            cx,
-            move |value, this, _, cx| {
-                if let Ok(index) = value.parse::<usize>() {
-                    if let Some(option) = WorkshopSort::ALL.get(index).copied() {
-                        let selection = SortSelection::choose(option);
-                        this.workshop_ui.sort = selection.sort;
-                        this.load_workshop_page(selection.page, false, true, cx);
-                    }
-                }
-            },
-        )
-        .min_w(px(136.0))
-        .menu_width(px(200.0))
-        .accessibility_label(pick(lang, "工坊排序", "Workshop sort"));
+        let sort_button = div()
+            .flex_shrink_0()
+            .w(px(124.0))
+            .child(
+                crate::ui::shared::kit_select(
+                    &self.selects,
+                    "workshop-sort",
+                    sort_items,
+                    sort_selected,
+                    window,
+                    cx,
+                    move |value, this, _, cx| {
+                        if let Ok(index) = value.parse::<usize>() {
+                            if let Some(option) = WorkshopSort::ALL.get(index).copied() {
+                                let selection = SortSelection::choose(option);
+                                this.workshop_ui.sort = selection.sort;
+                                this.load_workshop_page(selection.page, false, true, cx);
+                            }
+                        }
+                    },
+                )
+                .menu_width(px(200.0))
+                .accessibility_label(pick(lang, "工坊排序", "Workshop sort")),
+            );
 
         let view_modes = [
             (ViewMode::Grid, pick(lang, "网格", "Grid")),
@@ -507,27 +554,31 @@ impl AppView {
             .iter()
             .position(|(mode, _)| *mode == view_mode)
             .map(|index| index.to_string());
-        let view_button = crate::ui::shared::kit_select(
-            &self.selects,
-            "workshop-view-menu",
-            view_items,
-            view_selected,
-            window,
-            cx,
-            move |value, this, _, cx| {
-                if let Ok(index) = value.parse::<usize>() {
-                    if let Some((mode, _)) = view_modes.get(index).copied() {
-                        this.workshop_ui.view_mode = mode;
-                        this.save_workshop_preferences(cx);
-                        cx.notify();
-                    }
-                }
-            },
-        )
-        .title_prefix(format!("{} · ", pick(lang, "视图", "View")))
-        .min_w(px(132.0))
-        .menu_width(px(180.0))
-        .accessibility_label(pick(lang, "工坊视图", "Workshop view"));
+        let view_button = div()
+            .flex_shrink_0()
+            .w(px(136.0))
+            .child(
+                crate::ui::shared::kit_select(
+                    &self.selects,
+                    "workshop-view-menu",
+                    view_items,
+                    view_selected,
+                    window,
+                    cx,
+                    move |value, this, _, cx| {
+                        if let Ok(index) = value.parse::<usize>() {
+                            if let Some((mode, _)) = view_modes.get(index).copied() {
+                                this.workshop_ui.view_mode = mode;
+                                this.save_workshop_preferences(cx);
+                                cx.notify();
+                            }
+                        }
+                    },
+                )
+                .title_prefix(format!("{} · ", pick(lang, "视图", "View")))
+                .menu_width(px(180.0))
+                .accessibility_label(pick(lang, "工坊视图", "Workshop view")),
+            );
         let refresh_button = crate::ui::shared::kit_button("workshop-refresh", crate::ui::shared::ButtonKind::Secondary)
             .tab_stop(true)
             .tooltip(pick(lang, "重新加载", "Reload"))
@@ -708,24 +759,47 @@ impl AppView {
             .iter()
             .map(|size| crate::ui::shared::SelectOption::new(size.to_string(), format!("{size}")))
             .collect();
-        let page_size_button = crate::ui::shared::kit_select(
-            &self.selects,
-            "workshop-page-size",
-            page_size_items,
-            Some(ui.per_page.to_string()),
-            window,
-            cx,
-            move |value, this, _, cx| {
-                if let Ok(size) = value.parse::<u32>() {
-                    this.choose_workshop_page_size(size, cx);
-                }
-            },
-        )
-        .disabled(ui.loading)
-        .title_prefix(format!("{} / ", pick(lang, "每页", "Per page")))
-        .min_w(px(116.0))
-        .menu_width(px(120.0))
-        .accessibility_label(pick(lang, "每页数量", "Items per page"));
+        let page_size_button = div()
+            .flex_shrink_0()
+            .w(px(112.0))
+            .child(
+                crate::ui::shared::kit_select(
+                    &self.selects,
+                    "workshop-page-size",
+                    page_size_items,
+                    Some(ui.per_page.to_string()),
+                    window,
+                    cx,
+                    move |value, this, _, cx| {
+                        if let Ok(size) = value.parse::<u32>() {
+                            this.choose_workshop_page_size(size, cx);
+                        }
+                    },
+                )
+                .disabled(ui.loading)
+                .title_prefix(format!("{} / ", pick(lang, "每页", "Per page")))
+                .menu_width(px(120.0))
+                .accessibility_label(pick(lang, "每页数量", "Items per page")),
+            );
+
+        let paging_controls = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(crate::ui::shared::kit_button("workshop-pages-previous", crate::ui::shared::ButtonKind::Secondary).tab_stop(true).label(pick(lang, "上一页", "Previous")).disabled(page_prev.is_none()).on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(target) = page_prev { this.load_workshop_page(target, false, false, cx); }
+            })))
+            .when(!self.narrow, |row| row.children(pages.iter().map(|target| {
+                let target = *target;
+                crate::ui::shared::kit_button(format!("workshop-page-{target}"), crate::ui::shared::ButtonKind::Ghost).tab_stop(true).h(px(workshop_control_height())).label(format!("{target}")).disabled(ui.loading).when(target == paging.page, |button| button.secondary()).on_click(cx.listener(move |this, _, _, cx| {
+                    this.load_workshop_page(target, false, false, cx);
+                }))
+            })))
+            .child(div().flex_shrink_0().px_1().child(styled_text(caption_text, TextKind::Tiny, theme::MUTED(), false)))
+            .child(crate::ui::shared::kit_button("workshop-pages-next", crate::ui::shared::ButtonKind::Secondary).tab_stop(true).label(pick(lang, "下一页", "Next")).disabled(page_next.is_none()).on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(target) = page_next { this.load_workshop_page(target, false, false, cx); }
+            })));
 
         let footer = div()
             .flex_shrink_0()
@@ -738,19 +812,7 @@ impl AppView {
             .border_t_1()
             .border_color(rgb(theme::BORDER_SOFT()))
             .child(div().flex_1().min_w_0().truncate().child(styled_text(status, TextKind::Tiny, theme::MUTED(), false)))
-            .child(crate::ui::shared::kit_button("workshop-pages-previous", crate::ui::shared::ButtonKind::Secondary).tab_stop(true).label(pick(lang, "上一页", "Previous")).disabled(page_prev.is_none()).on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(target) = page_prev { this.load_workshop_page(target, false, false, cx); }
-            })))
-            .when(!self.narrow, |row| row.children(pages.iter().map(|target| {
-                let target = *target;
-                crate::ui::shared::kit_button(format!("workshop-page-{target}"), crate::ui::shared::ButtonKind::Ghost).tab_stop(true).h(px(workshop_control_height())).label(format!("{target}")).disabled(ui.loading).when(target == paging.page, |button| button.secondary()).on_click(cx.listener(move |this, _, _, cx| {
-                    this.load_workshop_page(target, false, false, cx);
-                }))
-            })))
-            .child(div().flex_shrink_0().child(styled_text(caption_text, TextKind::Tiny, theme::MUTED(), false)))
-            .child(crate::ui::shared::kit_button("workshop-pages-next", crate::ui::shared::ButtonKind::Secondary).tab_stop(true).label(pick(lang, "下一页", "Next")).disabled(page_next.is_none()).on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(target) = page_next { this.load_workshop_page(target, false, false, cx); }
-            })))
+            .child(paging_controls)
             .child(page_size_button);
 
         let filter_panel = ui.filters_open.then(|| self.workshop_filter_panel(lang, cx));
@@ -782,8 +844,25 @@ impl AppView {
                 ),
             );
         }
-        if ui.loading && !ui.rows.is_empty() {
-            root = root.child(div().flex_shrink_0().h(px(2.0)).w_full().rounded_full().bg(rgb(theme::ACCENT())));
+        let refreshing_with_rows = ui.loading && !ui.rows.is_empty();
+        let loading_badge_text = if ui.result.as_ref().is_some_and(|result| result.page != page) {
+            match lang {
+                Lang::Zh => format!("正在加载第 {page} 页…"),
+                Lang::En => format!("Loading page {page}…"),
+            }
+        } else {
+            pick(lang, "正在刷新…", "Refreshing…").to_string()
+        };
+        let reduced_motion = self.prefs.reduced_motion;
+        if refreshing_with_rows {
+            root = root.child(
+                div()
+                    .flex_shrink_0()
+                    .h(px(2.0))
+                    .w_full()
+                    .rounded_full()
+                    .bg(rgb(theme::ACCENT())),
+            );
         }
         let warning = ui.error.as_ref().or_else(|| ui.result.as_ref().and_then(|result| result.warning.as_ref()));
         if let Some(error) = warning {
@@ -794,7 +873,53 @@ impl AppView {
                     .when(failed, |row| row.child(crate::ui::shared::kit_button("workshop-refresh-retry", crate::ui::shared::ButtonKind::Secondary).tab_stop(true).label(pick(lang, "重试", "Retry")).on_click(cx.listener(move |this, _, _, cx| this.load_workshop_page(page, false, true, cx))))),
             );
         }
-        root = root.child(div().w_full().flex_1().min_h_0().flex().child(gallery)).child(footer);
+        let gallery_area = div()
+            .relative()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .when(refreshing_with_rows, |node| node.opacity(0.62))
+                    .child(gallery),
+            )
+            .when(refreshing_with_rows, |node| {
+                node.child(
+                    div()
+                        .absolute()
+                        .top_3()
+                        .left_0()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .py(px(6.0))
+                                .rounded_full()
+                                .bg(rgb(theme::SURFACE()))
+                                .border_1()
+                                .border_color(rgb(theme::BORDER()))
+                                .shadow_md()
+                                .when(!reduced_motion, |pill| {
+                                    pill.child(gpui_kit::component::spinner::Spinner::new())
+                                })
+                                .child(styled_text(
+                                    loading_badge_text,
+                                    TextKind::Tiny,
+                                    theme::TEXT(),
+                                    false,
+                                )),
+                        ),
+                )
+            });
+        root = root.child(gallery_area).child(footer);
         if let Some(panel) = filter_panel { root = root.child(panel); }
         root.into_any_element()
     }

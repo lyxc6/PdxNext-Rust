@@ -104,13 +104,93 @@ impl AppView {
                         ),
                         form_narrow,
                     ));
+                let workshop_mode = crate::settings::WorkshopHostMode::parse(
+                    &settings.workshop_host_mode,
+                );
+                let daemon_apps = self.active_workshop_daemon_apps();
+                let workshop_desc = match workshop_mode {
+                    crate::settings::WorkshopHostMode::ShortLived => locale(
+                        "仅在订阅/取消订阅时短暂调用 Steam，不增加游戏时长、不修改在线状态；下载进度通过本地目录估算，排队或校验阶段可能无精确百分比。",
+                        "Calls Steam briefly only when subscribing or unsubscribing. No playtime or status changes. Progress is estimated from local folders.",
+                    ),
+                    crate::settings::WorkshopHostMode::Persistent => locale(
+                        "可获取 Steam 原生实时字节数与精确进度。已知问题：Steam 会将对应游戏显示为「正在运行」并持续累计游玩时长，好友可见；在 Steam 中点「停止游戏」会关闭该后台进程（不影响启动器）。",
+                        "Gets live Steam download bytes. Known issues: Steam marks the game as running and accumulates playtime (visible to friends); clicking Stop in Steam terminates the helper process (not the launcher).",
+                    ),
+                };
+                let mut workshop = group(locale("Steam 创意工坊", "Steam Workshop"))
+                    .child(row(
+                        locale("Steam 进程模式", "Steam host mode"),
+                        workshop_desc,
+                        self.settings_segmented(
+                            "setting-workshop-host-mode",
+                            Choice::WorkshopHostMode,
+                            vec![
+                                ChoiceOption::new(
+                                    locale("短寿命（推荐）", "Short-lived (recommended)"),
+                                    "short_lived",
+                                ),
+                                ChoiceOption::new(
+                                    locale("常驻进程", "Persistent"),
+                                    "persistent",
+                                ),
+                            ],
+                            cx,
+                        ),
+                        form_narrow,
+                    ));
+                if workshop_mode == crate::settings::WorkshopHostMode::Persistent
+                    || !daemon_apps.is_empty()
+                {
+                    let status_text = if daemon_apps.is_empty() {
+                        locale(
+                            "当前没有运行中的常驻进程（发起订阅或查询时按需启动）。",
+                            "No persistent helper is currently running (started on demand).",
+                        )
+                        .to_string()
+                    } else {
+                        let list = daemon_apps
+                            .iter()
+                            .map(|id| id.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!(
+                            "{}: {list}",
+                            locale("运行中的常驻进程 AppID", "Running persistent helper AppIDs")
+                        )
+                    };
+                    workshop = workshop.child(row(
+                        locale("常驻进程状态", "Persistent helper status"),
+                        status_text,
+                        action_button(
+                            "setting-workshop-daemon-stop",
+                            locale("停止常驻进程", "Stop helper processes"),
+                            ButtonKind::Secondary,
+                            cx.listener(|this, _, _, cx| {
+                                this.stop_workshop_daemons(cx);
+                                this.notify_toast(
+                                    pick(
+                                        this.lang,
+                                        "已停止 Steam Workshop 常驻进程",
+                                        "Stopped persistent Steam Workshop helpers",
+                                    ),
+                                    Tone::Neutral,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .into_any_element(),
+                        form_narrow,
+                    ));
+                }
                 let general = div()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap_6()
                     .child(launch)
-                    .child(backup);
+                    .child(backup)
+                    .child(workshop);
                 general.into_any_element()
             }
             SettingsSection::Appearance => {
@@ -187,7 +267,44 @@ impl AppView {
                         ),
                         form_narrow,
                     ));
-                appearance.into_any_element()
+                let accent_custom = settings.accent_mode == "custom";
+                let accent_group = group(locale("强调色", "Accent color"))
+                    .child(row(
+                        locale("颜色来源", "Color source"),
+                        locale(
+                            "跟随当前游戏；自定义主题保留主题强调色，选择自定义后可覆盖全局强调色。",
+                            "Follow the current game, or use a custom colour. Custom themes keep their own accent unless Custom is selected here.",
+                        ),
+                        self.settings_segmented(
+                            "setting-accent-mode",
+                            Choice::AccentMode,
+                            vec![
+                                ChoiceOption::new(locale("跟随游戏", "Follow game"), "follow_game"),
+                                ChoiceOption::new(locale("自定义", "Custom"), "custom"),
+                            ],
+                            cx,
+                        ),
+                        form_narrow,
+                    ))
+                    .when(accent_custom, |group| {
+                        group.child(row(
+                            locale("强调色", "Accent color"),
+                            locale(
+                                "用于侧栏高亮、按钮与焦点等全局强调色，选择后立即生效。",
+                                "Used for sidebar highlight, buttons and focus accents. Applies immediately.",
+                            ),
+                            self.accent_color_control(),
+                            form_narrow,
+                        ))
+                    });
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .child(appearance)
+                    .child(accent_group)
+                    .into_any_element()
             }
             SettingsSection::Typography => {
                 let typography = group(locale("文字排版", "Text typography"))
@@ -304,7 +421,7 @@ impl AppView {
                     .child(row(
                         locale("性能预设", "Performance preset"),
                         locale(
-                            "组合前台/后台帧率、内存与下载并发。",
+                            "组合动画帧率、缓存预算与下载并发。",
                             "Combines foreground/background frame rate, memory and download concurrency.",
                         ),
                         self.settings_dropdown(
@@ -402,6 +519,7 @@ impl AppView {
                             theme::MUTED(),
                             false,
                         )
+                        .id("setting-proxy-status")
                         .into_any_element(),
                         form_narrow,
                     ));

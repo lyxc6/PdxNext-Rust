@@ -229,6 +229,7 @@ impl AppView {
     pub(super) fn choice_value(&self, choice: Choice) -> String {
         match choice {
             Choice::Appearance => self.settings.ui_appearance.clone(),
+            Choice::AccentMode => self.settings.accent_mode.clone(),
             Choice::Language => self.settings.language.clone(),
             Choice::PlaysetLayout => self.settings.playset_layout.clone(),
             Choice::BackgroundFit => self.settings.background_mode.clone(),
@@ -248,6 +249,11 @@ impl AppView {
             Choice::FontScale => self.settings.ui_font_scale.to_string(),
             Choice::Motion => MotionMode::parse(&self.settings.ui_motion).key().to_string(),
             Choice::ModBackupMissing => self.settings.mod_backup_missing.clone(),
+            Choice::WorkshopHostMode => crate::settings::WorkshopHostMode::parse(
+                &self.settings.workshop_host_mode,
+            )
+            .key()
+            .to_string(),
             Choice::PerformancePreset => self.settings.performance.preset.clone(),
             Choice::PerformanceMemory => self.settings.performance.memory_mb.to_string(),
             Choice::PerformanceForegroundFps => self.settings.performance.foreground_fps.to_string(),
@@ -321,6 +327,19 @@ impl AppView {
             | Choice::Motion => {
                 let value = value.to_owned();
                 self.apply_performance_choice(move |settings| write_choice(settings, choice, &value), cx);
+            }
+            Choice::WorkshopHostMode => {
+                let parsed = crate::settings::WorkshopHostMode::parse(value);
+                let persisted = parsed.key().to_string();
+                self.persist_with_notice(
+                    move |settings| settings.workshop_host_mode = persisted,
+                    "设置已保存",
+                    "Preference saved",
+                    cx,
+                );
+                if parsed == crate::settings::WorkshopHostMode::ShortLived {
+                    self.stop_workshop_daemons(cx);
+                }
             }
             _ => {
                 let value = value.to_owned();

@@ -134,6 +134,39 @@ impl ModBackupMissingAction {
     }
 }
 
+/// How the launcher interacts with Steamworks for Workshop subscription and
+/// download progress.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WorkshopHostMode {
+    /// Short-lived Steamworks child processes for explicit subscribe/unsubscribe
+    /// actions and pure local filesystem monitoring for download progress.
+    /// Does not keep the game marked as running or accumulate playtime.
+    #[default]
+    ShortLived,
+    /// Persistent per-app Steamworks child daemon for exact live
+    /// `ISteamUGC::GetItemDownloadInfo` progress. Steam marks the game as
+    /// running and accumulates playtime while the daemon is active.
+    Persistent,
+}
+
+impl WorkshopHostMode {
+    /// Parse the persisted value; unknown values keep the safe default.
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "persistent" => Self::Persistent,
+            _ => Self::ShortLived,
+        }
+    }
+
+    /// Persisted key.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::ShortLived => "short_lived",
+            Self::Persistent => "persistent",
+        }
+    }
+}
+
 /// Mod Studio backup preferences shared with the creation line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModBackupPreferences {

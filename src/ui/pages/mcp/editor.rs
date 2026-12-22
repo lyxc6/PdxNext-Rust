@@ -48,7 +48,7 @@ pub(super) fn confirm_key_action(
         alert
             .confirm()
             .title(title)
-            .description(Label::new(format!("{label} · {prompt}")))
+            .description(Label::new(format!("{label} · {prompt}")).id("mcp-confirm-description"))
             .ok_text(confirm)
             .ok_variant(variant)
             .cancel_text(pick(lang, "取消", "Cancel"))
@@ -208,21 +208,27 @@ pub(super) fn key_editor(
         .flex_col()
         .gap_2()
         .py_3()
-        .child(styled_text(
-            if editing.is_some() {
-                pick(lang, "编辑密钥权限", "Edit key permissions")
-            } else {
-                pick(lang, "新建密钥权限", "New key permissions")
-            },
-            TextKind::Body,
-            theme::TEXT(),
-            false,
-        ))
-        .child(muted(pick(
-            lang,
-            "写入能力还需要在“允许写入工具”中开启。",
-            "Write capabilities also need the master write switch.",
-        )))
+        .child(
+            styled_text(
+                if editing.is_some() {
+                    pick(lang, "编辑密钥权限", "Edit key permissions")
+                } else {
+                    pick(lang, "新建密钥权限", "New key permissions")
+                },
+                TextKind::Body,
+                theme::TEXT(),
+                false,
+            )
+            .id("mcp-editor-title"),
+        )
+        .child(
+            muted(pick(
+                lang,
+                "写入能力还需要在“允许写入工具”中开启。",
+                "Write capabilities also need the master write switch.",
+            ))
+            .id("mcp-editor-write-note"),
+        )
         .child(capability_rows)
         .child(row(
             pick(lang, "有效期", "Expiry"),

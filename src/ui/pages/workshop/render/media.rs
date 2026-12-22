@@ -5,7 +5,7 @@ use super::detail::clamped_media_index;
 use super::shared::*;
 use crate::ui::pages::shared_page::ellipsize;
 use crate::ui::theme;
-use crate::workshop::online::{DescriptionKind, RelatedItem};
+use crate::workshop::online::{parse_workshop_file_id, DescriptionKind, RelatedItem};
 use gpui_kit::base::Disableable as _;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::skeleton::Skeleton;
@@ -23,13 +23,13 @@ pub(super) fn workshop_description_images(detail: &ItemDetail) -> Vec<String> {
                 .value
                 .blocks
                 .iter()
-                .filter(|block| {
+                .filter(|block| block.kind == DescriptionKind::Image)
+                .map(|block| {
                     block
                         .url
-                        .as_deref()
-                        .is_some_and(|url| url == block.text.as_str())
+                        .clone()
+                        .unwrap_or_else(|| block.text.clone())
                 })
-                .map(|block| block.text.clone())
                 .collect()
         })
         .unwrap_or_default()
@@ -92,14 +92,11 @@ impl AppView {
         let inline_max_height = if self.narrow { 420.0 } else { 620.0 };
         for (index, block) in blocks.iter().enumerate() {
             let key = format!("block:{index}");
-            let is_image = block
-                .url
-                .as_deref()
-                .is_some_and(|url| url == block.text.as_str());
-            if is_image {
+            if block.kind == DescriptionKind::Image {
+                let image_url = block.url.as_deref().unwrap_or(block.text.as_str());
                 let current_image_index = description_image_index;
                 description_image_index += 1;
-                let image = match detail.gallery.get(&block.text) {
+                let image = match detail.gallery.get(image_url) {
                     Some(path) => {
                         let (width, height) =
                             inline_image_size(path, inline_max_width, inline_max_height);
@@ -125,12 +122,19 @@ impl AppView {
                             )
                             .into_any_element()
                     }
-                    None if detail.gallery_failures.contains(&block.text) => {
-                        let retry = block.text.clone();
+                    None if detail.gallery_failures.contains_key(image_url) => {
+                        let reason = detail
+                            .gallery_failures
+                            .get(image_url)
+                            .cloned()
+                            .unwrap_or_default();
+                        let retry = image_url.to_owned();
+                        let open_url = image_url.to_owned();
                         div()
+                            .id(("workshop-inline-image-failed", index))
                             .w_full()
                             .max_w(px(inline_max_width))
-                            .py_4()
+                            .py_3()
                             .px_3()
                             .rounded_md()
                             .border_1()
@@ -139,29 +143,59 @@ impl AppView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap_2()
-                            .child(styled_text(
-                                pick(lang, "图片加载失败", "Image failed to load"),
-                                TextKind::Small,
-                                theme::MUTED(),
-                                false,
-                            ))
+                            .gap_3()
                             .child(
-                                crate::ui::shared::kit_button(("workshop-inline-image-retry", index), crate::ui::shared::ButtonKind::Secondary)
-                                    .tab_stop(true)
-                                    .h(px(workshop_control_height()))
-                                    .label(pick(lang, "图片重试", "Retry image"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let epoch = this
-                                            .workshop_ui
-                                            .detail_epoch
-                                            .load(Ordering::Relaxed);
-                                        this.load_workshop_gallery(
-                                            vec![retry.clone()],
-                                            epoch,
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
+                                    .child(styled_text(
+                                        pick(lang, "图片加载失败", "Image failed to load"),
+                                        TextKind::Small,
+                                        theme::MUTED(),
+                                        false,
+                                    ))
+                                    .when(!reason.is_empty(), |col| {
+                                        col.child(styled_text(
+                                            ellipsize(&reason, 120),
+                                            TextKind::Tiny,
+                                            theme::MUTED(),
+                                            false,
+                                        ))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .when(is_web_url(&open_url), |row| {
+                                        row.child(external_button(
+                                            ("workshop-inline-image-open", index),
+                                            pick(lang, "浏览器打开", "Open in browser"),
+                                            open_url.clone(),
                                             cx,
-                                        );
-                                    })),
+                                        ))
+                                    })
+                                    .child(
+                                        crate::ui::shared::kit_button(("workshop-inline-image-retry", index), crate::ui::shared::ButtonKind::Secondary)
+                                            .tab_stop(true)
+                                            .h(px(workshop_control_height()))
+                                            .label(pick(lang, "图片重试", "Retry image"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let epoch = this
+                                                    .workshop_ui
+                                                    .detail_epoch
+                                                    .load(Ordering::Relaxed);
+                                                this.load_workshop_gallery_targets(
+                                                    vec![(retry.clone(), true)],
+                                                    epoch,
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
                             )
                             .into_any_element()
                     }
@@ -177,6 +211,76 @@ impl AppView {
                         .into_any_element(),
                 };
                 column = column.child(div().w_full().flex().child(image));
+                continue;
+            }
+            if block.kind == DescriptionKind::Divider {
+                column = column.child(
+                    div()
+                        .w_full()
+                        .h(px(1.0))
+                        .my_2()
+                        .bg(rgb(theme::BORDER_SOFT())),
+                );
+                continue;
+            }
+            if block.kind == DescriptionKind::Link {
+                let url = block.url.clone().unwrap_or_else(|| block.text.clone());
+                let app_id = detail.item.app_id;
+                let link_row: AnyElement = if let Some(target_id) = parse_workshop_file_id(&url) {
+                    let placeholder = related_workshop_item(
+                        app_id,
+                        &RelatedItem {
+                            id: target_id.clone(),
+                            title: if block.text == url {
+                                format!("Workshop #{target_id}")
+                            } else {
+                                block.text.clone()
+                            },
+                            preview_url: None,
+                        },
+                    );
+                    let open_url = url.clone();
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            crate::ui::shared::kit_button(
+                                ("workshop-inline-mod", index),
+                                crate::ui::shared::ButtonKind::Secondary,
+                            )
+                            .tab_stop(true)
+                            .h(px(workshop_control_height()))
+                            .label(ellipsize(&item_title(&placeholder), 64))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.show_workshop_item(placeholder.clone(), false, true, cx)
+                            })),
+                        )
+                        .when(is_web_url(&open_url), |row| {
+                            row.child(external_button(
+                                ("workshop-inline-mod-browser", index),
+                                pick(lang, "浏览器打开", "Open in browser"),
+                                open_url,
+                                cx,
+                            ))
+                        })
+                        .into_any_element()
+                } else if is_web_url(&url) {
+                    div()
+                        .flex()
+                        .child(external_button(
+                            ("workshop-inline-link", index),
+                            ellipsize(&block.text, 80),
+                            url,
+                            cx,
+                        ))
+                        .into_any_element()
+                } else {
+                    styled_text(block.text.clone(), TextKind::Body, theme::TEXT(), false)
+                        .into_any_element()
+                };
+                column = column.child(link_row);
                 continue;
             }
             let mut body = match block.kind {
@@ -199,7 +303,34 @@ impl AppView {
                     .text_size(px(theme::typography().body()))
                     .child(div().flex_shrink_0().child("•"))
                     .child(div().flex_1().min_w_0().child(block.text.clone())),
-                DescriptionKind::Paragraph => div()
+                DescriptionKind::Quote => div()
+                    .w_full()
+                    .min_w_0()
+                    .pl_3()
+                    .pr_3()
+                    .py_2()
+                    .rounded_sm()
+                    .border_l_2()
+                    .border_color(rgb(theme::ACCENT()))
+                    .bg(rgb(theme::SURFACE()))
+                    .text_size(px(theme::typography().body()))
+                    .text_color(rgb(theme::MUTED()))
+                    .child(block.text.clone()),
+                DescriptionKind::Code => div()
+                    .w_full()
+                    .min_w_0()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(theme::BORDER_SOFT()))
+                    .bg(rgb(theme::SURFACE()))
+                    .font_family(theme::typography().mono_family)
+                    .text_size(px((theme::typography().body() - 1.0).max(11.0)))
+                    .child(block.text.clone()),
+                DescriptionKind::Paragraph
+                | DescriptionKind::Image
+                | DescriptionKind::Link
+                | DescriptionKind::Divider => div()
                     .min_w_0()
                     .text_size(px(theme::typography().body()))
                     .child(block.text.clone()),
@@ -209,12 +340,50 @@ impl AppView {
                 .as_ref()
                 .filter(|url| *url != &block.text && is_web_url(url))
             {
-                body = body.child(div().mt_1().flex().child(external_button(
-                    ("workshop-inline-link", index),
-                    url.clone(),
-                    url.clone(),
-                    cx,
-                )));
+                if let Some(target_id) = parse_workshop_file_id(url) {
+                    let placeholder = related_workshop_item(
+                        detail.item.app_id,
+                        &RelatedItem {
+                            id: target_id.clone(),
+                            title: format!("Workshop #{target_id}"),
+                            preview_url: None,
+                        },
+                    );
+                    let open_url = url.clone();
+                    body = body.child(
+                        div()
+                            .mt_1()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                crate::ui::shared::kit_button(
+                                    ("workshop-inline-mod-ref", index),
+                                    crate::ui::shared::ButtonKind::Secondary,
+                                )
+                                .tab_stop(true)
+                                .h(px(workshop_control_height()))
+                                .label(ellipsize(&item_title(&placeholder), 48))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.show_workshop_item(placeholder.clone(), false, true, cx)
+                                })),
+                            )
+                            .child(external_button(
+                                ("workshop-inline-link", index),
+                                pick(lang, "浏览器打开", "Open in browser"),
+                                open_url,
+                                cx,
+                            )),
+                    );
+                } else {
+                    body = body.child(div().mt_1().flex().child(external_button(
+                        ("workshop-inline-link", index),
+                        url.clone(),
+                        url.clone(),
+                        cx,
+                    )));
+                }
             }
             column = column.child(render_translation_node(
                 detail,
@@ -439,7 +608,7 @@ pub(super) fn workshop_media_overlay(
     let active_index = clamped_media_index(selected_index, count);
     let current_url = images[active_index].clone();
     let current_path = detail.gallery.get(&current_url);
-    let current_failed = detail.gallery_failures.contains(&current_url);
+    let current_failed = detail.gallery_failures.contains_key(&current_url);
     let heading = match source {
         MediaSource::Gallery => pick(lang, "图集", "Gallery"),
         MediaSource::Description => pick(lang, "简介配图", "Description images"),
@@ -462,7 +631,13 @@ pub(super) fn workshop_media_overlay(
             .with_fallback(|| div().size_full().into_any_element())
             .into_any_element(),
         None if current_failed => {
+            let reason = detail
+                .gallery_failures
+                .get(&current_url)
+                .cloned()
+                .unwrap_or_default();
             let retry_url = current_url.clone();
+            let is_description = source == MediaSource::Description;
             div()
                 .size_full()
                 .flex()
@@ -476,6 +651,14 @@ pub(super) fn workshop_media_overlay(
                     theme::MUTED(),
                     false,
                 ))
+                .when(!reason.is_empty(), |col| {
+                    col.child(styled_text(
+                        ellipsize(&reason, 120),
+                        TextKind::Tiny,
+                        theme::MUTED(),
+                        false,
+                    ))
+                })
                 .child(
                     crate::ui::shared::kit_button("workshop-media-retry", crate::ui::shared::ButtonKind::Secondary)
                         .tab_stop(true)
@@ -486,7 +669,11 @@ pub(super) fn workshop_media_overlay(
                                 .workshop_ui
                                 .detail_epoch
                                 .load(Ordering::Relaxed);
-                            this.load_workshop_gallery(vec![retry_url.clone()], epoch, cx);
+                            this.load_workshop_gallery_targets(
+                                vec![(retry_url.clone(), is_description)],
+                                epoch,
+                                cx,
+                            );
                         })),
                 )
                 .into_any_element()
@@ -638,7 +825,7 @@ pub(super) fn workshop_media_overlay(
                                     .object_fit(ObjectFit::Contain)
                                     .with_fallback(|| div().size_full().into_any_element())
                                     .into_any_element(),
-                                None if detail.gallery_failures.contains(url) => div()
+                                None if detail.gallery_failures.contains_key(url) => div()
                                     .size_full()
                                     .flex()
                                     .items_center()

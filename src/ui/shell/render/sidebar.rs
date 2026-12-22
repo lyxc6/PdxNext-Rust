@@ -125,10 +125,11 @@ fn sidebar_indicator(
         .h(px(NAV_INDICATOR_HEIGHT))
         .rounded_full()
         .bg(gpui::rgb(theme::ACCENT()));
-    Some(if animate {
+    Some(if animate && crate::settings::current_performance().sidebar_motion {
         bar.with_animation(
             ("sidebar-indicator", epoch as usize),
-            gpui::Animation::new(Duration::from_millis(160)).with_easing(gpui::ease_in_out),
+            crate::ui::motion::timed_animation(Duration::from_millis(160), true)
+                .with_easing(gpui::ease_in_out),
             move |this, delta| {
                 let y = indicator_animation_top(from, target, delta);
                 painted.set(y);
@@ -245,7 +246,8 @@ impl AppView {
             let epoch = self.sidebar_hover_epoch;
             icon.with_animation(
                 ("nav-icon-bounce", epoch as usize),
-                gpui::Animation::new(hover_duration).with_easing(gpui::ease_out_quint()),
+                crate::ui::motion::timed_animation(hover_duration, true)
+                    .with_easing(gpui::ease_out_quint()),
                 move |this, delta| this.mt(px(hover_bounce_offset(delta))),
             )
             .into_any_element()
@@ -509,12 +511,14 @@ impl AppView {
             .bg(gpui::rgb(theme::SIDEBAR()))
             .border_r_1()
             .border_color(gpui::rgb(theme::BORDER_SOFT()));
-        if !sidebar_width_animates(reduced_motion, target_width, anim_from) {
+        if !sidebar_width_animates(reduced_motion, target_width, anim_from)
+            || !crate::settings::current_performance().sidebar_motion
+        {
             anim_width.set(target_width);
             return outer.w(px(target_width)).child(inner).into_any_element();
         }
-        let animation =
-            gpui::Animation::new(Duration::from_millis(160)).with_easing(gpui::ease_in_out);
+        let animation = crate::ui::motion::timed_animation(Duration::from_millis(160), true)
+            .with_easing(gpui::ease_in_out);
         outer
             .w(px(anim_from))
             .child(inner)

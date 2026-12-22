@@ -43,10 +43,10 @@ impl AppView {
             (
                 "setting-performance-foreground",
                 Choice::PerformanceForegroundFps,
-                locale("前台帧率上限", "Foreground frame cap"),
+                locale("前台动画帧率上限", "Foreground animation FPS cap"),
                 locale(
-                    "前台渲染的刷新上限；跟随显示器或选择常用值。",
-                    "The upper refresh limit while focused; follow the display or pick a cap.",
+                    "控制前台界面动画的调度上限（Animation::with_max_fps）；跟随显示器时同步 VSync。",
+                    "Caps foreground UI animation scheduling (Animation::with_max_fps); follows display VSync otherwise.",
                 ),
                 vec![
                     ChoiceOption::new(locale("跟随显示器", "Follow display"), "0"),
@@ -60,8 +60,11 @@ impl AppView {
             (
                 "setting-performance-background",
                 Choice::PerformanceBackgroundFps,
-                locale("后台帧率上限", "Background frame cap"),
-                locale("窗口失焦时放慢绘制，但界面仍会更新。", "Slows drawing when unfocused while still updating the UI."),
+                locale("失焦动画帧率上限", "Unfocused animation FPS cap"),
+                locale(
+                    "窗口失焦时降低动画调度频率（Animation::with_max_fps）并放慢后台轮询。",
+                    "Lowers animation scheduling (Animation::with_max_fps) and background polling while unfocused.",
+                ),
                 vec![
                     ChoiceOption::new("5 Hz", "5"),
                     ChoiceOption::new("10 Hz", "10"),
@@ -86,7 +89,10 @@ impl AppView {
                 "setting-performance-image-quality",
                 Choice::PerformanceImageQuality,
                 locale("图片质量", "Image quality"),
-                locale("封面与详情图的解码档位。", "Decode tier for covers and detail images."),
+                locale(
+                    "控制背景与卡片图的后台降采样上限（1280/480、1600/640、2560/1024）。",
+                    "Sets background downsampling edge caps for backdrops and cards (1280/480, 1600/640, 2560/1024).",
+                ),
                 vec![
                     ChoiceOption::new(locale("节省内存", "Saver"), "saver"),
                     ChoiceOption::new(locale("均衡", "Balanced"), "balanced"),
@@ -137,11 +143,14 @@ impl AppView {
                 form_narrow,
             ))
             .child(row(
-                locale("最小化暂停", "Pause when minimized"),
-                locale("窗口最小化后停止主动请求绘制。", "Stop requesting paint work while minimized."),
+                locale("最小化暂停刷新", "Pause refreshes when minimized"),
+                locale(
+                    "窗口最小化时停止主动重绘与非关键轮询（配合底层 VSync 休眠）。",
+                    "Suspends proactive repaints and non-critical polling while minimized (paired with VSync sleep).",
+                ),
                 self.settings_switch(
                     "setting-performance-minimize-pause",
-                    locale("最小化暂停", "Pause when minimized"),
+                    locale("最小化暂停刷新", "Pause refreshes when minimized"),
                     performance.minimize_pause,
                     Choice::PerformanceMinimizePause,
                     cx,
@@ -149,11 +158,14 @@ impl AppView {
                 form_narrow,
             ))
             .child(row(
-                locale("空闲停帧", "Pause when idle"),
-                locale("没有动效在播放时不持续请求帧。", "Do not keep requesting frames when nothing animates."),
+                locale("空闲减少刷新", "Throttle idle refreshes"),
+                locale(
+                    "无动画播放时停止持续请求重绘并降低后台采样唤醒。",
+                    "Avoids requesting frames when idle and reduces background sampling wakeups.",
+                ),
                 self.settings_switch(
                     "setting-performance-idle-pause",
-                    locale("空闲停帧", "Pause when idle"),
+                    locale("空闲减少刷新", "Throttle idle refreshes"),
                     performance.idle_pause,
                     Choice::PerformanceIdlePause,
                     cx,

@@ -2,7 +2,12 @@ use super::prelude::*;
 use super::model::*;
 
 impl AppView {
-    pub(super) fn home_news_row(&mut self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn home_news_row(
+        &mut self,
+        lang: Lang,
+        version_label: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let visible: Vec<home_news::NewsSlot> = NEWS_SLOTS
             .into_iter()
             .filter(|slot| !self.home_news.feed.for_slot(*slot).is_empty())
@@ -30,6 +35,13 @@ impl AppView {
             self.prefs.reduced_motion || cx.reduce_motion(),
         );
         let body_size = self.typography.body();
+        let gap = if narrow { 8.0 } else { 12.0 };
+        let card_widths: Vec<f32> = visible
+            .iter()
+            .map(|slot| news_card_width(*slot, narrow).min(available.max(1.0)))
+            .collect();
+        let row_width = card_widths.iter().sum::<f32>()
+            + gap * (card_widths.len().saturating_sub(1) as f32);
         let mut row = div()
             .id("home-news-row")
             .w_full()
@@ -38,10 +50,9 @@ impl AppView {
             .flex_row()
             .items_start()
             .justify_center()
-            .gap(px(if narrow { 8.0 } else { 12.0 }))
-            .pb(px(48.0));
+            .gap(px(gap));
 
-        for slot in visible {
+        for (slot, card_width) in visible.into_iter().zip(card_widths.into_iter()) {
             let index = news_slot_index(slot);
             let cards = self.home_news.feed.for_slot(slot);
             let card_index = self.home_news.indices[index].min(cards.len() - 1);
@@ -52,7 +63,7 @@ impl AppView {
             let mut card_div = div()
                 .id(format!("home-news-card-{index}-{card_index}"))
                 .relative()
-                .w(px(news_card_width(slot, narrow).min(available.max(1.0))))
+                .w(px(card_width))
                 .h(px(NEWS_CARD_HEIGHT))
                 .flex_shrink_0()
                 .bg(gpui::rgba(crate::ui::theme::GLASS_SURFACE()))
@@ -67,31 +78,40 @@ impl AppView {
                     }
                 }));
 
+            let has_text = !card.title.trim().is_empty() || !card.body.trim().is_empty();
+            let has_dots = cards.len() > 1;
             if let Some(path) = card.image_path.clone() {
-                // The real Braze art stays the row background; a bottom
-                // gradient keeps the overlaid title and body readable.
-                card_div = card_div
-                    .child(
-                        img(path)
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full()
-                            .object_fit(ObjectFit::Cover),
-                    )
-                    .child(
+                // The real Braze art stays un-dimmed; add a bottom scrim only
+                // when overlay copy or carousel dots need contrast.
+                card_div = card_div.child(
+                    img(path)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                );
+                if has_text || has_dots {
+                    let scrim_height = if has_text { 88.0 } else { 32.0 };
+                    let scrim_color = if has_text {
+                        crate::ui::theme::SCRIM_HEAVY()
+                    } else {
+                        crate::ui::theme::SCRIM_MEDIUM()
+                    };
+                    card_div = card_div.child(
                         div()
                             .absolute()
                             .left_0()
                             .right_0()
                             .bottom_0()
-                            .h_full()
+                            .h(px(scrim_height))
                             .bg(gpui::linear_gradient(
-                                0.0,
+                                180.0,
                                 gpui::linear_color_stop(gpui::transparent_black(), 0.0),
-                                gpui::linear_color_stop(gpui::rgba(crate::ui::theme::SCRIM_HEAVY()), 1.0),
+                                gpui::linear_color_stop(gpui::rgba(scrim_color), 1.0),
                             )),
                     );
+                }
             }
             let ink = home_ink_for(false);
             if !card.title.trim().is_empty() || !card.body.trim().is_empty() {
@@ -110,6 +130,7 @@ impl AppView {
                 if !card.title.trim().is_empty() {
                     text_block = text_block.child(
                         Label::new(card.title.clone())
+                            .id(format!("home-news-title-{index}-{card_index}"))
                             .font_family(self.typography.font_family.clone())
                             .text_color(gpui::rgb(home_painted(ink.primary)))
                             .text_size(px(body_size))
@@ -121,6 +142,7 @@ impl AppView {
                 if !card.body.trim().is_empty() {
                     text_block = text_block.child(
                         Label::new(card.body.clone())
+                            .id(format!("home-news-body-{index}-{card_index}"))
                             .font_family(self.typography.font_family.clone())
                             .text_color(gpui::rgb(home_painted(ink.secondary)))
                             .text_size(px(self.typography.helper()))
@@ -148,6 +170,7 @@ impl AppView {
                                     .map(|i| if i == card_index { "●" } else { "○" })
                                     .collect::<String>(),
                             )
+                            .id(format!("home-news-dots-{index}-{card_index}"))
                             .text_color(gpui::rgb(home_painted(ink.secondary)))
                             .text_size(px(10.0)),
                         ),
@@ -213,6 +236,7 @@ impl AppView {
                         }))
                         .child(
                             Label::new("‹")
+                                .id(format!("home-news-prev-label-{index}"))
                                 .text_color(gpui::rgb(home_painted(ink.primary)))
                                 .text_size(px(18.0)),
                         ),
@@ -253,6 +277,7 @@ impl AppView {
                         }))
                         .child(
                             Label::new("›")
+                                .id(format!("home-news-next-label-{index}"))
                                 .text_color(gpui::rgb(home_painted(ink.primary)))
                                 .text_size(px(18.0)),
                         ),
@@ -260,7 +285,7 @@ impl AppView {
             }
             let news_motion = motion::MotionSpec::preset(motion::MotionPreset::Quick)
                 .resolve(motion_resolution);
-            if news_motion.is_static() {
+            if news_motion.is_static() || !self.settings.performance.skeleton_motion {
                 row = row.child(slot_div);
             } else {
                 row = row.child(slot_div.with_animation(
@@ -268,11 +293,43 @@ impl AppView {
                         "home-news-in-{index}-{card_index}-{}",
                         self.home_news.generation
                     ),
-                    gpui::Animation::new(news_motion.total()),
+                    motion::timed_animation(news_motion.total(), true),
                     move |this, raw| this.opacity(news_motion.opacity(raw)),
                 ));
             }
         }
-        row.into_any_element()
+        let version_ink = home_ink_for(false);
+        div()
+            .w_full()
+            .pb(px(48.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .when_some(version_label, |this, text| {
+                this.child(
+                    div()
+                        .w(px(row_width))
+                        .mb(px(8.0))
+                        .flex()
+                        .justify_end()
+                        .child(
+                            div()
+                                .px(px(8.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .bg(gpui::rgba(crate::ui::theme::SCRIM_MEDIUM()))
+                                .child(
+                                    Label::new(text.to_string())
+                                        .id("home-news-version")
+                                        .font_family(self.typography.font_family.clone())
+                                        .text_color(gpui::rgb(home_painted(version_ink.primary)))
+                                        .text_size(px(self.typography.helper()))
+                                        .font_semibold(),
+                                ),
+                        ),
+                )
+            })
+            .child(row)
+            .into_any_element()
     }
 }

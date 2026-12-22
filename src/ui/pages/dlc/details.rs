@@ -202,8 +202,9 @@ pub(super) fn render_details(
                 .flex()
                 .flex_col()
                 .gap_3()
-                .children(rows.into_iter().map(|(source, translated, error)| {
+                .children(rows.into_iter().enumerate().map(|(index, (source, translated, error))| {
                     div()
+                        .id(("dlc-detail-row", index))
                         .flex()
                         .flex_col()
                         .gap_1()

@@ -228,7 +228,9 @@ impl AppView {
                 if !active {
                     break;
                 }
-                executor.timer(SAMPLE_INTERVAL).await;
+                let wait = crate::settings::current_performance()
+                    .poll_interval_for(SAMPLE_INTERVAL, true, false);
+                executor.timer(wait).await;
             }
         });
         self.diagnostics_view.process_task = Some(task);
@@ -272,7 +274,9 @@ impl AppView {
         let task = cx.spawn(async move |view, cx| {
             let executor = cx.background_executor().clone();
             loop {
-                executor.timer(FOLLOW_INTERVAL).await;
+                let wait = crate::settings::current_performance()
+                    .poll_interval_for(FOLLOW_INTERVAL, true, false);
+                executor.timer(wait).await;
                 let active = view
                     .update(cx, |this, cx| {
                         if this.route != Route::Diagnostics

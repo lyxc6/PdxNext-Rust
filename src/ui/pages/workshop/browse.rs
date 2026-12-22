@@ -88,6 +88,10 @@ impl AppView {
             per_page: ui.per_page,
         };
         let same_request = ui.request.as_ref() == Some(&request);
+        let same_query = ui
+            .request
+            .as_ref()
+            .is_some_and(|previous| previous.same_query_except_page(&request));
         if !force && same_request {
             return;
         }
@@ -102,13 +106,19 @@ impl AppView {
             ui.close_detail();
             ui.detail_history.clear();
             ui.detail_return = None;
-            ui.scroll = UniformListScrollHandle::new();
             match cached_page {
                 Some(page) => {
+                    ui.scroll = UniformListScrollHandle::new();
                     ui.result = Some(page.clone());
                     ui.rows = Arc::new(page.items);
                 }
+                None if same_query && ui.result.is_some() => {
+                    // Only the page number changed: keep the previous page's
+                    // cards and paging metadata on screen while loading so
+                    // total pages and page shortcuts do not blink away.
+                }
                 None => {
+                    ui.scroll = UniformListScrollHandle::new();
                     ui.covers.clear();
                     ui.cover_failures.clear();
                     ui.backdrops.clear();
@@ -153,6 +163,17 @@ impl AppView {
                             }
                         }
                         let rows = Arc::new(std::mem::take(&mut page.items));
+                        let page_changed = ui
+                            .result
+                            .as_ref()
+                            .is_some_and(|previous| previous.page != page.page);
+                        if page_changed {
+                            ui.scroll = UniformListScrollHandle::new();
+                            ui.covers.clear();
+                            ui.cover_failures.clear();
+                            ui.backdrops.clear();
+                            ui.backdrop_failures.clear();
+                        }
                         ui.rows = rows.clone();
                         ui.result = Some(page);
                         this.load_workshop_covers(rows, epoch, cx);

@@ -116,6 +116,27 @@ fn run_steam_host(args: &[String]) -> i32 {
             println!("{line}");
             if ok { 0 } else { 1 }
         }
+        pdxnext_rust::workshop::subscription::DAEMON_VERB => {
+            let app_id = args.get(1).and_then(|value| value.parse::<u32>().ok());
+            let library = args.get(2).map(std::path::PathBuf::from);
+            match (app_id, library) {
+                (Some(app_id), Some(library)) => {
+                    pdxnext_rust::workshop::subscription::run_daemon_host_verb(&library, app_id)
+                }
+                _ => {
+                    println!(
+                        "{}",
+                        pdxnext_rust::steam::host::format_result_line(
+                            &pdxnext_rust::steam::host::HostAchievementsResult::failure(
+                                pdxnext_rust::steam::host::HostErrorCode::BadRequest,
+                                "workshop daemon host verb needs an app id and a library path",
+                            ),
+                        )
+                    );
+                    1
+                }
+            }
+        }
         pdxnext_rust::workshop::subscription::STATUS_VERB
         | pdxnext_rust::workshop::subscription::SUBSCRIBE_VERB
         | pdxnext_rust::workshop::subscription::UNSUBSCRIBE_VERB => {

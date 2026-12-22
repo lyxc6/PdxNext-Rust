@@ -1710,23 +1710,16 @@ fn fallback_button_art(game: &GameInstallation) -> Option<PathBuf> {
 /// Accent colour per game: each game keeps its own identity rather than a
 /// shared shell accent.
 fn accent_for(game: &GameInstallation, theme: &HomeTheme) -> u32 {
-    match game.id.as_str() {
-        "victoria3" => 0xE9C58AFF,
-        "cities_skylines" => 0x4FD2E0FF,
-        "cities_skylines_2" => 0x86C7F5FF,
-        "ck3" => 0xE8C06AFF,
-        "hoi4" => 0xB9C7D6FF,
-        "stellaris" => 0x7FD4C6FF,
-        _ => {
-            let text = theme.button_text;
-            let alpha = text & 0xFF;
-            let rgb = text & 0x00FF_FFFF;
-            if rgb == 0 {
-                0xE8B86BFF
-            } else {
-                (rgb << 8) | alpha
-            }
-        }
+    if let Some(rgb) = crate::ui::palette::game_accent_rgb(&game.id) {
+        return (rgb << 8) | 0xFF;
+    }
+    let text = theme.button_text;
+    let alpha = text & 0xFF;
+    let rgb = text & 0x00FF_FFFF;
+    if rgb == 0 {
+        0xE8B86BFF
+    } else {
+        (rgb << 8) | alpha
     }
 }
 

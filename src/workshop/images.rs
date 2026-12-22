@@ -1,4 +1,4 @@
-use super::cache::{atomic_write, build_curl_command, settings_for_cache_root};
+use super::cache::{atomic_write, build_curl_command, sanitize_curl_stderr, settings_for_cache_root};
 use super::persistence::store_for_cache_root;
 use crate::contracts::{AppError, AppResult, ErrorKind};
 use crate::store::{now_ms, BoundedCache, ImageRecord};
@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 const IMAGE_LIMIT: usize = 12 * 1024 * 1024;
@@ -18,6 +18,44 @@ const STEAM_IMAGE_HOSTS: &[&str] = &[
     "steamcdn-a.akamaihd.net",
 ];
 static IMAGE_LOCKS: [Mutex<()>; 8] = [const { Mutex::new(()) }; 8];
+
+/// Process-wide permit gate honoring `PerformanceSettings::download_concurrency`.
+struct DownloadPermit {
+    state: Mutex<usize>,
+    ready: Condvar,
+}
+
+impl DownloadPermit {
+    fn acquire(&'static self, max_parallel: usize) -> DownloadPermitGuard {
+        let limit = max_parallel.clamp(1, 16);
+        let mut active = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while *active >= limit {
+            active = self.ready.wait(active).unwrap_or_else(|e| e.into_inner());
+        }
+        *active += 1;
+        DownloadPermitGuard { permit: self }
+    }
+}
+
+struct DownloadPermitGuard {
+    permit: &'static DownloadPermit,
+}
+
+impl Drop for DownloadPermitGuard {
+    fn drop(&mut self) {
+        let mut active = self.permit.state.lock().unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+        self.permit.ready.notify_one();
+    }
+}
+
+fn download_permit() -> &'static DownloadPermit {
+    static PERMIT: OnceLock<DownloadPermit> = OnceLock::new();
+    PERMIT.get_or_init(|| DownloadPermit {
+        state: Mutex::new(0),
+        ready: Condvar::new(),
+    })
+}
 
 /// Bounded hot layer for validated image paths. It is memory only, so a
 /// render-time lookup never touches the database.
@@ -116,6 +154,57 @@ pub fn load_workshop_image(cache_root: &Path, url: &str) -> AppResult<PathBuf> {
     )
 }
 
+/// Fetch an inline image referenced in a Workshop mod description.
+///
+/// Accepts public `https://` hosts (not just Steam CDNs) while rejecting
+/// non-HTTPS, credentials-in-URL, localhost, `.local`, `.internal`, and raw
+/// IP literals. Transfers remain bounded by `IMAGE_LIMIT`, magic-byte
+/// validation, and `DownloadPermit`.
+pub fn load_workshop_description_image(cache_root: &Path, url: &str) -> AppResult<PathBuf> {
+    let root = workshop_root(cache_root);
+    let digest = public_image_key(url).ok_or_else(|| {
+        AppError::new(
+            ErrorKind::InvalidData,
+            "Invalid or disallowed description image URL",
+        )
+    })?;
+    let settings = settings_for_cache_root(&root);
+    if !settings.online_images_enabled {
+        return Err(AppError::unsupported("Online images are disabled"));
+    }
+    let directory = root.join("workshop-description-images");
+    let key = format!("{digest:x}");
+    let lock = &IMAGE_LOCKS[usize::from(digest[0]) % IMAGE_LOCKS.len()];
+    let _guard = lock.lock().unwrap_or_else(|err| err.into_inner());
+    let hot_key = format!("workshop-description-images:{key}");
+    if let Some(path) = hot_images().get(&hot_key) {
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    let cached = cached_image(&directory, &key);
+    let lifetime = Duration::from_secs(u64::from(settings.thumbnail_cache_days) * 86_400);
+    if let Some(path) = &cached {
+        if fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age < lifetime))
+        {
+            hot_images().insert(hot_key, path.clone(), path_weight(path));
+            return Ok(path.clone());
+        }
+    }
+    let _permit = download_permit().acquire(
+        crate::settings::current_performance().effective_download_concurrency(false),
+    );
+    match fetch_image(&directory, &key, url, settings.effective_proxy().as_deref()) {
+        Ok(path) => {
+            hot_images().insert(hot_key, path.clone(), path_weight(&path));
+            Ok(path)
+        }
+        Err(error) => cached.ok_or(error),
+    }
+}
+
 /// Fetch an allow-listed remote image into a named cache directory.
 ///
 /// Shared by workshop covers and Home news art: the caller names the cache
@@ -160,6 +249,9 @@ pub(crate) fn load_remote_image(
         }
     }
 
+    let _permit = download_permit().acquire(
+        crate::settings::current_performance().effective_download_concurrency(false),
+    );
     match fetch_image(&directory, &key, url, settings.effective_proxy().as_deref()) {
         Ok(path) => {
             hot_images().insert(hot_key, path.clone(), path_weight(&path));
@@ -209,6 +301,38 @@ fn touch_image_index(cache_root: &Path, key: &str) {
     }
 }
 
+/// Validate a public `https://` image URL for inline Workshop description images.
+/// Rejects local/private/raw-IP hosts, credentials, whitespace, and control chars.
+fn public_image_key(url: &str) -> Option<sha2::digest::Output<Sha256>> {
+    if url.contains(['\\', '\r', '\n'])
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+    if path.is_empty() || host.is_empty() || host.contains(['@', ':', '[', ']']) {
+        return None;
+    }
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower.ends_with(".internal")
+        || !lower.contains('.')
+        || lower.starts_with('.')
+        || lower.ends_with('.')
+    {
+        return None;
+    }
+    if lower.parse::<std::net::IpAddr>().is_ok() {
+        return None;
+    }
+    let valid_host = lower
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'));
+    valid_host.then(|| Sha256::digest(url.as_bytes()))
+}
+
 fn image_key(url: &str, hosts: &[&str]) -> Option<sha2::digest::Output<Sha256>> {
     let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
     let valid_host = host
@@ -237,15 +361,29 @@ fn cached_image(directory: &Path, key: &str) -> Option<PathBuf> {
 
 fn fetch_image(directory: &Path, key: &str, url: &str, proxy: Option<&str>) -> AppResult<PathBuf> {
     let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
-    let output = build_curl_command(curl, url, Path::new("-"), "8", proxy)
+    let output = build_curl_command(curl, url, Path::new("-"), "12", proxy)
         .args(["--max-filesize", &IMAGE_LIMIT.to_string()])
         .output()
         .map_err(|error| AppError::io("Run the Steam image client", error))?;
-    if !output.status.success() || output.stdout.len() > IMAGE_LIMIT {
-        return Err(AppError::new(ErrorKind::Network, "Steam image unavailable"));
+    if !output.status.success() {
+        let stderr =
+            sanitize_curl_stderr(&String::from_utf8_lossy(&output.stderr), proxy);
+        let message = if stderr.is_empty() {
+            "Image request failed".to_string()
+        } else {
+            stderr
+        };
+        return Err(AppError::new(ErrorKind::Network, message));
     }
-    let extension = image_extension(&output.stdout)
-        .ok_or_else(|| AppError::new(ErrorKind::InvalidData, "Unsupported Steam image format"))?;
+    if output.stdout.len() > IMAGE_LIMIT {
+        return Err(AppError::new(
+            ErrorKind::InvalidData,
+            "Image exceeds 12 MB limit",
+        ));
+    }
+    let extension = image_extension(&output.stdout).ok_or_else(|| {
+        AppError::new(ErrorKind::InvalidData, "Response is not a supported image format")
+    })?;
     let path = directory.join(format!("{key}.{extension}"));
     atomic_write(&path, &output.stdout)?;
     for old in IMAGE_EXTENSIONS.iter().filter(|old| **old != extension) {
@@ -286,5 +424,20 @@ mod tests {
     fn html_error_pages_are_not_cached_as_images() {
         assert_eq!(image_extension(b"RIFF\x00\x00\x00\x00WEBP"), Some("webp"));
         assert_eq!(image_extension(b"<html>not found</html>"), None);
+    }
+
+    #[test]
+    fn public_description_image_urls_allow_external_https_and_block_private_hosts() {
+        assert!(public_image_key("https://i.imgur.com/fVVaDCS.gif").is_some());
+        assert!(public_image_key("https://images.steamusercontent.com/ugc/123/hash/").is_some());
+        assert!(public_image_key("http://i.imgur.com/fVVaDCS.gif").is_none());
+        assert!(public_image_key("https://localhost/a.png").is_none());
+        assert!(public_image_key("https://127.0.0.1/a.png").is_none());
+        assert!(public_image_key("https://192.168.1.1/a.png").is_none());
+        assert!(public_image_key("https://printer.local/a.png").is_none());
+        assert!(public_image_key("https://internal.internal/a.png").is_none());
+        assert!(public_image_key("https://user@i.imgur.com/a.png").is_none());
+        assert!(public_image_key("https://i.imgur.com:8080/a.png").is_none());
+        assert!(public_image_key("https://intranet/a.png").is_none());
     }
 }

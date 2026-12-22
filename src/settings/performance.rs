@@ -230,6 +230,74 @@ impl PerformanceSettings {
             .saturating_mul(32)
             .clamp(64, 65_536)
     }
+
+    /// Target animation frame cap for `gpui::Animation::with_max_fps`.
+    ///
+    /// Returns `None` while focused with `FOREGROUND_FOLLOW`, letting GPUI
+    /// follow the display VSync. While unfocused, `background_fps` always caps
+    /// animation scheduling.
+    pub fn animation_max_fps(&self, window_active: bool) -> Option<f32> {
+        let fps = if window_active {
+            self.foreground_fps
+        } else {
+            self.background_fps
+        };
+        (fps > 0).then_some(fps as f32)
+    }
+
+    /// Effective polling interval for background tasks after applying
+    /// `background_fps` and `game_eco`.
+    pub fn poll_interval_for(
+        &self,
+        base: Duration,
+        window_active: bool,
+        game_running: bool,
+    ) -> Duration {
+        let mut interval = base;
+        if !window_active {
+            let factor = if self.background_fps <= 5 {
+                4
+            } else if self.background_fps <= 15 {
+                2
+            } else {
+                1
+            };
+            interval = interval.saturating_mul(factor);
+        }
+        if self.game_eco && game_running {
+            interval = interval.saturating_mul(4).max(Duration::from_secs(5));
+        }
+        interval
+    }
+
+    /// Maximum concurrent background downloads / remote fetches.
+    pub fn effective_download_concurrency(&self, game_running: bool) -> usize {
+        let base = self.download_concurrency.clamp(1, 16) as usize;
+        if self.game_eco && game_running {
+            (base / 2).max(1)
+        } else {
+            base
+        }
+    }
+
+    /// Whether proactive background work should pause while the window is
+    /// minimized/paused.
+    pub fn should_pause_background_work(&self, window_paused: bool) -> bool {
+        self.minimize_pause && window_paused
+    }
+
+    /// Coalescing window for image-decode / async UI notifications.
+    pub fn notify_coalesce(&self, window_active: bool) -> Duration {
+        if !window_active {
+            return Duration::from_millis(120);
+        }
+        let min_frame = if self.foreground_fps > 0 {
+            Duration::from_secs_f64(1.0 / self.foreground_fps as f64)
+        } else {
+            Duration::from_millis(16)
+        };
+        min_frame.max(Duration::from_millis(32))
+    }
 }
 
 /// Scale one motion duration by a 50–200% speed value, clamped to the ladder.
@@ -391,5 +459,35 @@ mod tests {
         publish(&high);
         assert_eq!(memory_bytes(), 512 * 1024 * 1024);
         assert_eq!(hot_entries(), 512 * 32);
+    }
+
+    #[test]
+    fn animation_fps_and_polling_follow_profile_and_window_state() {
+        let mut perf = PerformanceSettings::default();
+        assert_eq!(perf.animation_max_fps(true), None);
+        assert_eq!(perf.animation_max_fps(false), Some(15.0));
+
+        perf.foreground_fps = 60;
+        perf.background_fps = 5;
+        assert_eq!(perf.animation_max_fps(true), Some(60.0));
+        assert_eq!(perf.animation_max_fps(false), Some(5.0));
+
+        let base = Duration::from_secs(1);
+        assert_eq!(perf.poll_interval_for(base, true, false), base);
+        assert_eq!(
+            perf.poll_interval_for(base, false, false),
+            Duration::from_secs(4)
+        );
+        assert_eq!(
+            perf.poll_interval_for(base, true, true),
+            Duration::from_secs(5)
+        );
+
+        perf.download_concurrency = 6;
+        assert_eq!(perf.effective_download_concurrency(false), 6);
+        assert_eq!(perf.effective_download_concurrency(true), 3);
+        assert!(perf.should_pause_background_work(true));
+        assert!(!perf.should_pause_background_work(false));
+        assert_eq!(perf.notify_coalesce(false), Duration::from_millis(120));
     }
 }

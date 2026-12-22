@@ -222,6 +222,7 @@ struct State {
     system_light: bool,
     custom: Option<Palette>,
     preview: Option<Palette>,
+    accent_override: Option<u32>,
     /// Bumped on every mutation so the shell can push Kit exactly once.
     generation: u64,
 }
@@ -234,6 +235,7 @@ fn state() -> &'static RwLock<State> {
             system_light: false,
             custom: None,
             preview: None,
+            accent_override: None,
             generation: 0,
         })
     })
@@ -257,7 +259,7 @@ pub fn effective() -> Palette {
 }
 
 fn base(state: &State) -> Palette {
-    match state.appearance {
+    let mut palette = match state.appearance {
         Appearance::Light => Palette::light(),
         Appearance::Dark => Palette::dark(),
         Appearance::Custom => state.custom.clone().unwrap_or_else(Palette::dark),
@@ -268,6 +270,70 @@ fn base(state: &State) -> Palette {
                 Palette::dark()
             }
         }
+    };
+    if let Some(accent) = state.accent_override {
+        apply_accent_override(&mut palette, accent);
+    }
+    palette
+}
+
+fn mix(left: u32, right: u32, amount: f32) -> u32 {
+    let amount = amount.clamp(0.0, 1.0);
+    let channel = |shift: u32| {
+        let left = ((left >> shift) & 0xFF) as f32;
+        let right = ((right >> shift) & 0xFF) as f32;
+        ((left + (right - left) * amount).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+fn apply_accent_override(palette: &mut Palette, accent: u32) {
+    palette.accent = accent & 0x00FF_FFFF;
+    palette.accent_hover = mix(palette.accent, palette.text, 0.18);
+    palette.accent_soft = mix(palette.accent, palette.bg, 0.75);
+}
+
+/// Known per-game accent RGB colours, shared by the Home artwork and the global
+/// accent setting so a game keeps one consistent identity across the shell.
+pub fn game_accent_rgb(game_id: &str) -> Option<u32> {
+    match game_id {
+        "victoria3" => Some(0xE9C58A),
+        "cities_skylines" => Some(0x4FD2E0),
+        "cities_skylines_2" => Some(0x86C7F5),
+        "ck3" => Some(0xE8C06A),
+        "hoi4" => Some(0xB9C7D6),
+        "stellaris" => Some(0x7FD4C6),
+        _ => None,
+    }
+}
+
+/// Resolve the global accent override for the current settings, game and
+/// appearance. Custom themes keep their own accent while following the game,
+/// while an explicit custom accent overrides every appearance.
+pub fn resolve_accent_override(
+    settings: &crate::settings::AppSettings,
+    active_game_id: Option<&str>,
+    appearance: Appearance,
+) -> Option<u32> {
+    if settings.accent_mode == "custom" {
+        return parse_hex_color(&settings.accent_color);
+    }
+    if appearance == Appearance::Custom {
+        return None;
+    }
+    active_game_id.and_then(game_accent_rgb)
+}
+
+/// Apply an optional `0x00RRGGBB` accent override globally.
+pub fn set_accent_override(accent: Option<u32>) -> bool {
+    let mut state = state().write().unwrap_or_else(|error| error.into_inner());
+    let next = accent.map(|value| value & 0x00FF_FFFF);
+    if state.accent_override != next {
+        state.accent_override = next;
+        state.generation = state.generation.wrapping_add(1);
+        true
+    } else {
+        false
     }
 }
 
@@ -439,6 +505,15 @@ pub fn contrast_ratio(left: u32, right: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static PALETTE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_palette_state() -> std::sync::MutexGuard<'static, ()> {
+        PALETTE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
 
     #[test]
     fn both_builtin_palettes_meet_body_contrast() {
@@ -451,6 +526,8 @@ mod tests {
 
     #[test]
     fn preview_rolls_back_and_commit_keeps_the_choice() {
+        let _guard = lock_palette_state();
+        set_accent_override(None);
         let original = effective();
         let candidate = Palette::light();
         preview(candidate.clone());
@@ -469,10 +546,66 @@ mod tests {
 
     #[test]
     fn system_mode_follows_the_windows_flag() {
+        let _guard = lock_palette_state();
+        set_accent_override(None);
         set_appearance(Appearance::System);
         set_system_light(true);
         assert_eq!(effective(), Palette::light());
         set_system_light(false);
         assert_eq!(effective(), Palette::dark());
+    }
+
+    #[test]
+    fn game_accents_share_the_home_mapping_and_resolution_rules() {
+        assert_eq!(game_accent_rgb("ck3"), Some(0xE8C06A));
+        assert_eq!(game_accent_rgb("hoi4"), Some(0xB9C7D6));
+        assert_eq!(game_accent_rgb("unknown"), None);
+
+        let mut settings = crate::settings::AppSettings::default();
+        assert_eq!(settings.accent_mode, "follow_game");
+        assert_eq!(
+            resolve_accent_override(&settings, Some("stellaris"), Appearance::Dark),
+            Some(0x7FD4C6)
+        );
+        assert_eq!(
+            resolve_accent_override(&settings, Some("stellaris"), Appearance::Custom),
+            None
+        );
+        assert_eq!(resolve_accent_override(&settings, None, Appearance::Dark), None);
+
+        settings.accent_mode = "custom".to_string();
+        settings.accent_color = "#E9B44C".to_string();
+        assert_eq!(
+            resolve_accent_override(&settings, Some("stellaris"), Appearance::Custom),
+            Some(0xE9B44C)
+        );
+    }
+
+    #[test]
+    fn accent_override_updates_effective_palette_and_derived_tokens() {
+        let _guard = lock_palette_state();
+        set_accent_override(None);
+        set_appearance(Appearance::Dark);
+        set_custom(None);
+        assert!(set_accent_override(Some(0xFF8800)));
+        let palette = effective();
+        assert_eq!(palette.accent, 0xFF8800);
+        assert_ne!(palette.accent_hover, 0xFF8800);
+        assert_ne!(palette.accent_soft, 0xFF8800);
+
+        let custom = Palette {
+            accent: 0x112233,
+            ..Palette::dark()
+        };
+        set_custom(Some(custom));
+        set_appearance(Appearance::Custom);
+        assert_eq!(effective().accent, 0xFF8800);
+        assert!(set_accent_override(None));
+        assert_eq!(effective().accent, 0x112233);
+        assert!(!set_accent_override(None));
+
+        set_appearance(Appearance::System);
+        set_custom(None);
+        set_system_light(false);
     }
 }

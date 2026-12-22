@@ -231,6 +231,7 @@ impl AppView {
             self.mod_query = typed;
         }
         let base_rows = self.mod_library_rows();
+        self.modlib_warm_derived(&game, cx);
         let flags = self.modlib_derived_flags(&game);
         let rows = filter_rows(&base_rows, filter, target.as_ref(), &flags, &game.version);
         let row_count = rows.len();
@@ -259,7 +260,10 @@ impl AppView {
         let workshop_app_id =
             game.app_id.or_else(|| crate::games::known_steam_app_id(&game.id));
         let thumbnails: Vec<(String, PathBuf)> = workshop_app_id
-            .map(|app_id| load_cached_workshop_thumbnails(&self.data_root, app_id))
+            .map(|app_id| {
+                ensure_workshop_thumbnails_warm(self.data_root.clone(), app_id, cx);
+                cached_workshop_thumbnails_mem(app_id)
+            })
             .unwrap_or_default();
         let total = self.mods.len();
         // Ask for the selected Mod's cover and bilingual summary; the request
@@ -314,6 +318,98 @@ impl AppView {
             body_width - if detail_visible && !drawer_open { detail_width + MOD_DETAIL_GAP } else { 0.0 },
         );
 
+        let active_downloads: Vec<_> = self
+            .tracked_downloads_for_game(&game.id)
+            .into_iter()
+            .filter(|dl| {
+                let id_str = dl.item_id.to_string();
+                !self
+                    .mods
+                    .iter()
+                    .any(|m| m.workshop_id.as_deref() == Some(id_str.as_str()))
+            })
+            .cloned()
+            .collect();
+        let downloads_banner = (!active_downloads.is_empty()).then(|| {
+            let game_id = game.id.clone();
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .border_b_1()
+                .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                .child(styled_text(
+                    pick(lang, "正在从 Steam 下载", "Downloading from Steam"),
+                    TextKind::Small,
+                    theme::MUTED(),
+                    true,
+                ))
+                .children(active_downloads.into_iter().map(|dl| {
+                    let g_id = game_id.clone();
+                    let app_id = dl.app_id;
+                    let wid = dl.item_id.to_string();
+                    let pct = dl.percent().unwrap_or(0.0);
+                    let summary = dl.progress_summary(lang);
+                    div()
+                        .id(format!("modlib-dl-{}-{}", dl.app_id, dl.item_id))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .px_2()
+                        .py_1p5()
+                        .rounded_md()
+                        .bg(gpui::rgb(theme::SURFACE()))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_workshop_item_direct(
+                                &g_id,
+                                app_id,
+                                &wid,
+                                Route::ModLibrary,
+                                window,
+                                cx,
+                            );
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(typography.body()))
+                                        .text_color(gpui::rgb(theme::TEXT()))
+                                        .child(dl.title.clone()),
+                                )
+                                .child(styled_text(
+                                    summary,
+                                    TextKind::Tiny,
+                                    theme::MUTED(),
+                                    false,
+                                )),
+                        )
+                        .child(
+                            gpui_kit::component::progress::Progress::new(format!(
+                                "modlib-dl-progress-{}",
+                                dl.item_id
+                            ))
+                            .w_full()
+                            .h(px(4.0))
+                            .value(pct),
+                        )
+                        .when_some(dl.last_error.as_ref(), |row, err| {
+                            row.child(styled_text(err.clone(), TextKind::Tiny, theme::RED(), false))
+                        })
+                }))
+        });
+
         let list_card = card()
             .when(
                 matches!(dock, ModDetailDock::Inline(_)),
@@ -352,6 +448,7 @@ impl AppView {
                     cx.stop_propagation();
                 }
             }))
+            .when_some(downloads_banner, |this, banner| this.child(banner))
             .child(list_panel);
 
         // The detail panel is built exactly once per render: either docked at
@@ -574,7 +671,8 @@ impl AppView {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(220.0))
+                    .overflow_hidden()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -603,7 +701,7 @@ impl AppView {
                         Input::new(&self.search)
                             .list(&mod_suggest)
                             .w_full()
-                            .min_w(px(120.0))
+                            .min_w(px(200.0))
                             .h(px(control_height)),
                     ),
             );
@@ -635,9 +733,10 @@ impl AppView {
                     },
                 )
                 .title_prefix(format!("{} · ", pick(lang, "目标", "Target")))
+                .placeholder(pick(lang, "选择播放集", "Choose playset"))
                 .flex_shrink_0()
-                .min_w(px(180.0))
-                .max_w(px(280.0))
+                .min_w(px(150.0))
+                .max_w(px(220.0))
                 .menu_width(px(280.0))
                 .accessibility_label(pick(lang, "加入目标播放集", "Add target playset")),
             );
@@ -760,6 +859,7 @@ impl AppView {
             },
         )
         .title_prefix(format!("{} · ", pick(lang, "筛选", "Filter")))
+        .placeholder(pick(lang, "全部类型", "All types"))
         .min_w(px(140.0))
         .menu_width(px(220.0))
         .accessibility_label(pick(lang, "筛选来源、归属和兼容性", "Filter by source, membership and compatibility"));
@@ -862,6 +962,7 @@ impl AppView {
                                             .id("modlib-compact-filter-select")
                                             .small()
                                             .w_full()
+                                            .placeholder(pick(lang, "全部类型", "All types"))
                                             .accessibility_label(pick(lang, "筛选", "Filter")),
                                     )
                                     .child(styled_text(
@@ -875,6 +976,7 @@ impl AppView {
                                             .id("modlib-compact-sort-select")
                                             .small()
                                             .w_full()
+                                            .placeholder(pick(lang, "名称升序", "Name A–Z"))
                                             .accessibility_label(pick(lang, "排序", "Sort")),
                                     ),
                             )
@@ -922,6 +1024,7 @@ impl AppView {
                             },
                         )
                         .title_prefix(format!("{} · ", pick(lang, "排序", "Sort")))
+                        .placeholder(pick(lang, "名称升序", "Name A–Z"))
                         .min_w(px(140.0))
                         .menu_width(px(200.0))
                         .accessibility_label(pick(lang, "更改列表排序", "Choose list sort")),

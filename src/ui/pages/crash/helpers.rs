@@ -4,6 +4,7 @@ use super::model::*;
 use super::prelude::*;
 
 /// A single-line label that never pushes its parent wider than the viewport.
+#[track_caller]
 pub(super) fn clipped_line(text: impl Into<SharedString>, tone: u32, mono: bool, strong: bool) -> Div {
     let label = if mono {
         mono_muted(text)
@@ -19,6 +20,7 @@ pub(super) fn clipped_line(text: impl Into<SharedString>, tone: u32, mono: bool,
 
 /// A pill-shaped section title. It is deliberately a label, not a second page
 /// heading; the shell owns the route title.
+#[track_caller]
 pub(super) fn section_label(lang: Lang, zh: &'static str, en: &'static str) -> Label {
     styled_text(pick(lang, zh, en), TextKind::H3, theme::TEXT(), true)
 }
@@ -115,6 +117,7 @@ pub(super) fn collect_suspects(report: &RecordAnalysis) -> Vec<SuspectMod> {
 }
 
 /// Evidence that was actually classified as a crash cause, not just a hint.
+#[allow(dead_code)]
 pub(super) fn crash_evidence(report: &RecordAnalysis) -> Vec<&RecordEvidence> {
     report
         .evidence

@@ -25,21 +25,27 @@ pub(crate) struct HomeNewsState {
     /// Whether the 2 second carousel timer is already running.
     pub(crate) ticking: bool,
     /// Whether the Home playset switcher menu is open.
+    #[allow(dead_code)]
     pub(crate) playset_menu_open: bool,
     /// Whether the menu is still mounted while its exit animation runs.
+    #[allow(dead_code)]
     pub(crate) playset_menu_visible: bool,
     /// Shared motion slot for the menu's enter/exit (interruptible).
+    #[allow(dead_code)]
     pub(crate) playset_menu_motion: Option<motion::MotionSlot>,
     /// Bumped on every open/close so a pending unmount timer is discarded.
+    #[allow(dead_code)]
     pub(crate) playset_menu_generation: u64,
     /// Window-space bounds of the playset trigger, captured during prepaint
     /// so the menu hangs from the real control instead of the pointer.
+    #[allow(dead_code)]
     pub(crate) playset_trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
 
 }
 
 
 /// Keyboard intent for the Home playset popover trigger.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HomePlaysetMenuKeyAction {
     Open,
@@ -49,6 +55,7 @@ pub(super) enum HomePlaysetMenuKeyAction {
 
 /// Resolve the keys the Home playset trigger owns, without a window, so
 /// opening, Escape and Enter/Space toggling are testable.
+#[allow(dead_code)]
 pub(super) fn home_playset_menu_key_action(key: &str, open: bool) -> HomePlaysetMenuKeyAction {
     match key {
         "escape" if open => HomePlaysetMenuKeyAction::Close,
@@ -61,6 +68,7 @@ pub(super) fn home_playset_menu_key_action(key: &str, open: bool) -> HomePlayset
 impl HomeNewsState {
     /// Open (or reopen) the popover. Returns the new generation so a pending
     /// exit unmount from the previous close can be discarded.
+    #[allow(dead_code)]
     pub(super) fn open_playset_menu_state(&mut self) -> u64 {
         self.playset_menu_open = true;
         self.playset_menu_visible = true;
@@ -71,6 +79,7 @@ impl HomeNewsState {
     /// Start closing the popover, bumping the generation. `None` means it was
     /// already closed and unmounted. The caller keeps it mounted until the
     /// exit animation finishes through [`Self::finish_close_playset_menu`].
+    #[allow(dead_code)]
     pub(super) fn begin_close_playset_menu(&mut self) -> Option<u64> {
         if !self.playset_menu_open {
             return None;
@@ -81,6 +90,7 @@ impl HomeNewsState {
     }
 
     /// Unmount only if `generation` is still current and no reopen happened.
+    #[allow(dead_code)]
     pub(super) fn finish_close_playset_menu(&mut self, generation: u64) -> bool {
         if self.playset_menu_open || self.playset_menu_generation != generation {
             return false;
@@ -184,6 +194,7 @@ mod home_playset_menu_state_tests {
 /// content container (which the shell clips) with an edge margin. All inputs
 /// are window coordinates; the content container begins right of the painted
 /// sidebar, i.e. at `window_width - viewport_width`.
+#[allow(dead_code)]
 pub(super) fn home_menu_left_offset(
     trigger_left: f32,
     viewport_width: f32,
@@ -240,16 +251,22 @@ mod home_menu_offset_tests {
 }
 /// Minimum space a menu must be able to show before it prefers hanging
 /// below the trigger instead of flipping above it.
+#[allow(dead_code)]
 pub(super) const HOME_MENU_PREFERRED_SPACE: f32 = 260.0;
 /// The popup's own height cap; the available side may shorten it further.
+#[allow(dead_code)]
 pub(super) const HOME_MENU_MAX_HEIGHT: f32 = 380.0;
+#[allow(dead_code)]
 pub(super) const HOME_MENU_EDGE_MARGIN: f32 = 8.0;
+#[allow(dead_code)]
 pub(super) const HOME_MENU_TRIGGER_GAP: f32 = 6.0;
 /// The opaque shell title row above the Home content container.
+#[allow(dead_code)]
 pub(super) const HOME_TITLE_ROW_HEIGHT: f32 = 36.0;
 
 /// Where the anchored playset menu opens from `trigger` (window coordinates,
 /// already offset by the shell's scroll position) and how tall it may be.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct HomeMenuPlacement {
     pub(super) open_up: bool,
@@ -262,6 +279,7 @@ pub(super) struct HomeMenuPlacement {
 /// bottom; `trigger` is the painted bounds, so scrolling moves the anchor but
 /// not the container edges. When both sides are too short, the larger side
 /// wins and the menu scrolls inside the capped height.
+#[allow(dead_code)]
 pub(super) fn home_menu_placement(
     window_height: f32,
     trigger_top: f32,
@@ -375,6 +393,7 @@ mod home_menu_placement_tests {
     }
 }
 /// One local playset summarised for the Home switcher.
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(super) struct HomeLocalPlayset {
     pub(super) id: String,
@@ -575,7 +594,7 @@ pub(super) struct HomeInk {
 #[cfg(test)]
 const HOME_PRIMARY_BG: u32 = 0xF6F7F9FF;
 pub(super) const HOME_SECONDARY_BG: u32 = 0x0E1014B8;
-pub(super) const HOME_SECONDARY_BG_DISABLED: u32 = 0x0E101480;
+pub(super) const HOME_SECONDARY_BG_DISABLED: u32 = 0x0E1014C0;
 pub(super) const HOME_SECONDARY_BORDER: u32 = 0xFFFFFF2E;
 pub(super) const HOME_SECONDARY_BORDER_DISABLED: u32 = 0xFFFFFF1F;
 pub(super) const HOME_SECONDARY_HOVER: u32 = 0x2A2D36E6;

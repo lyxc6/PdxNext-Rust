@@ -27,6 +27,7 @@ pub(crate) const PLAYSET_PREVIEW_MAX_HEIGHT: f32 = 236.0;
 pub(crate) const PLAYSET_PAGE_CHROME_HEIGHT: f32 = 168.0;
 
 /// Height cap for a non-list section above the load-order list.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaysetSectionKind {
     Preview,

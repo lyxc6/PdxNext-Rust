@@ -137,11 +137,15 @@ pub(super) fn preview_header(
 
 /// Metadata description list for the selected save row.
 pub(super) fn preview_metadata(row: &Row, section: Section, lang: Lang, narrow: bool) -> Div {
-    let desc_label = |text: &'static str| {
-        styled_text(text, TextKind::Tiny, theme::MUTED(), false).into_any_element()
+    let desc_label = |key: &'static str, text: &'static str| {
+        styled_text(text, TextKind::Tiny, theme::MUTED(), false)
+            .id(format!("saves-desc-label-{key}"))
+            .into_any_element()
     };
-    let desc_text = |text: String, color: u32| {
-        styled_text(text, TextKind::Small, color, false).into_any_element()
+    let desc_text = |key: &'static str, text: String, color: u32| {
+        styled_text(text, TextKind::Small, color, false)
+            .id(format!("saves-desc-text-{key}"))
+            .into_any_element()
     };
 
     let mut items: Vec<DescriptionItem> = Vec::new();
@@ -150,7 +154,7 @@ pub(super) fn preview_metadata(row: &Row, section: Section, lang: Lang, narrow: 
         Section::Backups | Section::Trash => pick(lang, "原始路径", "Original path"),
     };
     items.push(
-        DescriptionItem::new(desc_label(path_label))
+        DescriptionItem::new(desc_label("path", path_label))
             .value(preview_value(
                 row.path.display().to_string(),
                 theme::TEXT(),
@@ -160,8 +164,8 @@ pub(super) fn preview_metadata(row: &Row, section: Section, lang: Lang, narrow: 
             .span(1),
     );
     items.push(
-        DescriptionItem::new(desc_label(pick(lang, "类型", "Type")))
-            .value(desc_text(row_type(row, section, lang), theme::TEXT()))
+        DescriptionItem::new(desc_label("type", pick(lang, "类型", "Type")))
+            .value(desc_text("type", row_type(row, section, lang), theme::TEXT()))
             .span(1),
     );
     let time_label = match section {
@@ -170,35 +174,41 @@ pub(super) fn preview_metadata(row: &Row, section: Section, lang: Lang, narrow: 
         Section::Trash => pick(lang, "回收时间", "Trashed"),
     };
     items.push(
-        DescriptionItem::new(desc_label(time_label))
-            .value(desc_text(compact_time(&row.time), theme::TEXT()))
+        DescriptionItem::new(desc_label("time", time_label))
+            .value(desc_text("time", compact_time(&row.time), theme::TEXT()))
             .span(1),
     );
     if section == Section::Local || !row.date.trim().is_empty() {
         items.push(
-            DescriptionItem::new(desc_label(pick(lang, "游戏日期", "Game date")))
-                .value(desc_text(known_or_unknown(&row.date, lang), theme::TEXT()))
+            DescriptionItem::new(desc_label("date", pick(lang, "游戏日期", "Game date")))
+                .value(desc_text("date", known_or_unknown(&row.date, lang), theme::TEXT()))
                 .span(1),
         );
     }
     if section == Section::Local || !row.version.trim().is_empty() {
         items.push(
-            DescriptionItem::new(desc_label(pick(lang, "版本", "Version")))
-                .value(desc_text(known_or_unknown(&row.version, lang), theme::TEXT()))
+            DescriptionItem::new(desc_label("version", pick(lang, "版本", "Version")))
+                .value(desc_text("version", known_or_unknown(&row.version, lang), theme::TEXT()))
                 .span(1),
         );
     }
     if section == Section::Local || !row.player.trim().is_empty() {
         items.push(
-            DescriptionItem::new(desc_label(pick(lang, "角色 / 玩家", "Character / player")))
-                .value(desc_text(known_or_unknown(&row.player, lang), theme::TEXT()))
+            DescriptionItem::new(desc_label(
+                "player",
+                pick(lang, "角色 / 玩家", "Character / player"),
+            ))
+                .value(desc_text("player", known_or_unknown(&row.player, lang), theme::TEXT()))
                 .span(1),
         );
     }
     if section == Section::Local || !row.country.trim().is_empty() {
         items.push(
-            DescriptionItem::new(desc_label(pick(lang, "国家 / 领地", "Country / realm")))
-                .value(desc_text(known_or_unknown(&row.country, lang), theme::TEXT()))
+            DescriptionItem::new(desc_label(
+                "country",
+                pick(lang, "国家 / 领地", "Country / realm"),
+            ))
+                .value(desc_text("country", known_or_unknown(&row.country, lang), theme::TEXT()))
                 .span(1),
         );
     }
@@ -209,7 +219,7 @@ pub(super) fn preview_metadata(row: &Row, section: Section, lang: Lang, narrow: 
             Section::Trash => pick(lang, "回收站文件", "Trash file"),
         };
         items.push(
-            DescriptionItem::new(desc_label(label))
+            DescriptionItem::new(desc_label("backup", label))
                 .value(preview_value(
                     path.display().to_string(),
                     theme::MUTED(),
@@ -221,8 +231,11 @@ pub(super) fn preview_metadata(row: &Row, section: Section, lang: Lang, narrow: 
     }
     if let Some(reason) = &row.damaged_reason {
         items.push(
-            DescriptionItem::new(desc_label(pick(lang, "不可恢复原因", "Not restorable")))
-                .value(desc_text(reason.clone(), theme::RED()))
+            DescriptionItem::new(desc_label(
+                "damaged",
+                pick(lang, "不可恢复原因", "Not restorable"),
+            ))
+                .value(desc_text("damaged", reason.clone(), theme::RED()))
                 .span(1),
         );
     }

@@ -4,6 +4,7 @@ mod cache;
 pub(crate) mod catalog;
 mod catalog_data;
 mod images;
+pub mod local_progress;
 mod metadata;
 pub mod online;
 mod persistence;
@@ -15,8 +16,8 @@ pub use cache::{
     refresh_workshop_page, store_cached_workshop_items, workshop_browse_url, WorkshopPage,
 };
 pub use images::{
-    cached_workshop_image, load_workshop_backdrop, load_workshop_cover, load_workshop_image,
-    workshop_image_cache_stats,
+    cached_workshop_image, load_workshop_backdrop, load_workshop_cover,
+    load_workshop_description_image, load_workshop_image, workshop_image_cache_stats,
 };
 pub use persistence::{load_workshop_preferences, save_workshop_preferences, WorkshopPreferences};
 pub(crate) use images::load_remote_image;

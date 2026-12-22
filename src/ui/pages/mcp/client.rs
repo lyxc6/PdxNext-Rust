@@ -161,7 +161,8 @@ pub(super) fn client_group(
         .child(row(
             pick(lang, "配置位置", "Config file"),
             "",
-            styled_text(CLIENT_PATHS[client], TextKind::Body, theme::MUTED(), false),
+            styled_text(CLIENT_PATHS[client], TextKind::Body, theme::MUTED(), false)
+                .id("mcp-config-path"),
             layout,
         ))
         .child(row(
@@ -211,22 +212,28 @@ pub(super) fn client_group(
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(styled_text(
-                    format!("{} {}", pick(lang, "辅助程序", "Helper"), program.display()),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                ))
-                .child(styled_text(
-                    format!(
-                        "{} {}",
-                        pick(lang, "数据根", "Data root"),
-                        view.data_root.display()
-                    ),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                )),
+                .child(
+                    styled_text(
+                        format!("{} {}", pick(lang, "辅助程序", "Helper"), program.display()),
+                        TextKind::Small,
+                        theme::MUTED(),
+                        false,
+                    )
+                    .id("mcp-program-path"),
+                )
+                .child(
+                    styled_text(
+                        format!(
+                            "{} {}",
+                            pick(lang, "数据根", "Data root"),
+                            view.data_root.display()
+                        ),
+                        TextKind::Small,
+                        theme::MUTED(),
+                        false,
+                    )
+                    .id("mcp-data-root"),
+                ),
         ))
         .into_any_element()
 }

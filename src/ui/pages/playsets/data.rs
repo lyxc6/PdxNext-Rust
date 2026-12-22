@@ -171,6 +171,7 @@ impl PlaysetButtonSpec {
 /// The single style entry point for every visible playset action button.
 /// Delegates to the shared `kit_button` helper so height, rounding, border
 /// and interaction states match every other page.
+#[track_caller]
 fn playset_button_base(
     id: impl Into<ElementId>,
     tone: PlaysetButtonTone,
@@ -183,6 +184,7 @@ fn playset_button_base(
     kit_button(id, kind).px_2()
 }
 
+#[track_caller]
 pub(crate) fn playset_kit_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -191,6 +193,7 @@ pub(crate) fn playset_kit_button(
     playset_button_base(id, tone).label(label)
 }
 
+#[track_caller]
 pub(crate) fn playset_text_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -209,6 +212,7 @@ pub(crate) fn playset_add_icon() -> Icon {
     Icon::default().path("icons/plus.svg")
 }
 
+#[track_caller]
 pub(crate) fn playset_icon_button(
     id: impl Into<ElementId>,
     icon: IconName,

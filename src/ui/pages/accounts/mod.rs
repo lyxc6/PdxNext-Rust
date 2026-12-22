@@ -464,6 +464,7 @@ fn identity(
         .filter(|persona| !persona.is_empty());
     if let Some(persona) = persona {
         return styled_text(persona.to_owned(), TextKind::Body, theme::TEXT(), false)
+            .id("accounts-identity-name")
             .whitespace_nowrap()
             .text_ellipsis()
             .into_any_element();
@@ -482,7 +483,9 @@ fn identity(
             }
         }
     };
-    muted(text).into_any_element()
+    muted(text)
+        .id("accounts-identity-fallback")
+        .into_any_element()
 }
 
 /// The one place the login state is shown.
@@ -498,7 +501,10 @@ fn connection_state(lang: Lang, snapshot: Option<&AccountStatus>, checking: bool
         .items_center()
         .gap_2()
         .child(dot(dot_color, 6.0))
-        .child(styled_text(text, TextKind::Body, theme::MUTED(), false))
+        .child(
+            styled_text(text, TextKind::Body, theme::MUTED(), false)
+                .id("accounts-connection-state"),
+        )
 }
 
 /// One sentence about the session marker of this app.
@@ -552,6 +558,8 @@ fn group(
     title_height: f32,
     trailing: Option<AnyElement>,
 ) -> Div {
+    let label = label.into();
+    let title_id = ElementId::Name(format!("accounts-group-{label}").into());
     let header = div()
         .w_full()
         .flex()
@@ -562,7 +570,7 @@ fn group(
         .min_h(px(title_height))
         .border_b_1()
         .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(styled_text(label, TextKind::H3, theme::TEXT(), true));
+        .child(styled_text(label, TextKind::H3, theme::TEXT(), true).id(title_id));
     let header = match trailing {
         Some(trailing) => header.child(trailing),
         None => header,
@@ -579,6 +587,9 @@ fn row(
     description: Option<SharedString>,
     value: impl IntoElement,
 ) -> Div {
+    let label = label.into();
+    let title_id = ElementId::Name(format!("accounts-row-label-{label}").into());
+    let desc_id = ElementId::Name(format!("accounts-row-desc-{label}").into());
     let height = if description.is_some() {
         ROW_HEIGHT_WITH_DETAIL
     } else {
@@ -602,9 +613,12 @@ fn row(
                 .w(px(LABEL_COLUMN))
                 .flex_shrink_0()
                 .min_w_0()
-                .child(styled_text(label, TextKind::Body, theme::TEXT(), false))
+                .child(styled_text(label, TextKind::Body, theme::TEXT(), false).id(title_id))
                 .when_some(description, |column, description| {
-                    column.child(styled_text(description, TextKind::Small, theme::MUTED(), false))
+                    column.child(
+                        styled_text(description, TextKind::Small, theme::MUTED(), false)
+                            .id(desc_id),
+                    )
                 }),
         )
         .child(

@@ -294,6 +294,7 @@ impl AppView {
                                                         .overflow_hidden()
                                                         .child(
                                                             Label::new(name)
+                                                                .id(("library-game-name", index))
                                                                 .text_color(gpui::rgb(theme::TEXT()))
                                                                 .text_size(px(table_size))
                                                                 .font_family(ui_family.clone()),
@@ -304,6 +305,7 @@ impl AppView {
                                                         Label::new(pick(
                                                             lang, "当前", "Current",
                                                         ))
+                                                        .id(("library-game-active", index))
                                                         .text_color(gpui::rgb(if is_selected {
                                                             theme::ACCENT_HOVER()
                                                         } else {
@@ -324,6 +326,7 @@ impl AppView {
                                                         version.as_str(),
                                                         support_level_label(game.support, lang),
                                                     ]))
+                                                    .id(("library-game-meta", index))
                                                     .text_color(gpui::rgb(theme::MUTED()))
                                                     .text_size(px(helper_size))
                                                     .font_family(mono_family.clone()),

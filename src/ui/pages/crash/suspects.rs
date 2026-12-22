@@ -44,6 +44,7 @@ impl AppView {
             ),
         };
         card()
+            .id(("crash-suspect", index))
             .w_full()
             .gap_2()
             .child(

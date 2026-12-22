@@ -145,8 +145,9 @@ pub(crate) fn performance_overlay(lang: Lang) -> AnyElement {
 }
 
 /// One aligned metric line: label, right-aligned value and a unit column.
-pub(super) fn metric_line(label: &'static str, value: String, unit: &'static str) -> Div {
+pub(super) fn metric_line(label: &'static str, value: String, unit: &'static str) -> impl IntoElement {
     div()
+        .id(format!("diagnostic-metric-line-{label}"))
         .w_full()
         .flex()
         .flex_row()

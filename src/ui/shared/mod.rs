@@ -13,12 +13,14 @@ use super::theme;
 pub(crate) use controls::{
     dense_button, page_motion, segment_item, segmented_choice, segmented_group,
 };
+pub use image_cache::BoundedImageCache;
 pub use search_suggest::{
     search_suggest_state, SearchSuggestRegistry, SuggestItem,
 };
 pub use select::{kit_select, kit_select_state, SelectOption, SelectRegistry};
 pub use tab_swap::{tab_bar, TabSwap};
 mod controls;
+mod image_cache;
 mod search_suggest;
 mod select;
 mod tab_swap;
@@ -216,6 +218,7 @@ pub fn card() -> Div {
         .border_color(gpui::rgb(theme::BORDER_SOFT()))
 }
 
+#[track_caller]
 pub fn page_heading(
     _k: impl Into<SharedString>,
     _h: impl Into<SharedString>,
@@ -421,6 +424,7 @@ where
         .into_any_element()
 }
 
+#[track_caller]
 pub fn key_value(label: impl Into<SharedString>, value: impl Into<SharedString>) -> impl IntoElement {
     let label = label.into();
     div()
@@ -434,10 +438,11 @@ pub fn key_value(label: impl Into<SharedString>, value: impl Into<SharedString>)
         .py_2()
         .border_b_1()
         .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(styled_text(label, TextKind::Small, theme::MUTED(), false))
-        .child(styled_text(value, TextKind::Small, theme::TEXT(), true))
+        .child(styled_text(label, TextKind::Small, theme::MUTED(), false).id("key-value-label"))
+        .child(styled_text(value, TextKind::Small, theme::TEXT(), true).id("key-value-value"))
 }
 
+#[track_caller]
 pub fn empty_state(
     icon: impl Into<SharedString>,
     title_text: impl Into<SharedString>,
@@ -470,11 +475,12 @@ pub fn empty_state(
                 .text_xl()
                 .child(icon.into()),
         )
-        .child(styled_text(title_text, TextKind::H2, theme::TEXT(), true))
-        .child(div().max_w(px(460.0)).text_center().child(muted(body_text)))
+        .child(styled_text(title_text, TextKind::H2, theme::TEXT(), true).id("empty-state-title"))
+        .child(div().max_w(px(460.0)).text_center().child(muted(body_text).id("empty-state-body")))
         .when_some(action, |this, action| this.child(action))
 }
 
+#[track_caller]
 pub fn loading_state(text: impl Into<SharedString>) -> Div {
     div()
         .w_full()
@@ -491,9 +497,10 @@ pub fn loading_state(text: impl Into<SharedString>) -> Div {
                 .large()
                 .color(gpui::rgb(theme::ACCENT()).into()),
         )
-        .child(muted(text))
+        .child(muted(text).id("loading-state-text"))
 }
 
+#[track_caller]
 pub fn error_state(
     title_text: impl Into<SharedString>,
     detail: impl Into<SharedString>,
@@ -509,11 +516,12 @@ pub fn error_state(
         .bg(gpui::rgb(theme::RED_SOFT()))
         .border_1()
         .border_color(gpui::rgb(theme::RED()))
-        .child(styled_text(title_text, TextKind::H2, theme::RED(), true))
-        .child(styled_text(detail, TextKind::Small, theme::TEXT(), false))
+        .child(styled_text(title_text, TextKind::H2, theme::RED(), true).id("error-state-title"))
+        .child(styled_text(detail, TextKind::Small, theme::TEXT(), false).id("error-state-detail"))
         .when_some(retry, |this, retry| this.child(retry))
 }
 
+#[track_caller]
 pub fn info_banner(text: impl Into<SharedString>, tone: Tone) -> Div {
     let (bg, fg) = tone.colors();
     div()
@@ -528,7 +536,7 @@ pub fn info_banner(text: impl Into<SharedString>, tone: Tone) -> Div {
         .bg(gpui::rgb(bg))
         .border_1()
         .border_color(gpui::rgb(fg))
-        .child(styled_text(text, TextKind::Small, fg, true))
+        .child(styled_text(text, TextKind::Small, fg, true).id("info-banner-text"))
 }
 
 #[derive(Clone, Debug)]
@@ -539,6 +547,7 @@ pub struct ConfirmState {
     pub success_toast: String,
 }
 
+#[track_caller]
 pub fn confirm_modal<C, X, M>(
     state: &ConfirmState,
     on_cancel: C,
@@ -579,8 +588,8 @@ where
                 .border_color(gpui::rgb(theme::BORDER()))
                 .occlude()
                 .on_click(|_, _, cx| cx.stop_propagation())
-                .child(styled_text(state.title.clone(), TextKind::H2, theme::TEXT(), true))
-                .child(muted(state.body.clone()))
+                .child(styled_text(state.title.clone(), TextKind::H2, theme::TEXT(), true).id("confirm-title"))
+                .child(muted(state.body.clone()).id("confirm-body"))
                 .child(
                     div()
                         .flex()
@@ -630,6 +639,7 @@ pub fn toast_timeout(tone: Tone) -> std::time::Duration {
 /// Legacy custom toast banner; runtime notifications are rendered by
 /// `gpui_kit::component::notification::NotificationList`.
 #[allow(dead_code)]
+#[track_caller]
 pub fn toast<C>(state: &ToastState, on_close: C) -> AnyElement
 where
     C: Fn(&ClickEvent, &mut Window, &mut App) + 'static,

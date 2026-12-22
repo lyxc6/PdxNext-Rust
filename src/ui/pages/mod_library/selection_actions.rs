@@ -25,8 +25,9 @@ impl AppView {
     }
 
     /// Keep the page state's copy of the local playsets in sync. Read-only:
-    /// it never activates, enables or removes anything.
-    pub(crate) fn modlib_sync_playsets(&mut self, game: &GameInstallation, cx: &mut Context<Self>) {
+    /// it never activates, enables or removes anything. Updates state in place
+    /// so callers in `render()` do not trigger a redundant full-page repaint.
+    pub(crate) fn modlib_sync_playsets(&mut self, game: &GameInstallation, _cx: &mut Context<Self>) {
         let sets = self.modlib_game_sets(&game.id);
         let sig = sets
             .iter()
@@ -42,17 +43,12 @@ impl AppView {
             })
             .collect::<Vec<_>>()
             .join("|");
-        let mut changed = false;
         with_page_state(|state| {
             if state.last_sync_sig != sig {
                 state.last_sync_sig = sig;
                 state.playsets = sets;
-                changed = true;
             }
         });
-        if changed {
-            cx.notify();
-        }
     }
 
     pub(crate) fn modlib_playsets_for(&self, game: &GameInstallation) -> Vec<PlaySet> {
@@ -82,13 +78,8 @@ impl AppView {
             .collect()
     }
 
-    /// Evidence-backed flags for the derived filters. Missing data stays
-    /// missing: no dependency metadata means no "missing dependency" flag and
-    /// no modification time means no "recently updated" flag.
-    pub(crate) fn modlib_derived_flags(&self, game: &GameInstallation) -> DerivedFlags {
-        // Descriptor and metadata reads are I/O: compute once per inventory
-        // signature and reuse the result for every frame and key press.
-        let signature = format!(
+    fn modlib_derived_signature(&self, game: &GameInstallation) -> String {
+        format!(
             "{}|{}|{}",
             game.id,
             game.version,
@@ -107,69 +98,116 @@ impl AppView {
                 ))
                 .collect::<Vec<_>>()
                 .join("|")
-        );
-        let cached = page_state_snapshot();
-        if cached.derived_sig == signature {
-            return cached.derived;
+        )
+    }
+
+    /// Precompute descriptor dependencies, file modification times and derived
+    /// filter flags on the background executor so opening the Mod library
+    /// never blocks the UI thread on per-mod disk I/O.
+    pub(crate) fn modlib_warm_derived(&self, game: &GameInstallation, cx: &mut Context<Self>) {
+        if self.mods.is_empty() {
+            return;
         }
-        let duplicates = duplicate_ids(&self.mods);
-        let dependencies = self.modlib_dependencies(game);
-        let missing_dependencies = missing_dependencies(&self.mods, &dependencies);
-        let modified = self.modlib_modified_times();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_secs())
-            .unwrap_or(0);
-        let recently_updated = recently_updated(
-            &self.mods,
-            &modified,
-            now,
-            super::page::RECENT_UPDATE_WINDOW_SECS,
-        );
-        let flags = DerivedFlags {
-            duplicates,
-            missing_dependencies,
-            recently_updated,
-        };
-        with_page_state(|state| {
-            state.derived = flags.clone();
-            state.derived_sig = signature;
+        let signature = self.modlib_derived_signature(game);
+        let should_start = with_page_state(|state| {
+            if state.derived_sig == signature || state.derived_pending_sig == signature {
+                return false;
+            }
+            state.derived_pending_sig = signature.clone();
+            true
         });
-        flags
+        if !should_start {
+            return;
+        }
+        let game = game.clone();
+        let mods = self.mods.clone();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let (flags, dependencies) = executor
+                .spawn(async move {
+                    let duplicates = duplicate_ids(&mods);
+                    let mut dependencies = HashMap::new();
+                    let mut modified = HashMap::new();
+                    for entry in &mods {
+                        let key = mod_stable_key(entry);
+                        let deps = crate::mods::dependencies_for(&game, entry);
+                        if !deps.is_empty() {
+                            dependencies.insert(key.clone(), deps);
+                        }
+                        let path = entry
+                            .path
+                            .as_ref()
+                            .filter(|path| path.exists())
+                            .or_else(|| entry.archive_path.as_ref().filter(|path| path.exists()));
+                        if let Some(path) = path {
+                            let seconds = std::fs::metadata(path)
+                                .ok()
+                                .and_then(|meta| meta.modified().ok())
+                                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map(|duration| duration.as_secs());
+                            if let Some(seconds) = seconds {
+                                modified.insert(key, seconds);
+                            }
+                        }
+                    }
+                    let missing_dependencies = missing_dependencies(&mods, &dependencies);
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|duration| duration.as_secs())
+                        .unwrap_or(0);
+                    let recently_updated = recently_updated(
+                        &mods,
+                        &modified,
+                        now,
+                        super::page::RECENT_UPDATE_WINDOW_SECS,
+                    );
+                    (
+                        DerivedFlags {
+                            duplicates,
+                            missing_dependencies,
+                            recently_updated,
+                        },
+                        dependencies,
+                    )
+                })
+                .await;
+
+            let applied = with_page_state(|state| {
+                if state.derived_pending_sig != signature {
+                    return false;
+                }
+                state.derived = flags;
+                state.dependencies = dependencies;
+                state.derived_sig = signature;
+                state.derived_pending_sig.clear();
+                true
+            });
+            if applied {
+                let _ = this.update(cx, |_this, cx| cx.notify());
+            }
+        })
+        .detach();
     }
 
-    fn modlib_dependencies(&self, game: &GameInstallation) -> HashMap<String, Vec<String>> {
-        let mut map = HashMap::new();
-        for entry in &self.mods {
-            let deps = crate::mods::dependencies_for(game, entry);
-            if !deps.is_empty() {
-                map.insert(mod_stable_key(entry), deps);
-            }
-        }
-        map
+    /// Cached dependencies for one Mod (pure memory read; populated by
+    /// `modlib_warm_derived`).
+    pub(crate) fn modlib_dependencies_for(&self, entry: &ModEntry) -> Vec<String> {
+        let key = mod_stable_key(entry);
+        with_page_state(|state| state.dependencies.get(&key).cloned().unwrap_or_default())
     }
 
-    fn modlib_modified_times(&self) -> HashMap<String, u64> {
-        let mut map = HashMap::new();
-        for entry in &self.mods {
-            let path = entry
-                .path
-                .as_ref()
-                .filter(|path| path.exists())
-                .or_else(|| entry.archive_path.as_ref().filter(|path| path.exists()));
-            let Some(path) = path else {
-                continue;
-            };
-            let modified = std::fs::metadata(path)
-                .ok()
-                .and_then(|meta| meta.modified().ok())
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|duration| duration.as_secs());
-            if let Some(seconds) = modified {
-                map.insert(mod_stable_key(entry), seconds);
+    /// Evidence-backed flags for the derived filters. Pure memory read: if the
+    /// background scan has not finished yet, returns empty flags rather than
+    /// stalling the render thread on disk I/O.
+    pub(crate) fn modlib_derived_flags(&self, game: &GameInstallation) -> DerivedFlags {
+        let signature = self.modlib_derived_signature(game);
+        with_page_state(|state| {
+            if state.derived_sig == signature {
+                state.derived.clone()
+            } else {
+                DerivedFlags::default()
             }
-        }
-        map
+        })
     }
 
     /// The rows the page currently shows (search + page filter + target).

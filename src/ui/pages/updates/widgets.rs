@@ -6,7 +6,10 @@ use super::lifecycle::*;
 use super::download::*;
 use super::sections::*;
 
+#[track_caller]
 pub(super) fn group(label: impl Into<SharedString>) -> Div {
+    let label = label.into();
+    let title_id = ElementId::Name(format!("updates-group-{label}").into());
     div()
         .w_full()
         .flex()
@@ -17,7 +20,7 @@ pub(super) fn group(label: impl Into<SharedString>) -> Div {
         .pb_2()
         .border_b_1()
         .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(styled_text(label, TextKind::H3, theme::TEXT(), true))
+        .child(styled_text(label, TextKind::H3, theme::TEXT(), true).id(title_id))
 }
 
 /// Height of a group heading, matching the other settings pages.
@@ -28,7 +31,11 @@ pub(super) fn group_title_height() -> f32 {
     }
 }
 
+#[track_caller]
 pub(super) fn row(label: impl Into<SharedString>, description: Option<String>, value: AnyElement) -> Div {
+    let label = label.into();
+    let title_id = ElementId::Name(format!("updates-row-title-{label}").into());
+    let desc_id = ElementId::Name(format!("updates-row-desc-{label}").into());
     let height = if description.is_some() {
         ROW_HEIGHT_WITH_DETAIL
     } else {
@@ -50,14 +57,17 @@ pub(super) fn row(label: impl Into<SharedString>, description: Option<String>, v
                 .min_w_0()
                 .w(px(LABEL_WIDTH))
                 .flex_shrink_0()
-                .child(styled_text(label, TextKind::Body, theme::TEXT(), false))
+                .child(styled_text(label, TextKind::Body, theme::TEXT(), false).id(title_id))
                 .when(description.is_some(), |column| {
-                    column.child(styled_text(
-                        description.clone().unwrap_or_default(),
-                        TextKind::Small,
-                        theme::MUTED(),
-                        false,
-                    ))
+                    column.child(
+                        styled_text(
+                            description.clone().unwrap_or_default(),
+                            TextKind::Small,
+                            theme::MUTED(),
+                            false,
+                        )
+                        .id(desc_id),
+                    )
                 }),
         )
         .child(
@@ -93,7 +103,10 @@ pub(super) fn primary_action(
             .accessibility_id("updates.checking")
             .aria_label(label)
             .when(!reduced_motion, |row| row.child(Spinner::new()))
-            .child(styled_text(label, TextKind::Small, theme::MUTED(), false))
+            .child(
+                styled_text(label, TextKind::Small, theme::MUTED(), false)
+                    .id("updates-checking-label"),
+            )
             .into_any_element();
     }
     if matches!(phase, Phase::Downloading | Phase::Verifying) {

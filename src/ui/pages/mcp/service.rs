@@ -48,7 +48,10 @@ pub(super) fn service_group(
             .items_center()
             .gap_2()
             .child(dot(color, 6.0))
-            .child(styled_text(state, TextKind::Body, theme::MUTED(), false)),
+            .child(
+                styled_text(state, TextKind::Body, theme::MUTED(), false)
+                    .id("mcp-service-state-label"),
+            ),
         move |status, value| {
             let status = status.opacity(0.55 + 0.45 * value);
             if motion_resolution == motion::MotionResolution::Animate {

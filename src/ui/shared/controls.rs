@@ -111,7 +111,7 @@ where
     content
         .with_animation(
             id,
-            gpui::Animation::new(resolved.total()),
+            motion::timed_animation(resolved.total(), true),
             move |this, raw| animator(this, &resolved, raw),
         )
         .into_any_element()

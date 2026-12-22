@@ -1,8 +1,9 @@
 use super::*;
 
 
-pub(super) fn detail_line(label: &'static str, value: String, color: u32) -> Div {
+pub(super) fn detail_line(label: &'static str, value: String, color: u32) -> impl IntoElement {
     div()
+        .id(format!("achievement-detail-line-{label}"))
         .flex()
         .flex_row()
         .items_start()
@@ -30,7 +31,7 @@ pub(super) fn condition_tree(lang: Lang, detail: &crate::achievements::Achieveme
     let mut tree = div().flex().flex_col().gap_2();
     let has_script =
         !detail.possible_script.trim().is_empty() || !detail.happened_script.trim().is_empty();
-    for (label, summary, conditions) in [
+    for (group_index, (label, summary, conditions)) in [
         (
             pick(lang, "开始条件", "Start conditions"),
             &detail.possible_summary,
@@ -41,12 +42,16 @@ pub(super) fn condition_tree(lang: Lang, detail: &crate::achievements::Achieveme
             &detail.happened_summary,
             &detail.happened,
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         if conditions.is_empty() {
             continue;
         }
         tree = tree.child(
             div()
+                .id(("achievement-condition-group", group_index))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -62,7 +67,8 @@ pub(super) fn condition_tree(lang: Lang, detail: &crate::achievements::Achieveme
                 .children(
                     conditions
                         .iter()
-                        .map(|condition| condition_line(lang, condition)),
+                        .enumerate()
+                        .map(|(index, condition)| condition_line(lang, index, condition)),
                 ),
         );
     }
@@ -115,7 +121,11 @@ pub(super) fn condition_tree(lang: Lang, detail: &crate::achievements::Achieveme
 }
 
 /// One condition line: an AND/OR/NOT group, a scope, or a leaf trigger.
-fn condition_line(lang: Lang, condition: &crate::achievements::AchievementCondition) -> Div {
+fn condition_line(
+    lang: Lang,
+    index: usize,
+    condition: &crate::achievements::AchievementCondition,
+) -> impl IntoElement {
     let indent = (condition.depth as f32 * 12.0).min(144.0);
     let negation = if condition.negated { "¬ " } else { "" };
     if condition.group {
@@ -127,6 +137,7 @@ fn condition_line(lang: Lang, condition: &crate::achievements::AchievementCondit
             _ => pick(lang, "作用域", "Scope"),
         };
         return div()
+            .id(("achievement-condition-line", index))
             .pl(px(indent))
             .flex()
             .flex_row()
@@ -147,6 +158,7 @@ fn condition_line(lang: Lang, condition: &crate::achievements::AchievementCondit
     }
     if let Some(display) = condition.display.as_deref() {
         return div()
+            .id(("achievement-condition-line", index))
             .pl(px(indent))
             .child(styled_text(display.to_string(), TextKind::Tiny, theme::TEXT(), false));
     }
@@ -165,6 +177,7 @@ fn condition_line(lang: Lang, condition: &crate::achievements::AchievementCondit
         None => format!("{negation}{}", condition.key),
     };
     div()
+        .id(("achievement-condition-line", index))
         .pl(px(indent))
         .child(styled_text(text, TextKind::Tiny, theme::TEXT(), false))
 }

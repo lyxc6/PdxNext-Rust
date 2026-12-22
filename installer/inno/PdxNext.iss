@@ -35,6 +35,9 @@
 #ifndef Payload
   #define Payload RepoRoot + "\target\release\pdxnext-rust.exe"
 #endif
+#ifndef McpPayload
+  #define McpPayload RepoRoot + "\target\release\pdxnext-mcp.exe"
+#endif
 #ifndef OutputDir
   #define OutputDir RepoRoot + "\dist\installer"
 #endif
@@ -118,6 +121,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#Payload}"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: ignoreversion
+Source: "{#McpPayload}"; DestDir: "{app}"; DestName: "pdxnext-mcp.exe"; Flags: ignoreversion
 
 #ifndef IsolatedVerify
 [Icons]

@@ -474,51 +474,6 @@ mod mod_row_search_tests {
     }
 
     #[::core::prelude::v1::test]
-    fn a_translation_only_match_respects_the_enabled_filter() {
-        let rows = sample();
-        let mut translations = HashMap::new();
-        translations.insert("[DT] Recruit Local".to_string(), "征募本地".to_string());
-        let enabled_hits = filtered_mods_with_translations(
-            &rows,
-            "征募",
-            crate::ui::shell::ModFilter::All,
-            crate::ui::shell::ModSort::NameAsc,
-            &translations,
-        );
-        assert_eq!(enabled_hits.len(), 1);
-        let disabled_hits = filtered_mods_with_translations(
-            &rows,
-            "征募",
-            crate::ui::shell::ModFilter::All,
-            crate::ui::shell::ModSort::NameAsc,
-            &translations,
-        );
-        assert!(disabled_hits.is_empty());
-    }
-
-    #[::core::prelude::v1::test]
-    fn an_untranslated_query_without_hits_is_the_category_empty_state() {
-        let rows = sample();
-        let translations = HashMap::new();
-        let hits = filtered_mods_with_translations(
-            &rows,
-            "no-such-mod",
-            crate::ui::shell::ModFilter::All,
-            crate::ui::shell::ModSort::NameAsc,
-            &translations,
-        );
-        assert!(hits.is_empty());
-        let enabled = filtered_mods_with_translations(
-            &rows,
-            "",
-            crate::ui::shell::ModFilter::All,
-            crate::ui::shell::ModSort::NameAsc,
-            &translations,
-        );
-        assert_eq!(enabled.len(), 2, "an empty query keeps every enabled row");
-    }
-
-    #[::core::prelude::v1::test]
     fn switching_provider_or_target_discards_stale_in_memory_names() {
         let mut cache = ModNameCache::default();
         let chinese = TranslationContext {

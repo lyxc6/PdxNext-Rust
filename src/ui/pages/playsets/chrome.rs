@@ -890,7 +890,8 @@ impl AppView {
         strip.into_any_element()
     }
 
-    pub(super) fn playset_row_detail(
+    #[allow(dead_code)]
+pub(super) fn playset_row_detail(
         &self,
         entry: Option<&ModEntry>,
         supported: &str,

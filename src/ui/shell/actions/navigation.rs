@@ -26,6 +26,15 @@ impl AppView {
         self.route = route;
         self.confirm = None;
         self.pending_confirm_action = None;
+        if let Some(key) = super::super::routes::route_key(route) {
+            if self.settings.last_route != key {
+                let owned = key.to_string();
+                self.settings.last_route = owned.clone();
+                let _ = self.settings_store.update(move |settings| {
+                    settings.last_route = owned;
+                });
+            }
+        }
 
         if route == Route::Settings {
             self.settings_category = crate::ui::pages::settings::SettingsSection::General;

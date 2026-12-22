@@ -71,6 +71,27 @@ pub(super) struct BrowseRequest {
     pub(super) per_page: u32,
 }
 
+impl BrowseRequest {
+    /// True when two requests share the exact same query conditions and only
+    /// differ in page number.
+    pub(super) fn same_query_except_page(&self, other: &Self) -> bool {
+        self.game_id == other.game_id
+            && self.app_id == other.app_id
+            && self.query == other.query
+            && self.tags == other.tags
+            && self.excluded_tags == other.excluded_tags
+            && self.included_app_ids == other.included_app_ids
+            && self.excluded_app_ids == other.excluded_app_ids
+            && self.required_app_ids == other.required_app_ids
+            && self.show_incompatible == other.show_incompatible
+            && self.days == other.days
+            && self.sort == other.sort
+            && self.scope == other.scope
+            && self.installed_filter == other.installed_filter
+            && self.per_page == other.per_page
+    }
+}
+
 pub(crate) struct WorkshopUi {
     pub(super) search: Entity<InputState>,
     pub(super) scope: Scope,
@@ -153,7 +174,7 @@ pub(super) struct ItemDetail {
     pub(super) changelog_loading: bool,
     pub(super) changelog_error: Option<String>,
     pub(super) gallery: HashMap<String, PathBuf>,
-    pub(super) gallery_failures: HashSet<String>,
+    pub(super) gallery_failures: HashMap<String, String>,
 }
 
 /// The Steam request currently running for the open item.
@@ -210,8 +231,12 @@ impl DetailTab {
 }
 
 impl WorkshopUi {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
+    pub(crate) fn new(lang: Lang, window: &mut Window, cx: &mut Context<AppView>) -> Self {
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(pick(lang, "搜索创意工坊", "Search Workshop"))
+                .clean_on_escape()
+        });
         let tags = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
         for input in [&search, &tags] {
             let is_search = input == &search;
@@ -294,5 +319,19 @@ impl WorkshopUi {
         self.detail_epoch.fetch_add(1, Ordering::Relaxed);
         self.detail = None;
         self.detail_closing = false;
+    }
+
+    pub(crate) fn apply_account_state(
+        &mut self,
+        app_id: u32,
+        item_id: u64,
+        state: SubscriptionState,
+    ) {
+        self.account_states.insert((app_id, item_id), state);
+        if let Some(detail) = self.detail.as_mut() {
+            if detail.item.app_id == app_id && detail.item.id == item_id.to_string() {
+                detail.account = Some(state);
+            }
+        }
     }
 }

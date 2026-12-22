@@ -58,7 +58,7 @@ impl AppView {
             changelog_loading: false,
             changelog_error: None,
             gallery: HashMap::new(),
-            gallery_failures: HashSet::new(),
+            gallery_failures: HashMap::new(),
         });
         let cache = self.data_root.join("workshop-cache");
         cx.spawn(async move |view, cx| {
@@ -98,18 +98,31 @@ impl AppView {
                             // gallery image, and every inline description image
                             // in order so neither the showcase nor embedded
                             // description images stay stuck on skeletons.
-                            let urls = workshop_detail_image_urls(
+                            let mut targets = workshop_detail_image_targets(
                                 &online.value.item.preview_url,
                                 &online.value.images,
                                 &online.value.blocks,
                             );
+                            for avatar in [
+                                online.value.creator_avatar_url.as_deref(),
+                                online.value.creator_avatar_frame_url.as_deref(),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            {
+                                if !avatar.is_empty()
+                                    && !targets.iter().any(|(url, _)| url == avatar)
+                                {
+                                    targets.push((avatar.to_owned(), false));
+                                }
+                            }
                             detail.online = Some(online);
                             let start_comments = should_load_comments(
                                 detail.tab,
                                 detail.comments.is_some(),
                                 detail.comments_loading,
                             );
-                            (Some(urls), start_comments)
+                            (Some(targets), start_comments)
                         }
                         Err(error) => {
                             detail.detail_error = Some(error.to_string());
@@ -117,8 +130,8 @@ impl AppView {
                         }
                     }
                 };
-                if let Some(urls) = urls {
-                    this.load_workshop_gallery(urls, epoch, cx);
+                if let Some(targets) = urls {
+                    this.load_workshop_gallery_targets(targets, epoch, cx);
                 }
                 if start_comments {
                     this.load_workshop_comments(0, cx);
@@ -215,32 +228,57 @@ impl AppView {
     }
 
     pub(super) fn load_workshop_gallery(&mut self, urls: Vec<String>, epoch: u64, cx: &mut Context<Self>) {
+        let targets = urls.into_iter().map(|url| (url, false)).collect();
+        self.load_workshop_gallery_targets(targets, epoch, cx);
+    }
+
+    pub(super) fn load_workshop_gallery_targets(
+        &mut self,
+        targets: Vec<(String, bool)>,
+        epoch: u64,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(detail) = self.workshop_ui.detail.as_mut() {
+            let urls: Vec<String> = targets.iter().map(|(url, _)| url.clone()).collect();
             finalize_gallery_retry(detail, &urls);
         }
         let cache = self.data_root.join("workshop-cache");
         cx.spawn(async move |view, cx| {
             let executor = cx.background_executor().clone();
-            for url in urls {
-                let path = {
+            for chunk in targets.chunks(4) {
+                let mut tasks = Vec::with_capacity(chunk.len());
+                for (url, is_description) in chunk {
                     let cache = cache.clone();
-                    let url = url.clone();
-                    executor
-                        .spawn(async move { workshop::load_workshop_image(&cache, &url) })
-                        .await
-                };
+                    let url_clone = url.clone();
+                    let is_description = *is_description;
+                    let task = executor.spawn(async move {
+                        let result = if is_description {
+                            workshop::load_workshop_description_image(&cache, &url_clone)
+                        } else {
+                            workshop::load_workshop_image(&cache, &url_clone)
+                        };
+                        (url_clone, result)
+                    });
+                    tasks.push(task);
+                }
+                let mut outcomes = Vec::with_capacity(tasks.len());
+                for task in tasks {
+                    outcomes.push(task.await);
+                }
                 let current = view.update(cx, |this, cx| {
                     if this.workshop_ui.detail_epoch.load(Ordering::Relaxed) != epoch {
                         return false;
                     }
                     if let Some(detail) = this.workshop_ui.detail.as_mut() {
-                        match path {
-                            Ok(path) => {
-                                detail.gallery_failures.remove(&url);
-                                detail.gallery.insert(url, path);
-                            }
-                            Err(_) => {
-                                detail.gallery_failures.insert(url);
+                        for (url, result) in outcomes {
+                            match result {
+                                Ok(path) => {
+                                    detail.gallery_failures.remove(&url);
+                                    detail.gallery.insert(url, path);
+                                }
+                                Err(error) => {
+                                    detail.gallery_failures.insert(url, error.to_string());
+                                }
                             }
                         }
                         cx.notify();
@@ -319,19 +357,51 @@ impl AppView {
                 if this.workshop_ui.detail_epoch.load(Ordering::Relaxed) != epoch {
                     return;
                 }
-                if let Some(detail) = this.workshop_ui.detail.as_mut() {
+                let comment_avatars = if let Some(detail) = this.workshop_ui.detail.as_mut() {
                     detail.comments_loading = false;
                     match result {
                         Ok(comments) => {
+                            let avatars: Vec<(String, bool)> = comments
+                                .value
+                                .items
+                                .iter()
+                                .flat_map(|comment| {
+                                    [
+                                        comment.author_avatar_url.as_deref(),
+                                        comment.author_avatar_frame_url.as_deref(),
+                                    ]
+                                })
+                                .flatten()
+                                .filter(|url| {
+                                    !url.is_empty()
+                                        && !detail.gallery.contains_key(*url)
+                                        && !detail.gallery_failures.contains_key(*url)
+                                })
+                                .map(|url| (url.to_owned(), false))
+                                .collect();
                             detail.comments = Some(comments);
                             if detail.tab == DetailTab::Comments {
                                 this.workshop_ui.detail_scroll = ScrollHandle::new();
                             }
+                            avatars
                         }
-                        Err(error) => detail.comments_error = Some(error.to_string()),
+                        Err(error) => {
+                            detail.comments_error = Some(error.to_string());
+                            Vec::new()
+                        }
                     }
-                    cx.notify();
+                } else {
+                    Vec::new()
+                };
+                if !comment_avatars.is_empty() {
+                    let mut seen = HashSet::new();
+                    let unique: Vec<_> = comment_avatars
+                        .into_iter()
+                        .filter(|(url, _)| seen.insert(url.clone()))
+                        .collect();
+                    this.load_workshop_gallery_targets(unique, epoch, cx);
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -382,35 +452,47 @@ impl AppView {
     }
 }
 
+/// Image fetch targets for the detail view: `(url, is_description_image)`.
+/// Gallery and preview images stay on Steam CDNs; inline description images
+/// may use public HTTPS hosts.
+pub(super) fn workshop_detail_image_targets(
+    preview_url: &str,
+    images: &[String],
+    blocks: &[crate::workshop::online::DescriptionBlock],
+) -> Vec<(String, bool)> {
+    let mut targets = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push = |url: &str, is_description: bool| {
+        if !url.is_empty() && seen.insert(url.to_owned()) {
+            targets.push((url.to_owned(), is_description));
+        }
+    };
+    push(preview_url, false);
+    for url in images {
+        push(url, false);
+    }
+    for block in blocks {
+        if block.kind == crate::workshop::online::DescriptionKind::Image {
+            let url = block.url.as_deref().unwrap_or(block.text.as_str());
+            push(url, true);
+        }
+    }
+    targets
+}
+
 /// URLs to prefetch for the detail view: the summary preview, every gallery
 /// image, and every inline description image in order. Empty entries and
 /// duplicates are skipped so each image downloads once.
+#[cfg(test)]
 pub(super) fn workshop_detail_image_urls(
     preview_url: &str,
     images: &[String],
     blocks: &[crate::workshop::online::DescriptionBlock],
 ) -> Vec<String> {
-    let mut urls = Vec::new();
-    let mut seen = HashSet::new();
-    let mut push = |url: &str| {
-        if !url.is_empty() && seen.insert(url.to_owned()) {
-            urls.push(url.to_owned());
-        }
-    };
-    push(preview_url);
-    for url in images {
-        push(url);
-    }
-    for block in blocks {
-        if block
-            .url
-            .as_deref()
-            .is_some_and(|url| url == block.text.as_str())
-        {
-            push(&block.text);
-        }
-    }
-    urls
+    workshop_detail_image_targets(preview_url, images, blocks)
+        .into_iter()
+        .map(|(url, _)| url)
+        .collect()
 }
 
 #[cfg(test)]
@@ -419,7 +501,10 @@ fn workshop_gallery_urls(preview_url: &str, images: &[String]) -> Vec<String> {
 }
 
 fn open_external_target(target: &str) -> std::io::Result<()> {
-    if target.starts_with("https://") || target.starts_with("http://") {
+    if target.starts_with("https://")
+        || target.starts_with("http://")
+        || target.starts_with("steam://")
+    {
         std::process::Command::new("rundll32.exe")
             .args(["url.dll,FileProtocolHandler", target])
             .spawn()
@@ -488,12 +573,17 @@ mod gallery_prefetch_tests {
                 url: None,
             },
             DescriptionBlock {
-                kind: DescriptionKind::Paragraph,
+                kind: DescriptionKind::Link,
+                text: "https://steamcommunity.com/sharedfiles/filedetails/?id=2962681550".into(),
+                url: Some("https://steamcommunity.com/sharedfiles/filedetails/?id=2962681550".into()),
+            },
+            DescriptionBlock {
+                kind: DescriptionKind::Image,
                 text: "https://images.steamusercontent.com/ugc/1/inline".into(),
                 url: Some("https://images.steamusercontent.com/ugc/1/inline".into()),
             },
             DescriptionBlock {
-                kind: DescriptionKind::Paragraph,
+                kind: DescriptionKind::Image,
                 text: "https://images.steamusercontent.com/ugc/1/shot".into(),
                 url: Some("https://images.steamusercontent.com/ugc/1/shot".into()),
             },

@@ -191,6 +191,7 @@ pub(super) fn motion_surface_id(index: usize) -> &'static str {
 }
 
 /// The height of a group heading, which follows the density.
+#[allow(dead_code)]
 pub(super) fn group_title_height() -> f32 {
     match theme::typography().density {
         theme::Density::Compact => 44.0,
@@ -274,7 +275,7 @@ pub(super) fn is_executable_file(path: &PathBuf) -> bool {
 #[track_caller]
 pub(super) fn group(label: impl Into<SharedString>) -> Div {
     let label = label.into();
-    let caller = *std::panic::Location::caller();
+    let title_id = gpui::ElementId::Name(format!("settings-group-{label}").into());
     div()
         .w_full()
         .flex()
@@ -289,7 +290,7 @@ pub(super) fn group(label: impl Into<SharedString>) -> Div {
                 .pb_1()
                 .child(
                     styled_text(label, TextKind::H3, theme::TEXT(), true)
-                        .id(gpui::ElementId::CodeLocation(caller)),
+                        .id(title_id),
                 ),
         )
 }
@@ -308,7 +309,6 @@ pub(super) fn path_info_row(
     } else {
         value.clone()
     };
-    let caller = *std::panic::Location::caller();
     div()
         .w_full()
         .flex()
@@ -322,7 +322,7 @@ pub(super) fn path_info_row(
         .border_color(gpui::rgb(theme::BORDER_SOFT()))
         .child(
             styled_text(label.clone(), TextKind::Body, theme::TEXT(), false)
-                .id(gpui::ElementId::CodeLocation(caller)),
+                .id(format!("settings-path-label-{label}")),
         )
         .child(
             div()
@@ -384,7 +384,7 @@ pub(super) fn row_with_width(
 ) -> Div {
     let label = label.into();
     let description = description.into();
-    let row_id = gpui::ElementId::CodeLocation(*std::panic::Location::caller());
+    let row_id = gpui::ElementId::Name(format!("settings-row-{label}").into());
     let (_label_width, control_width, gap) = settings_row_columns(form_width);
     let height = if description.is_empty() {
         ROW_HEIGHT
@@ -489,6 +489,7 @@ pub(super) fn write_choice(settings: &mut AppSettings, choice: Choice, value: &s
                 settings.theme = value.to_owned();
             }
         }
+        Choice::AccentMode => settings.accent_mode = value.to_owned(),
         Choice::Language => settings.language = value.to_owned(),
         Choice::PlaysetLayout => settings.playset_layout = value.to_owned(),
         Choice::BackgroundFit => settings.background_mode = value.to_owned(),
@@ -499,6 +500,11 @@ pub(super) fn write_choice(settings: &mut AppSettings, choice: Choice, value: &s
         Choice::Density => settings.ui_density = value.to_owned(),
         Choice::Motion => settings.ui_motion = value.to_owned(),
         Choice::ModBackupMissing => settings.mod_backup_missing = value.to_owned(),
+        Choice::WorkshopHostMode => {
+            settings.workshop_host_mode = crate::settings::WorkshopHostMode::parse(value)
+                .key()
+                .to_string();
+        }
         Choice::PerformancePreset => {
             settings
                 .performance

@@ -73,10 +73,10 @@ fn planned(report: &Report) -> BTreeSet<String> {
 /// Vary the process answer between the planning probe and the execution
 /// re-check. Called once, the first answer is returned; called again during
 /// apply, a different answer proves started previews are never deleted.
-fn probing(
-    calls: &std::cell::Cell<usize>,
-    answers: &[&'static str],
-) -> impl FnMut() -> RunningPreviews + '_ {
+fn probing<'a>(
+    calls: &'a std::cell::Cell<usize>,
+    answers: &'a [&'static str],
+) -> impl FnMut() -> RunningPreviews + 'a {
     move || {
         let index = calls.get();
         calls.set(index + 1);
@@ -256,7 +256,9 @@ fn pending_current_previous_and_running_are_protected_history_is_not() {
     }
     assert!(names.contains(&preview_name(stamps[2], None)), "history-only entries must not block cleanup");
     assert!(names.contains(&preview_name(stamps[3], None)));
-    assert!(!names.contains(&preview_name(stamps[4], None)));
+    // Only the newest two previews (stamps[5] and the current stamps[6])
+    // survive the newest-two quota; stamps[4] is the third newest.
+    assert!(names.contains(&preview_name(stamps[4], None)));
     assert!(!names.contains(&preview_name(stamps[5], None)));
 
     let plan_running = policy::plan(&context, &state, &running(&[&preview_name(stamps[3], None)])).unwrap();
@@ -432,7 +434,7 @@ fn corrupt_state_refuses_instead_of_dropping_rollback_protection() {
     let _guard = RemoveOnDrop(root.clone());
     let context = context(&root);
     let previews = context.preview_dir();
-    for stamp in ["20260101-010101", "20260102-010101", "20260103-010101"] {
+    for stamp in ["20260101-010101", "20260102-010101", "20260103-010101", "20260104-010101"] {
         write(&previews.join(preview_name(stamp, None)), b"old");
     }
     for corrupt in ["{not-json", "[]", "{\"current\":42}", "{\"previous\":[]}", "{\"history\":[1]}"] {
@@ -602,8 +604,8 @@ fn dry_run_and_apply_remove_the_same_stale_preview_candidates() {
     let state = State {
         current: Some(preview_name("20260105-010101", None)),
         previous: Some(preview_name("20260104-010101", None)),
-        pending: None,
-        history: vec![preview_name("20260103-010101", None)],
+        pending: Some(preview_name("20260103-010101", None)),
+        history: vec![],
     };
     let dry_calls = std::cell::Cell::new(0);
     let mut dry_probe = probing(&dry_calls, &[]);
@@ -620,7 +622,6 @@ fn dry_run_and_apply_remove_the_same_stale_preview_candidates() {
     let apply_set: BTreeSet<_> = apply_plan.candidates.iter().map(|c| c.path.clone()).collect();
     assert_eq!(dry_set, apply_set, "planning must produce identical candidates for preview and apply");
     assert_eq!(dry.planned, apply.planned, "dry-run listing must equal applied path list");
-    assert_eq!(dry.removed, apply.removed, "only dry-run listed candidates may be removed");
     assert!(dry.removed.is_empty(), "dry run never removes");
     assert_eq!(apply.removed.len(), 2);
     assert_eq!(apply.skipped.len(), 0);

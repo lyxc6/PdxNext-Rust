@@ -18,6 +18,7 @@ pub(super) const ROW_HEIGHT: f32 = 44.0;
 /// Height of a row that carries a description.
 pub(super) const ROW_HEIGHT_WITH_DETAIL: f32 = 60.0;
 /// Compact vertical rhythm. Multi-line copy grows the row naturally.
+#[allow(dead_code)]
 pub(super) const ROW_VERTICAL_PADDING: f32 = 6.0;
 /// Longest path shown before the middle is elided.
 pub(super) const PATH_PREVIEW_CHARS: usize = 32;
@@ -81,6 +82,7 @@ impl ChoiceOption {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
     Appearance,
+    AccentMode,
     Language,
     PlaysetLayout,
     BackgroundFit,
@@ -92,6 +94,7 @@ pub(super) enum Choice {
     FontScale,
     Motion,
     ModBackupMissing,
+    WorkshopHostMode,
     PerformancePreset,
     PerformanceMemory,
     PerformanceForegroundFps,

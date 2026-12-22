@@ -244,9 +244,10 @@ pub(super) fn save_analysis_panel(
                     .into_any_element(),
                 );
             }
-            for note in comparison.version_notes.iter().take(3) {
+            for (index, note) in comparison.version_notes.iter().take(3).enumerate() {
                 content.push(
                     styled_text(note.clone(), TextKind::Tiny, theme::GOLD(), false)
+                        .id(("saves-analysis-version-note", index))
                         .into_any_element(),
                 );
             }

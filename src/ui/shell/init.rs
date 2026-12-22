@@ -54,15 +54,33 @@ impl AppView {
         crate::ui::palette::apply_kit_theme(cx);
         let settings_store = SettingsStore::new(data_root.clone());
         let settings = settings_store.load();
+        if !settings.follow_system_theme
+            && crate::ui::palette::appearance() == crate::ui::palette::Appearance::System
+            && !settings.ui_appearance.is_empty()
+            && settings.ui_appearance != "system"
+        {
+            crate::ui::palette::set_appearance(crate::ui::palette::Appearance::parse(
+                &settings.ui_appearance,
+            ));
+        }
+        crate::ui::palette::set_accent_override(crate::ui::palette::resolve_accent_override(
+            &settings,
+            settings.selected_game_id.as_deref(),
+            crate::ui::palette::appearance(),
+        ));
+        crate::ui::palette::apply_kit_theme(cx);
+        let initial_route = super::routes::parse_restorable_route(&settings.last_route);
         let lang = if settings.is_english() {
             Lang::En
         } else {
             Lang::Zh
         };
+        let search_placeholder =
+            pick(lang, "搜索 Mod 名称、ID 或来源…", "Search mod name, ID or source…");
         let proxy_draft = settings.proxy_url.clone();
         let search = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("搜索 Mod 名称、ID 或来源…")
+                .placeholder(search_placeholder)
                 .clean_on_escape()
         });
         let search_for_sub = search.clone();
@@ -145,7 +163,7 @@ impl AppView {
             },
         )
         .detach();
-        let workshop_ui = crate::ui::pages::workshop::WorkshopUi::new(window, cx);
+        let workshop_ui = crate::ui::pages::workshop::WorkshopUi::new(lang, window, cx);
         let library_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("搜索游戏名称…")
@@ -232,10 +250,10 @@ impl AppView {
             Some(settings.playset_split_percent as f32 / 100.0),
         );
         let mut view = Self {
-            route: Route::Home,
+            route: initial_route,
             lang,
             narrow: false,
-            page_transition_route: Route::Home,
+            page_transition_route: initial_route,
             page_transition_epoch: 0,
             content_width: 0.0,
             content_height: 0.0,
@@ -351,6 +369,8 @@ impl AppView {
             studio_ui,
             selects: crate::ui::shared::SelectRegistry::new(),
             search_suggests: crate::ui::shared::SearchSuggestRegistry::new(),
+            workshop_downloads: super::workshop_downloads::WorkshopDownloadsState::new(),
+            image_cache: crate::ui::shared::BoundedImageCache::new(cx),
         };
         if view.settings.startup_logging {
             let _ = crate::diagnostics::write_startup_marker(&view.data_root);
@@ -376,6 +396,46 @@ impl AppView {
             }
         });
         view.appearance_subscription = Some(appearance_subscription);
+        cx.observe(&view.image_cache, |_, _, cx| cx.notify())
+            .detach();
+        // Env-gated batch page smoke: PDXNEXT_PAGE_SMOKE=all (or a comma list
+        // of route keys) walks every page in-process, printing each goto to
+        // stderr before navigating, so a hanging/panicking page is the last
+        // line logged. PDXNEXT_PAGE_SMOKE_MS overrides the per-page dwell.
+        // Exits the process when the walk finishes; inert when unset.
+        if let Ok(spec) = std::env::var("PDXNEXT_PAGE_SMOKE") {
+            let routes = super::routes::smoke_routes(&spec);
+            if !routes.is_empty() {
+                let dwell_ms: u64 = std::env::var("PDXNEXT_PAGE_SMOKE_MS")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(900);
+                cx.spawn_in(window, async move |view, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(250))
+                        .await;
+                    for route in routes {
+                        let key = match route {
+                            Route::Crash => "crash",
+                            Route::Accounts => "accounts",
+                            Route::Mcp => "mcp",
+                            Route::Updates => "updates",
+                            _ => super::routes::route_key(route).unwrap_or("home"),
+                        };
+                        eprintln!("PAGE_SMOKE_GOTO {key}");
+                        let _ = view.update_in(cx, |this, window, cx| {
+                            this.goto(route, window, cx);
+                        });
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(dwell_ms))
+                            .await;
+                    }
+                    eprintln!("PAGE_SMOKE_DONE");
+                    std::process::exit(0);
+                })
+                .detach();
+            }
+        }
         view
     }
 }

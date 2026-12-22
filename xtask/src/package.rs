@@ -23,8 +23,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const SETUP_SCRIPT: &str = "installer/inno/PdxNext.iss";
 const PRODUCT: &str = "pdxnext-rust";
-const RELEASE_BASE: &str = "https://github.com/lyxc6/pdxnext/releases/download";
-const RELEASE_TAG: &str = "https://github.com/lyxc6/pdxnext/releases/tag";
+const RELEASE_BASE: &str = "https://github.com/lyxc6/PdxNext-Rust/releases/download";
+const RELEASE_TAG: &str = "https://github.com/lyxc6/PdxNext-Rust/releases/tag";
 
 pub fn package(context: &Context) -> Result<(), String> {
     let root = &context.root;
@@ -39,21 +39,26 @@ pub fn package(context: &Context) -> Result<(), String> {
             .to_string()
     })?;
 
-    // Build the release binary through the shared build lock, one target dir,
-    // fixed job count and `--locked`. Packaging always needs the release exe.
+    // Build the release binaries through the shared build lock, one target dir,
+    // fixed job count and `--locked`. Packaging always needs the app and MCP exes.
     crate::build::cargo(
         context,
-        &["build", "--release", "--bin", "pdxnext-rust"],
-        "cargo build --release --bin pdxnext-rust",
+        &["build", "--release", "--bin", "pdxnext-rust", "--bin", "pdxnext-mcp"],
+        "cargo build --release --bin pdxnext-rust --bin pdxnext-mcp",
     )?;
-    let payload = context
-        .target_dir()
-        .join("release")
-        .join("pdxnext-rust.exe");
+    let release_dir = context.target_dir().join("release");
+    let payload = release_dir.join("pdxnext-rust.exe");
+    let mcp_payload = release_dir.join("pdxnext-mcp.exe");
     if !payload.is_file() {
         return Err(format!(
             "release payload missing after build: {}",
             payload.display()
+        ));
+    }
+    if !mcp_payload.is_file() {
+        return Err(format!(
+            "release MCP payload missing after build: {}",
+            mcp_payload.display()
         ));
     }
     let payload_bytes = std::fs::read(&payload)
@@ -64,6 +69,14 @@ pub fn package(context: &Context) -> Result<(), String> {
             payload.display()
         ));
     }
+    let mcp_bytes = std::fs::read(&mcp_payload)
+        .map_err(|error| format!("read {}: {error}", mcp_payload.display()))?;
+    if mcp_bytes.len() < 2 || &mcp_bytes[..2] != b"MZ" {
+        return Err(format!(
+            "release MCP payload is not a PE image: {}",
+            mcp_payload.display()
+        ));
+    }
 
     let dist = root.join("dist").join("installer");
     std::fs::create_dir_all(&dist)
@@ -72,7 +85,7 @@ pub fn package(context: &Context) -> Result<(), String> {
     let setup_path = dist.join(&setup_name);
     let _ = std::fs::remove_file(&setup_path);
 
-    run_iscc(context, &iscc, &script, &payload, &dist, &numeric)?;
+    run_iscc(context, &iscc, &script, &payload, &mcp_payload, &dist, &numeric)?;
     if !setup_path.is_file() {
         return Err(format!(
             "ISCC finished but did not produce {}",
@@ -82,7 +95,8 @@ pub fn package(context: &Context) -> Result<(), String> {
 
     let portable_name = format!("PdxNext-Portable-{version}.zip");
     let portable_path = dist.join(&portable_name);
-    let portable_bytes = write_portable_zip(&portable_path, &version, &payload_bytes)?;
+    let portable_bytes =
+        write_portable_zip(&portable_path, &version, &payload_bytes, &mcp_bytes)?;
 
     let setup_bytes = std::fs::read(&setup_path)
         .map_err(|error| format!("read {}: {error}", setup_path.display()))?;
@@ -120,6 +134,7 @@ fn run_iscc(
     iscc: &Path,
     script: &Path,
     payload: &Path,
+    mcp_payload: &Path,
     output_dir: &Path,
     numeric: &str,
 ) -> Result<(), String> {
@@ -129,6 +144,7 @@ fn run_iscc(
         .arg(format!("/DAppVersion={numeric}"))
         .arg(format!("/DRepoRoot={}", context.root.display()))
         .arg(format!("/DPayload={}", payload.display()))
+        .arg(format!("/DMcpPayload={}", mcp_payload.display()))
         .arg(format!("/DOutputDir={}", output_dir.display()))
         .arg("/Qp")
         .arg(script);
@@ -245,9 +261,15 @@ fn find_iscc() -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// Portable ZIP: `pdxnext-rust.exe` plus `README.txt`, stored without
-/// `install-mode.txt` so `src/updates/installation.rs` detects Portable mode.
-fn write_portable_zip(path: &Path, version: &str, payload: &[u8]) -> Result<Vec<u8>, String> {
+/// Portable ZIP: `pdxnext-rust.exe`, `pdxnext-mcp.exe` plus `README.txt`,
+/// stored without `install-mode.txt` so `src/updates/installation.rs` detects
+/// Portable mode.
+fn write_portable_zip(
+    path: &Path,
+    version: &str,
+    payload: &[u8],
+    mcp_payload: &[u8],
+) -> Result<Vec<u8>, String> {
     let readme = format!(
         "PdxNext-Rust {version} (portable)\n\
          Run pdxnext-rust.exe directly; no installer is needed.\n\
@@ -256,6 +278,7 @@ fn write_portable_zip(path: &Path, version: &str, payload: &[u8]) -> Result<Vec<
     );
     let entries: Vec<(String, Vec<u8>)> = vec![
         ("pdxnext-rust.exe".to_string(), payload.to_vec()),
+        ("pdxnext-mcp.exe".to_string(), mcp_payload.to_vec()),
         ("README.txt".to_string(), readme.into_bytes()),
     ];
     let bytes = build_zip(&entries);
@@ -570,7 +593,7 @@ mod tests {
         assert_eq!(manifest["size"], 10);
         assert_eq!(
             manifest["url"],
-            "https://github.com/lyxc6/pdxnext/releases/download/v1.2.3/PdxNext-Setup-1.2.3.exe"
+            "https://github.com/lyxc6/PdxNext-Rust/releases/download/v1.2.3/PdxNext-Setup-1.2.3.exe"
         );
         assert_eq!(manifest["installer"], "inno");
         assert_eq!(manifest["setupArgs"]["elevation"], "never");

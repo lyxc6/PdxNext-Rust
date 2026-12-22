@@ -69,50 +69,55 @@ impl AppView {
                 .background_executor()
                 .spawn(async move { crate::games::discover_games() })
                 .await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(games) => {
-                    if this.settings.startup_logging && this.diagnostics_view.startup_ms.is_none() {
-                        this.diagnostics_view.startup_ms = crate::diagnostics::startup_elapsed_ms(&this.data_root);
-                    }
-                    this.games = games;
-                    let preferred = this
-                        .settings
-                        .selected_game_id
-                        .clone()
-                        .filter(|id| this.games.iter().any(|game| &game.id == id));
-                    let active = preferred
-                        .or_else(|| this.active_game_id.clone())
-                        .filter(|id| this.games.iter().any(|game| &game.id == id))
-                        .or_else(|| this.games.first().map(|game| game.id.clone()));
-                    this.active_game_id = active;
-                    if this
-                        .library_selected_id
-                        .as_ref()
-                        .is_none_or(|id| !this.games.iter().any(|game| &game.id == id))
-                    {
-                        this.library_selected_id = this.active_game_id.clone();
-                    }
-                    if this.active_game_id.is_some() {
-                        this.start_load_active(cx);
-                        this.warm_library_art(cx);
-                        match this.route {
-                            Route::Home | Route::Saves => this.refresh_saves_auto(cx),
-                            Route::Achievements => this.refresh_achievements(cx),
-                            Route::Crash => this.refresh_crash(cx),
-                            Route::Workshop => this.ensure_workshop(cx),
-                            _ => {}
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(games) => {
+                        if this.settings.startup_logging && this.diagnostics_view.startup_ms.is_none() {
+                            this.diagnostics_view.startup_ms = crate::diagnostics::startup_elapsed_ms(&this.data_root);
                         }
-                    } else {
+                        this.games = games;
+                        let preferred = this
+                            .settings
+                            .selected_game_id
+                            .clone()
+                            .filter(|id| this.games.iter().any(|game| &game.id == id));
+                        let active = preferred
+                            .or_else(|| this.active_game_id.clone())
+                            .filter(|id| this.games.iter().any(|game| &game.id == id))
+                            .or_else(|| this.games.first().map(|game| game.id.clone()));
+                        this.active_game_id = active;
+                        this.sync_global_accent();
+                        if this
+                            .library_selected_id
+                            .as_ref()
+                            .is_none_or(|id| !this.games.iter().any(|game| &game.id == id))
+                        {
+                            this.library_selected_id = this.active_game_id.clone();
+                        }
+                        if this.active_game_id.is_some() {
+                            this.start_load_active(cx);
+                            this.warm_library_art(cx);
+                            match this.route {
+                                Route::Home | Route::Saves => this.refresh_saves_auto(cx),
+                                Route::Achievements => this.refresh_achievements(cx),
+                                Route::Crash => this.refresh_crash(cx),
+                                Route::Workshop => this.ensure_workshop(cx),
+                                _ => {}
+                            }
+                        } else {
+                            this.loaded_once = false;
+                            this.load_state = LoadState::Ready;
+                        }
+                    }
+                    Err(error) => {
+                        this.games.clear();
+                        this.active_game_id = None;
+                        this.sync_global_accent();
                         this.loaded_once = false;
-                        this.load_state = LoadState::Ready;
+                        this.load_state = LoadState::Error(error.to_string());
                     }
                 }
-                Err(error) => {
-                    this.games.clear();
-                    this.active_game_id = None;
-                    this.loaded_once = false;
-                    this.load_state = LoadState::Error(error.to_string());
-                }
+                cx.notify();
             });
             _ = cx;
         })
@@ -125,6 +130,7 @@ impl AppView {
             return;
         }
         self.active_game_id = Some(game_id.clone());
+        self.sync_global_accent();
         self.library_selected_id = self.active_game_id.clone();
         match self
             .settings_store
@@ -199,6 +205,16 @@ impl AppView {
                 }
                 this.apply_load(result);
                 this.refresh_playsets(cx);
+                if let Some(game) = this.active_game() {
+                    this.modlib_warm_derived(&game, cx);
+                    if let Some(app_id) = game.app_id.or_else(|| crate::games::known_steam_app_id(&game.id)) {
+                        crate::ui::pages::mod_library::ensure_workshop_thumbnails_warm(
+                            this.data_root.clone(),
+                            app_id,
+                            cx,
+                        );
+                    }
+                }
                 cx.notify();
             });
         })
@@ -264,6 +280,16 @@ impl AppView {
                 }
                 this.apply_product_load(result);
                 this.refresh_playsets(cx);
+                if let Some(game) = this.active_game() {
+                    this.modlib_warm_derived(&game, cx);
+                    if let Some(app_id) = game.app_id.or_else(|| crate::games::known_steam_app_id(&game.id)) {
+                        crate::ui::pages::mod_library::ensure_workshop_thumbnails_warm(
+                            this.data_root.clone(),
+                            app_id,
+                            cx,
+                        );
+                    }
+                }
                 cx.notify();
             });
         })

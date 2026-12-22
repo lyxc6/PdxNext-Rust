@@ -291,14 +291,6 @@ impl AppView {
                     .update(cx, |state, cx| state.set_value("", window, cx));
                 self.reload_studio_drafts_for(&game);
                 self.select_studio_draft_by_folder(&created.folder_name, window, cx);
-                let index = self
-                    .filtered_studio_drafts(cx)
-                    .iter()
-                    .position(|draft| draft.folder_name == created.folder_name)
-                    .unwrap_or(0);
-                self.studio_ui
-                    .draft_scroll
-                    .scroll_to_item(index, ScrollStrategy::Top);
                 self.studio_ok(
                     format!(
                         "{} {}",
@@ -408,12 +400,60 @@ impl AppView {
         }
     }
 
+    pub(super) fn open_studio_workshop_in_launcher(
+        &mut self,
+        game_id: &str,
+        workshop_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = workshop_id.trim();
+        if id.is_empty() {
+            return;
+        }
+        let Some(app_id) = crate::steam::known_app_id(game_id) else {
+            self.studio_fail(
+                pick(
+                    self.lang,
+                    "无法确定该游戏的 Steam App ID，请在浏览器或 Steam 中查看。",
+                    "Could not resolve the Steam App ID for this game. Open it in a browser or Steam instead.",
+                )
+                .to_string(),
+                cx,
+            );
+            return;
+        };
+        self.open_workshop_item_direct(
+            game_id,
+            app_id,
+            id,
+            crate::contracts::Route::ModStudio,
+            window,
+            cx,
+        );
+    }
+
     pub(super) fn open_studio_workshop_url(&mut self, workshop_id: &str, cx: &mut Context<Self>) {
         let id = workshop_id.trim();
         if id.is_empty() {
             return;
         }
         let url = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}");
+        if let Err(error) = super::actions_publish::open_external_target(&url) {
+            self.studio_fail(error.to_string(), cx);
+        }
+    }
+
+    pub(super) fn open_studio_workshop_in_steam(
+        &mut self,
+        workshop_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let id = workshop_id.trim();
+        if id.is_empty() {
+            return;
+        }
+        let url = format!("steam://url/CommunityFilePage/{id}");
         if let Err(error) = super::actions_publish::open_external_target(&url) {
             self.studio_fail(error.to_string(), cx);
         }

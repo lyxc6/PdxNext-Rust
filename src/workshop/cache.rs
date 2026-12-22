@@ -99,6 +99,11 @@ pub(crate) fn build_curl_command(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
+    let connect_timeout = timeout
+        .parse::<u64>()
+        .unwrap_or(10)
+        .clamp(1, 10)
+        .to_string();
     command.args([
         "--disable",
         "--silent",
@@ -112,7 +117,7 @@ pub(crate) fn build_curl_command(
         "=https",
         "--fail",
         "--connect-timeout",
-        "5",
+        &connect_timeout,
         "--max-time",
         timeout,
         "--user-agent",

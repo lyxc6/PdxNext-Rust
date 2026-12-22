@@ -408,6 +408,18 @@ pub struct MotionRun {
     painted: Rc<Cell<f32>>,
 }
 
+/// Build a GPUI `Animation` scaled by the user's `motion_speed` and capped
+/// with `Animation::with_max_fps` according to the active performance profile.
+pub(crate) fn timed_animation(duration: Duration, window_active: bool) -> Animation {
+    let perf = crate::settings::current_performance();
+    let scaled = perf.scaled_motion_duration(duration.as_millis() as u64);
+    let animation = Animation::new(scaled);
+    match perf.animation_max_fps(window_active) {
+        Some(fps) => animation.with_max_fps(fps),
+        None => animation,
+    }
+}
+
 impl MotionRun {
     /// The stable element id: slot name plus generation.
     #[cfg(test)]
@@ -462,7 +474,7 @@ impl MotionRun {
                 self.id,
                 // Linear here: the delay and the semantic easing are applied
                 // inside `resolved.progress`, which needs the raw timeline.
-                Animation::new(resolved.total()).with_easing(|t| t),
+                timed_animation(resolved.total(), true).with_easing(|t| t),
                 move |this, raw| {
                     let t = resolved.progress(raw);
                     let value = lerp(from, target, t);

@@ -182,16 +182,19 @@ impl AppView {
                 false,
             ))
             .when(missing, |preview| {
-                preview.child(styled_text(
-                    pick(
-                        lang,
-                        "所选字体未安装，已回退。",
-                        "The chosen font is not installed; fell back.",
-                    ),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                ))
+                preview.child(
+                    styled_text(
+                        pick(
+                            lang,
+                            "所选字体未安装，已回退。",
+                            "The chosen font is not installed; fell back.",
+                        ),
+                        TextKind::Small,
+                        theme::MUTED(),
+                        false,
+                    )
+                    .id("settings-font-missing-note"),
+                )
             })
             .into_any_element()
     }

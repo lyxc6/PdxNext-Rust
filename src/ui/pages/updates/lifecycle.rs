@@ -8,6 +8,12 @@ pub(super) fn ensure_state(app: &AppView, cx: &mut Context<AppView>) {
     if cx.try_global::<UpdatesPage>().is_none() {
         cx.set_global(UpdatesPage::default());
     }
+    if let Some(repo) = app.app_data.as_ref().map(|data| data.repos().updates.clone()) {
+        let state = cx.global_mut::<UpdatesPage>();
+        if state.repo.is_none() {
+            state.repo = Some(repo);
+        }
+    }
     if cx.global::<UpdatesPage>().initial_load_started {
         return;
     }

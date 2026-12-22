@@ -8,6 +8,7 @@ mod routes;
 mod prelude;
 mod state;
 mod window;
+pub(crate) mod workshop_downloads;
 
 pub(crate) use routes::game_monogram;
 pub use state::{

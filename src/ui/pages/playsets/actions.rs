@@ -442,6 +442,7 @@ impl AppView {
             .take(4)
             .map(|(index, (before, after))| {
                 div()
+                    .id(("playset-sort-preview-change", index))
                     .w_full()
                     .flex()
                     .flex_row()

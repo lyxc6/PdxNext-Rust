@@ -15,28 +15,49 @@ impl AppView {
     pub(in crate::ui::pages) fn render_crash_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.lang;
         let game = self.active_game();
-        let head = page_heading(
-            "",
-            pick(lang, "诊断", "Diagnostics"),
-            pick(
-                lang,
-                "崩溃包与当前日志，按证据定位疑似 Mod。",
-                "Crash bundles and live logs, with mods located from the evidence.",
-            ),
+        let copy_report = self
+            .crash_page
+            .report
+            .as_ref()
+            .filter(|rendered| !rendered.markdown.trim().is_empty())
+            .map(|rendered| rendered.markdown.clone());
+        let actions = (game.is_some()).then(|| {
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .when(game.is_some(), |head| {
-                    head.child(action_button(
-                        "crash-refresh",
-                        pick(lang, "刷新记录", "Refresh records"),
-                        ButtonKind::Secondary,
-                        cx.listener(|this, _, _, cx| this.refresh_crash(cx)),
+                .flex_shrink_0()
+                .child(action_button(
+                    "crash-refresh",
+                    pick(lang, "刷新记录", "Refresh records"),
+                    ButtonKind::Secondary,
+                    cx.listener(|this, _, _, cx| this.refresh_crash(cx)),
+                ))
+                .when_some(copy_report, |row, markdown| {
+                    row.child(action_button(
+                        "crash-header-copy-report",
+                        pick(lang, "复制报告", "Copy report"),
+                        ButtonKind::Primary,
+                        cx.listener(move |this, _, _, cx| {
+                            this.copy_crash_text(
+                                markdown.clone(),
+                                pick(this.lang, "技术报告已复制", "Report copied"),
+                                cx,
+                            )
+                        }),
                     ))
-                }),
-        );
+                })
+        });
+        let header = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .child(div().flex_1().min_w_0().child(self.crash_tabs(cx)))
+            .when_some(actions, |row, controls| row.child(controls));
         let body = if game.is_none() {
             self.no_game_empty(cx)
         } else if self.crash_page.scanning {
@@ -75,14 +96,15 @@ impl AppView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(head)
-                .child(self.crash_tabs(cx))
+                .child(header)
                 .child(body)
                 .into_any_element(),
         )
     }
 
-    /// Compact record bar, first-screen summary, section tabs and one panel.
+    /// Wide screens use a two-pane workspace mirroring the Logs tab: records
+    /// and files on the left, compact summary strip and section panel on the
+    /// right. Narrow windows fall back to a single column with a record picker.
     pub(super) fn crash_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(index) = self.crash_page.selected else {
             return div().into_any_element();
@@ -90,28 +112,285 @@ impl AppView {
         let Some(record) = self.crash_page.records.get(index) else {
             return div().into_any_element();
         };
-        let mut body = div()
+        let wide = self.crash_page.viewport_width == 0.0
+            || self.crash_page.viewport_width >= 900.0;
+        let mut main = div().w_full().min_w_0().flex().flex_col().gap_3();
+        if !wide {
+            main = main.child(self.crash_record_bar(record, cx));
+        }
+        if let Some(preview) = &self.crash_page.preview {
+            main = main.child(self.crash_preview(preview, cx));
+        }
+        main = match &self.crash_page.analysis {
+            Some(report) => main
+                .child(self.crash_summary(report, record, cx))
+                .child(self.crash_panel_nav(cx))
+                .child(self.crash_panel_transition(
+                    self.crash_panel(report, record, !wide, cx),
+                    cx,
+                )),
+            None => main.child(
+                loading_state(pick(self.lang, "正在分析此记录…", "Analyzing this record…"))
+                    .into_any_element(),
+            ),
+        };
+        if !wide {
+            return main.into_any_element();
+        }
+        let sidebar = self.crash_sidebar(record, index, cx);
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap_4()
+            .child(sidebar)
+            .child(main.flex_1())
+            .into_any_element()
+    }
+
+    /// Left rail for wide screens: selectable crash records above, files of
+    /// the active record below.
+    fn crash_sidebar(
+        &self,
+        active_record: &CrashRecord,
+        selected: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let lang = self.lang;
+        let mut records_list = div()
             .w_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(self.crash_record_bar(record, cx));
-        if let Some(preview) = &self.crash_page.preview {
-            body = body.child(self.crash_preview(preview, cx));
-        }
-        match &self.crash_page.analysis {
-            Some(report) => body
-                .child(self.crash_summary(report, record, cx))
-                .child(self.crash_panel_nav(cx))
-                .child(self.crash_panel_transition(self.crash_panel(report, record, cx), cx))
-                .into_any_element(),
-            None => body
-                .child(
-                    loading_state(pick(self.lang, "正在分析此记录…", "Analyzing this record…"))
-                        .into_any_element(),
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_1()
+                    .child(styled_text(
+                        pick(lang, "崩溃记录", "Records"),
+                        TextKind::Tiny,
+                        theme::MUTED(),
+                        true,
+                    ))
+                    .child(tiny(format!("{}", self.crash_page.records.len()))),
+            );
+        for (index, item) in self.crash_page.records.iter().enumerate() {
+            let is_selected = index == selected;
+            let name = crash_record_name(item, lang);
+            let stamp = short_time(&item.modified);
+            let stripe = if is_selected {
+                match self.crash_page.analysis.as_ref().map(|a| a.verdict) {
+                    Some(AnalysisVerdict::CrashDetected) => theme::RED(),
+                    Some(AnalysisVerdict::CrashArtifactWithoutDirectEvidence)
+                    | Some(AnalysisVerdict::AnomaliesWithoutCrash) => theme::GOLD(),
+                    _ => theme::ACCENT(),
+                }
+            } else if item.kind == RecordKind::CrashBundle {
+                theme::GOLD()
+            } else {
+                theme::BORDER_SOFT()
+            };
+            let meta = if stamp.is_empty() {
+                format!("{} {}", item.logs.len(), pick(lang, "个文件", "files"))
+            } else {
+                format!(
+                    "{stamp} · {} {}",
+                    item.logs.len(),
+                    pick(lang, "个文件", "files")
                 )
-                .into_any_element(),
+            };
+            let bg = if is_selected {
+                theme::SURFACE_HI()
+            } else {
+                theme::SURFACE()
+            };
+            records_list = records_list.child(
+                div()
+                    .id(("crash-sidebar-record", index))
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_stretch()
+                    .gap_2()
+                    .px_2()
+                    .py_2()
+                    .rounded_md()
+                    .bg(gpui::rgb(bg))
+                    .border_1()
+                    .border_color(gpui::rgb(if is_selected {
+                        theme::BORDER()
+                    } else {
+                        theme::BORDER_SOFT()
+                    }))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(gpui::rgb(theme::SURFACE_HI())))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.analyze_crash_record(index, cx);
+                    }))
+                    .child(
+                        div()
+                            .w(px(3.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(gpui::rgb(stripe)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                styled_text(
+                                    name,
+                                    TextKind::Small,
+                                    theme::TEXT(),
+                                    is_selected,
+                                )
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .text_ellipsis(),
+                            )
+                            .child(
+                                tiny(meta)
+                                    .min_w_0()
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .text_ellipsis(),
+                            ),
+                    ),
+            );
         }
+
+        let mut rail = div()
+            .w(px(276.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(records_list);
+
+        if !active_record.logs.is_empty() {
+            let paths = active_record
+                .logs
+                .iter()
+                .map(|log| log.path.to_string_lossy().replace('\\', "/"))
+                .collect::<Vec<_>>();
+            let active_preview = self
+                .crash_page
+                .preview
+                .as_ref()
+                .map(|preview| preview.path.clone());
+            let mut files_list = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pt_2()
+                .border_t_1()
+                .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_1()
+                        .px_1()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .child(styled_text(
+                                    pick(lang, "记录文件", "Files"),
+                                    TextKind::Tiny,
+                                    theme::MUTED(),
+                                    true,
+                                ))
+                                .child(tiny(format!("{}", active_record.logs.len()))),
+                        )
+                        .child(action_button(
+                            "crash-sidebar-copy-paths",
+                            pick(lang, "复制路径", "Copy"),
+                            ButtonKind::Ghost,
+                            cx.listener(move |this, _, _, cx| {
+                                this.copy_crash_text(
+                                    paths.join("\n"),
+                                    pick(this.lang, "路径已复制", "Paths copied"),
+                                    cx,
+                                )
+                            }),
+                        )),
+                );
+            for (index, log) in active_record.logs.iter().enumerate() {
+                let path = log.path.clone();
+                let is_previewing = active_preview.as_ref() == Some(&path);
+                let display_name = file_name(&log.path);
+                let full = log.path.to_string_lossy().replace('\\', "/");
+                files_list = files_list.child(
+                    div()
+                        .id(("crash-sidebar-file", index))
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(gpui::rgb(if is_previewing {
+                            theme::SURFACE_HI()
+                        } else {
+                            theme::SURFACE()
+                        }))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(gpui::rgb(theme::SURFACE_HI())))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(short_hint(full.clone())).build(window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.preview_crash_log(path.clone(), cx);
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    mono_text(ellipsize(&display_name, 26))
+                                        .text_size(px(theme::typography().helper()))
+                                        .min_w_0()
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis(),
+                                ),
+                        )
+                        .child(
+                            tiny(format_size(log.size_bytes))
+                                .flex_shrink_0()
+                                .whitespace_nowrap(),
+                        ),
+                );
+            }
+            rail = rail.child(files_list);
+        }
+
+        rail.into_any_element()
     }
 
     fn crash_record_bar(&self, record: &CrashRecord, cx: &mut Context<Self>) -> AnyElement {
@@ -138,7 +417,7 @@ impl AppView {
             .label(ellipsize(&picker_label, 48))
             .tooltip(picker_label)
             .accessibility_label(pick(lang, "选择崩溃记录", "Choose crash record"))
-            .dropdown_menu_with_anchor(gpui::Anchor::BottomLeft, move |menu, _, _| {
+            .dropdown_menu_with_anchor(gpui::Anchor::TopLeft, move |menu, _, _| {
                 let mut menu = menu;
                 for (index, item) in records.iter().enumerate() {
                     let name = crash_record_name(item, lang);
@@ -248,8 +527,9 @@ impl AppView {
             .into_any_element()
     }
 
-    /// The first screen: a compact, evidence-only conclusion. It never claims
-    /// the absence of a crash and marks unobservable facts as unknown.
+    /// Compact, evidence-only conclusion strip at the top of the right pane.
+    /// Keeps verdict, scope metrics, path actions and the next step visible
+    /// without wasting half the viewport or repeating them inside the tab.
     fn crash_summary(
         &self,
         report: &RecordAnalysis,
@@ -270,172 +550,228 @@ impl AppView {
             .iter()
             .filter(|item| item.strength == EvidenceStrength::Corroborated)
             .count();
-        let suspect_names = if suspects.is_empty() {
-            pick(lang, "未知（未匹配到 Mod）", "Unknown (no matching mod)").to_string()
-        } else {
-            suspects
-                .iter()
-                .take(3)
-                .map(|suspect| suspect.entry.name.clone())
-                .collect::<Vec<_>>()
-                .join("、")
-        };
-        let basis = crash_evidence(report)
-            .first()
-            .map(|item| {
-                if item.summary.trim().is_empty() {
-                    item.excerpt.clone()
-                } else {
-                    item.summary.clone()
-                }
-            })
-            .or_else(|| report.evidence.first().map(|item| item.summary.clone()))
-            .filter(|text| !text.trim().is_empty())
-            .unwrap_or_else(|| {
-                pick(
-                    lang,
-                    "没有可引用的证据行；未知项保持未知。",
-                    "No evidence line to cite; unknowns remain unknown.",
-                )
-                .to_string()
-            });
+        let directory = record.directory.clone().or_else(|| {
+            record
+                .logs
+                .first()
+                .and_then(|log| log.path.parent())
+                .map(Path::to_path_buf)
+        });
         let badge_tone = match report.verdict {
             AnalysisVerdict::CrashDetected => BadgeTone::Red,
             AnalysisVerdict::CrashArtifactWithoutDirectEvidence
             | AnalysisVerdict::AnomaliesWithoutCrash => BadgeTone::Gold,
             AnalysisVerdict::HintsOnly | AnalysisVerdict::NoEvidence => BadgeTone::Neutral,
         };
-        let chip = |label: String| {
-            div()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(gpui::rgb(theme::SURFACE_HI()))
-                .child(tiny(label))
-        };
-        card()
+        let mut metrics = vec![
+            format!("{} {}", pick(lang, "证据", "Evidence"), report.evidence.len()),
+            format!("{} {direct}", pick(lang, "直接", "Direct")),
+            format!("{} {corroborated}", pick(lang, "多源", "Corroborated")),
+            format!("{} {}", pick(lang, "疑似 Mod", "Suspects"), suspects.len()),
+            format!(
+                "{} {} / {} {}",
+                pick(lang, "发现", "found"),
+                report.scope.files_discovered,
+                pick(lang, "扫描", "scanned"),
+                report.scope.files_scanned
+            ),
+        ];
+        if report.scope.files_skipped > 0 {
+            metrics.push(format!(
+                "{} {}",
+                pick(lang, "跳过", "skipped"),
+                report.scope.files_skipped
+            ));
+        }
+        if !report.unreadable.is_empty() {
+            metrics.push(format!(
+                "{} {}",
+                pick(lang, "读取失败", "unreadable"),
+                report.unreadable.len()
+            ));
+        }
+        let mut card = card()
             .w_full()
-            .gap_3()
+            .gap_2()
+            .p_3()
             .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(badge(verdict_label(report.verdict, lang), badge_tone))
-                    .child(styled_text(
-                        verdict.headline.clone(),
-                        TextKind::H3,
-                        theme::TEXT(),
-                        true,
-                    )),
-            )
-            .child(muted(verdict.reason.clone()))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(chip(format!(
-                        "{} {}",
-                        pick(lang, "证据", "Evidence"),
-                        report.evidence.len()
-                    )))
-                    .child(chip(format!(
-                        "{} {direct}",
-                        pick(lang, "直接", "Direct")
-                    )))
-                    .child(chip(format!(
-                        "{} {corroborated}",
-                        pick(lang, "多源", "Corroborated")
-                    )))
-                    .child(chip(format!(
-                        "{} {}",
-                        pick(lang, "疑似 Mod", "Suspect mods"),
-                        suspects.len()
-                    )))
-                    .when(!report.unreadable.is_empty(), |row| {
-                        row.child(chip(format!(
-                            "{} {}",
-                            pick(lang, "读取失败", "Unreadable"),
-                            report.unreadable.len()
-                        )))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
+                    .w_full()
                     .min_w_0()
-                    .child(tiny(pick(lang, "疑似 Mod", "Suspect mods")))
-                    .child(clipped_line(suspect_names, theme::MUTED(), false, false))
-                    .when(!suspects.is_empty(), |row| {
-                        row.child(action_button(
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(badge(verdict_label(report.verdict, lang), badge_tone))
+                            .child(styled_text(
+                                verdict.headline.clone(),
+                                TextKind::H3,
+                                theme::TEXT(),
+                                true,
+                            )),
+                    )
+                    .when_some(directory.clone(), |row, dir| {
+                        let copy_path = dir.to_string_lossy().replace('\\', "/");
+                        row.child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .flex_shrink_0()
+                                .child(action_button(
+                                    "crash-summary-copy-path",
+                                    pick(lang, "复制路径", "Copy path"),
+                                    ButtonKind::Ghost,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.copy_crash_text(
+                                            copy_path.clone(),
+                                            pick(this.lang, "路径已复制", "Path copied"),
+                                            cx,
+                                        )
+                                    }),
+                                ))
+                                .child(action_button(
+                                    "crash-summary-folder",
+                                    pick(lang, "打开目录", "Open folder"),
+                                    ButtonKind::Ghost,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.open_crash_folder(&dir, cx)
+                                    }),
+                                )),
+                        )
+                    }),
+            );
+        if let Some(dir) = directory {
+            let text = dir.to_string_lossy().replace('\\', "/");
+            let full = text.clone();
+            let kind_label = match record.kind {
+                RecordKind::CrashBundle => pick(lang, "崩溃包", "Crash bundle"),
+                RecordKind::CurrentLogs => pick(lang, "当前日志", "Current logs"),
+            };
+            card = card.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(tiny(kind_label))
+                    .child(
+                        div()
+                            .id("crash-summary-path")
+                            .min_w_0()
+                            .flex_1()
+                            .overflow_hidden()
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(short_hint(full.clone())).build(window, cx)
+                            })
+                            .child(
+                                mono_muted(ellipsize(&text, PATH_CHARS))
+                                    .text_size(px(theme::typography().helper()))
+                                    .min_w_0()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis(),
+                            ),
+                    ),
+            );
+        }
+        card = card.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(tiny(metrics.join(" · ")))
+                .when(!suspects.is_empty(), |row| {
+                    let names = suspects
+                        .iter()
+                        .take(3)
+                        .map(|suspect| suspect.entry.name.clone())
+                        .collect::<Vec<_>>()
+                        .join("、");
+                    row.child(tiny(format!("· {}: {names}", pick(lang, "疑似", "Suspects"))))
+                        .child(action_button(
                             "crash-summary-mods",
-                            pick(lang, "查看", "View"),
+                            pick(lang, "查看 Mod", "View mods"),
                             ButtonKind::Ghost,
                             cx.listener(|this, _, _, cx| {
                                 this.select_crash_panel(CrashPanel::Mods, cx)
                             }),
                         ))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .gap_2()
-                    .min_w_0()
-                    .child(tiny(pick(lang, "依据", "Basis")))
-                    .child(clipped_line(basis, theme::MUTED(), false, false)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded_md()
-                    .bg(gpui::rgb(theme::SURFACE_HI()))
-                    .border_l_2()
-                    .border_color(gpui::rgb(theme::ACCENT()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(styled_text(
-                                pick(lang, "下一步", "Next step"),
-                                TextKind::Tiny,
-                                theme::ACCENT(),
-                                true,
-                            ))
-                            .when(verdict.next_done, |row| {
-                                row.child(badge(
-                                    pick(lang, "无自动操作", "No automatic action"),
-                                    BadgeTone::Neutral,
-                                ))
-                            }),
-                    )
-                    .child(muted(verdict.next_step.clone()))
-                    .when(!verdict.next_done, |panel| {
-                        panel.child(action_button(
+                }),
+        );
+        card = card.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .bg(gpui::rgb(theme::SURFACE_HI()))
+                .border_l_2()
+                .border_color(gpui::rgb(theme::ACCENT()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(styled_text(
+                            pick(lang, "下一步", "Next"),
+                            TextKind::Tiny,
+                            theme::ACCENT(),
+                            true,
+                        ))
+                        .child(
+                            muted(verdict.next_step.clone())
+                                .min_w_0()
+                                .flex_1(),
+                        ),
+                )
+                .when(!verdict.next_done, |row| {
+                    row.child(
+                        div().flex_shrink_0().child(action_button(
                             "crash-next-step",
                             pick(lang, "查看依据", "View evidence"),
                             ButtonKind::SoftAccent,
                             cx.listener(|this, _, _, cx| {
                                 this.select_crash_panel(CrashPanel::Results, cx)
                             }),
-                        ))
-                    }),
-            )
-            .into_any_element()
+                        )),
+                    )
+                })
+                .when(verdict.next_done, |row| {
+                    row.child(div().flex_shrink_0().child(badge(
+                        pick(lang, "无自动操作", "No automatic action"),
+                        BadgeTone::Neutral,
+                    )))
+                }),
+        );
+        card.into_any_element()
     }
 
     fn crash_panel_nav(&self, cx: &mut Context<Self>) -> AnyElement {

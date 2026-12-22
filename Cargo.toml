@@ -39,4 +39,6 @@ windows-sys = { version = "0.61", features = [
 [profile.release]
 debug = false
 strip = "debuginfo"
+lto = "thin"
+codegen-units = 1
 

@@ -12,6 +12,7 @@ mod plan;
 mod translation;
 
 pub(crate) use helpers::{
-    load_cached_workshop_thumbnails, mod_source_glyph, mod_thumbnail, mod_thumbnail_cache,
+    ensure_workshop_thumbnails_warm, load_cached_workshop_thumbnails, mod_source_glyph,
+    mod_thumbnail, mod_thumbnail_cache,
 };
 pub(crate) use translation::*;

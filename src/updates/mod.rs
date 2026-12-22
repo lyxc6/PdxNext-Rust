@@ -29,7 +29,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_MANIFEST_URL: &str =
-    "https://github.com/lyxc6/pdxnext/releases/latest/download/update.json";
+    "https://github.com/lyxc6/PdxNext-Rust/releases/latest/download/update.json";
 pub const DEFAULT_SETUP_FILE_NAME: &str = "PdxNext-Setup.exe";
 pub const MAX_MANIFEST_BYTES: usize = 128 * 1024;
 const DOWNLOAD_ATTEMPTS: usize = 3;
@@ -614,7 +614,7 @@ mod tests {
     fn derives_safe_setup_filename_from_release_url() {
         assert_eq!(
             setup_file_name_from_url(
-                "https://github.com/lyxc6/pdxnext/releases/download/v0.1.0/PdxNext-Setup-0.1.0.exe",
+                "https://github.com/lyxc6/PdxNext-Rust/releases/download/v0.1.0/PdxNext-Setup-0.1.0.exe",
                 DEFAULT_SETUP_FILE_NAME
             ),
             "PdxNext-Setup-0.1.0.exe"

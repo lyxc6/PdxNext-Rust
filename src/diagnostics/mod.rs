@@ -488,6 +488,23 @@ struct StartupMarker {
     started_unix_ms: u64,
 }
 
+/// Rotates `path` to `<path>.1` when its size exceeds `max_bytes`.
+pub fn rotate_log_if_needed(path: &Path, max_bytes: u64) -> AppResult<bool> {
+    let limit = max_bytes.max(1024);
+    let Ok(meta) = fs::metadata(path) else {
+        return Ok(false);
+    };
+    if meta.len() <= limit {
+        return Ok(false);
+    }
+    let backup = PathBuf::from(format!("{}.1", path.display()));
+    if backup.exists() {
+        let _ = fs::remove_file(&backup);
+    }
+    fs::rename(path, &backup).map_err(|error| AppError::path(path, error))?;
+    Ok(true)
+}
+
 /// Writes a startup marker if none exists for this process invocation.
 pub fn write_startup_marker(data_root: &Path) -> AppResult<()> {
     fs::create_dir_all(data_root).map_err(|error| AppError::path(data_root, error))?;
@@ -497,7 +514,11 @@ pub fn write_startup_marker(data_root: &Path) -> AppResult<()> {
     };
     let bytes =
         serde_json::to_vec(&marker).map_err(|error| AppError::io("序列化启动标记", error))?;
-    fs::write(&path, bytes).map_err(|error| AppError::path(&path, error))
+    fs::write(&path, bytes).map_err(|error| AppError::path(&path, error))?;
+    let settings = crate::settings::SettingsStore::new(data_root.to_path_buf()).load();
+    let app_log = data_root.join("app.log");
+    let _ = rotate_log_if_needed(&app_log, settings.max_log_bytes);
+    Ok(())
 }
 
 /// Returns elapsed milliseconds since the last startup marker.

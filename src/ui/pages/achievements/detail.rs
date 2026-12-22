@@ -313,8 +313,9 @@ pub(super) fn detail_panel(
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                        .children(text.blocks.iter().map(|block| {
+                        .children(text.blocks.iter().enumerate().map(|(block_index, block)| {
                             div()
+                                .id(("achievement-text-block", block_index))
                                 .flex()
                                 .flex_col()
                                 .gap_1()
@@ -404,8 +405,9 @@ pub(super) fn detail_panel(
                             theme::MUTED(),
                             false,
                         ))
-                        .children(detail.guide.iter().map(|line| {
+                        .children(detail.guide.iter().enumerate().map(|(guide_index, line)| {
                             styled_text(line.clone(), TextKind::Small, theme::TEXT(), false)
+                                .id(("achievement-guide-line", guide_index))
                         })),
                 );
             }

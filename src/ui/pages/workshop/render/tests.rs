@@ -237,7 +237,7 @@ fn showcase_media_prefers_steam_gallery_and_falls_back_to_preview() {
     use super::super::state::{DetailTab, ItemDetail};
     use super::detail::{clamped_media_index, showcase_media_urls};
     use crate::workshop::online::{OnlineResult, WorkshopDetail};
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
 
     let mut base = item();
     base.preview_url = "https://images.steamusercontent.com/ugc/1/base_cover".into();
@@ -262,13 +262,16 @@ fn showcase_media_prefers_steam_gallery_and_falls_back_to_preview() {
         changelog_loading: false,
         changelog_error: None,
         gallery: HashMap::new(),
-        gallery_failures: HashSet::new(),
+        gallery_failures: HashMap::new(),
     };
 
-    // While detail is still loading, keep the showcase empty so it shows a
-    // clean spinner instead of duplicating the browse cover.
+    // While detail is still loading, reuse the browse preview URL inside the
+    // showcase viewer so the loading indicator overlays the real cover.
     detail.detail_loading = true;
-    assert!(showcase_media_urls(&detail, &base, None).is_empty());
+    assert_eq!(
+        showcase_media_urls(&detail, &base, None),
+        ["https://images.steamusercontent.com/ugc/1/base_cover"]
+    );
     detail.detail_loading = false;
 
     // Before online detail arrives (once loading finishes), fall back to the
@@ -286,6 +289,10 @@ fn showcase_media_prefers_steam_gallery_and_falls_back_to_preview() {
         item: online_item.clone(),
         creator_id: None,
         creator_url: None,
+        creator_avatar_url: None,
+        creator_avatar_frame_url: None,
+        creator_status: crate::workshop::online::PersonaStatus::Unknown,
+        creator_status_text: None,
         images: vec![
             "https://images.steamusercontent.com/ugc/1/shot1".into(),
             "https://images.steamusercontent.com/ugc/1/shot2".into(),

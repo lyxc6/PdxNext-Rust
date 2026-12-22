@@ -177,6 +177,7 @@ pub fn kit_select_state(
 ///
 /// The returned `Select` defaults to `.small()` with `.id(id)` so callers can
 /// chain width, sizing, placeholder, accessibility label and disabled state.
+#[track_caller]
 pub fn kit_select(
     registry: &SelectRegistry,
     id: impl Into<String>,

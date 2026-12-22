@@ -16,14 +16,17 @@ pub(super) fn release_group(lang: Lang, channel: &UpdateChannel) -> Div {
         channel.notes.clone()
     };
     let mut lines = div().flex().flex_col().gap_2().py_3();
-    for line in notes.lines() {
+    for (index, line) in notes.lines().enumerate() {
         if !line.trim().is_empty() {
-            lines = lines.child(styled_text(
-                line.to_string(),
-                TextKind::Small,
-                theme::TEXT(),
-                false,
-            ));
+            lines = lines.child(
+                styled_text(
+                    line.to_string(),
+                    TextKind::Small,
+                    theme::TEXT(),
+                    false,
+                )
+                .id(ElementId::Name(format!("updates-release-line-{index}").into())),
+            );
         }
     }
     group(format!(
@@ -66,14 +69,21 @@ pub(super) fn installation_group(
             div()
                 .w_full()
                 .py_2()
-                .child(styled_text(note, TextKind::Small, theme::MUTED(), false)),
+                .child(
+                    styled_text(note, TextKind::Small, theme::MUTED(), false)
+                        .id("updates-installation-machine-note"),
+                ),
         );
     }
     section
 }
 
+#[track_caller]
 pub(super) fn plain_row(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
+    let label = label.into();
     let value = value.into();
+    let label_id = ElementId::Name(format!("updates-plain-label-{label}").into());
+    let value_id = ElementId::Name(format!("updates-plain-value-{label}").into());
     div()
         .flex()
         .w_full()
@@ -87,7 +97,7 @@ pub(super) fn plain_row(label: impl Into<SharedString>, value: impl Into<SharedS
                 .min_w_0()
                 .w(px(LABEL_WIDTH))
                 .flex_shrink_0()
-                .child(styled_text(label, TextKind::Body, theme::TEXT(), false)),
+                .child(styled_text(label, TextKind::Body, theme::TEXT(), false).id(label_id)),
         )
         .child(
             div()
@@ -96,7 +106,7 @@ pub(super) fn plain_row(label: impl Into<SharedString>, value: impl Into<SharedS
                 .flex()
                 .items_center()
                 .justify_end()
-                .child(styled_text(value, TextKind::Small, theme::MUTED(), false)),
+                .child(styled_text(value, TextKind::Small, theme::MUTED(), false).id(value_id)),
         )
 }
 

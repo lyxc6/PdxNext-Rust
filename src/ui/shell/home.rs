@@ -55,19 +55,17 @@ impl AppView {
                 self.page_transition_epoch = self.page_transition_epoch.wrapping_add(1);
             }
         }
-        let resolved = crate::ui::motion::MotionSpec::preset(crate::ui::motion::MotionPreset::Standard)
-            .resolve(crate::ui::motion::resolution(
-                &self.settings.ui_motion,
-                self.prefs.reduced_motion || cx.reduce_motion(),
-            ));
-        if resolved.is_static() {
+        let (resolved_mode, duration) = crate::settings::surface_motion(
+            &self.settings,
+            crate::settings::MotionSurface::Page,
+            self.prefs.reduced_motion || cx.reduce_motion(),
+            160,
+        );
+        if resolved_mode == crate::ui::motion::MotionResolution::Snap {
             return page;
         }
         let slides = matches!(
-            crate::ui::motion::resolution(
-                &self.settings.ui_motion,
-                self.prefs.reduced_motion || cx.reduce_motion(),
-            ),
+            resolved_mode,
             crate::ui::motion::MotionResolution::Animate
         );
         div()
@@ -77,17 +75,20 @@ impl AppView {
                     Route::Playsets
                         | Route::ModLibrary
                         | Route::Workshop
+                        | Route::ModStudio
+                        | Route::Saves
+                        | Route::Achievements
                         | Route::Settings
                         | Route::Accounts
                         | Route::Mcp
                         | Route::Updates
-                ),
+                ) || (route == Route::Library && !self.narrow),
                 |this| this.h_full().min_h_0().flex().flex_col(),
             )
             .child(page)
             .with_animation(
                 ("page-content", self.page_transition_epoch as usize),
-                gpui::Animation::new(resolved.total()).with_easing(gpui::ease_in_out),
+                crate::ui::motion::timed_animation(duration, true).with_easing(gpui::ease_in_out),
                 move |this, delta| {
                     let this = this.opacity(delta);
                     if slides {

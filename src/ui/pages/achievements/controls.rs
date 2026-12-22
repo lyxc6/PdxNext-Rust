@@ -443,7 +443,7 @@ pub(super) fn achievement_controls(
         .child(
             div()
                 .w(px(230.0))
-                .min_w(px(140.0))
+                .min_w(px(196.0))
                 .flex_shrink(1.0)
                 .child(
                     Input::new(&app.achievement_input)

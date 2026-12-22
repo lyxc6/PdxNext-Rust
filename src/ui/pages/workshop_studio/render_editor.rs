@@ -1,4 +1,3 @@
-use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::base::StyledExt as _;
@@ -14,7 +13,9 @@ use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{
+    ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
+};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::spinner::Spinner;
@@ -117,19 +118,30 @@ impl AppView {
                     "Select a draft on the left to start editing.",
                 )
             };
-            Empty::new()
-                .header(
-                    EmptyHeader::new()
-                        .title(EmptyTitle::new().child(pick(lang, "Mod 创作工作台", "Mod Studio")))
-                        .description(EmptyDescription::new().child(prompt)),
-                )
+            div()
+                .w_full()
+                .h_full()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
                 .child(
-                    crate::ui::shared::kit_button("studio-empty-create", crate::ui::shared::ButtonKind::Primary)
-                        .tab_stop(true)
-                        .label(pick(lang, "新建 Mod", "New Mod"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_studio_create_dialog(window, cx);
-                        })),
+                    Empty::new()
+                        .header(
+                            EmptyHeader::new()
+                                .title(EmptyTitle::new().child(pick(lang, "Mod 创作工作台", "Mod Studio")))
+                                .description(EmptyDescription::new().child(prompt)),
+                        )
+                        .child(
+                            crate::ui::shared::kit_button("studio-empty-create", crate::ui::shared::ButtonKind::Primary)
+                                .tab_stop(true)
+                                .label(pick(lang, "新建 Mod", "New Mod"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_studio_create_dialog(window, cx);
+                                })),
+                        ),
                 )
                 .into_any_element()
         };
@@ -409,160 +421,189 @@ impl AppView {
             None
         };
 
-        let list_items = filtered.clone();
-        let rows = uniform_list(
-            "studio-draft-rows",
-            count,
-            cx.processor(move |this: &mut Self, range: Range<usize>, _, cx| {
-                range
-                    .filter_map(|index| {
-                        let draft = list_items.get(index)?;
-                        let folder = draft.folder_name.clone();
-                        let path = draft.path.clone();
-                        let path_copy = path.to_string_lossy().to_string();
-                        let workshop_id =
-                            draft.workshop_id.clone().filter(|id| !id.trim().is_empty());
-                        let selected = this.studio_ui.studio_selected.as_ref() == Some(&folder);
-                        let is_dirty = dirty_folder.as_deref() == Some(folder.as_str());
-                        let has_cover = draft_picture_path(draft).is_some();
-                        let foreground = cx.theme().foreground;
-                        let muted = cx.theme().muted_foreground;
-                        let accent = cx.theme().info;
-                        let warning = cx.theme().warning;
-                        let status_text = if is_dirty {
-                            pick(lang, "未保存修改", "Unsaved")
-                        } else if workshop_id.is_some() {
-                            pick(lang, "已绑定工坊", "Bound")
-                        } else if !has_cover {
-                            pick(lang, "未发布 · 无封面", "Draft · No cover")
-                        } else {
-                            pick(lang, "未发布草稿", "Draft")
-                        };
-                        let status_color = if is_dirty {
-                            warning
-                        } else if workshop_id.is_some() {
-                            accent
-                        } else {
-                            muted
-                        };
-                        let label = format!("{} · {}", draft.name, folder);
-                        let open_path = path.clone();
-                        let ws_for_menu = workshop_id.clone();
-                        let view_weak = cx.entity().downgrade();
-                        Some(
-                            div()
-                                .id(format!("studio-draft-wrap-{folder}"))
-                                .w_full()
-                                .context_menu(move |menu: PopupMenu, _window, _cx| {
-                                    let open_path = open_path.clone();
-                                    let path_copy = path_copy.clone();
-                                    let ws_for_menu = ws_for_menu.clone();
-                                    let view_open = view_weak.clone();
-                                    let view_ws = view_weak.clone();
-                                    let menu = menu
-                                        .item(
-                                            PopupMenuItem::new(pick(lang, "打开目录", "Open folder"))
-                                                .on_click(move |_, _, cx| {
-                                                    let p = open_path.clone();
-                                                    let _ = view_open.update(cx, |this, cx| {
-                                                        this.open_studio_draft_path(&p, cx);
-                                                    });
-                                                }),
-                                        )
-                                        .item(
-                                            PopupMenuItem::new(pick(lang, "复制路径", "Copy path"))
-                                                .icon(Icon::new(IconName::Copy))
-                                                .on_click(move |_, _, cx| {
-                                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                                        path_copy.clone(),
-                                                    ));
-                                                }),
-                                        );
-                                    if let Some(id) = ws_for_menu {
-                                        menu.separator().item(
-                                            PopupMenuItem::new(pick(
-                                                lang,
-                                                "在 Steam 打开工坊页",
-                                                "Open on Steam Workshop",
-                                            ))
-                                            .icon(Icon::new(IconName::Globe))
-                                            .on_click(move |_, _, cx| {
-                                                let id = id.clone();
-                                                let _ = view_ws.update(cx, |this, cx| {
-                                                    this.open_studio_workshop_url(&id, cx);
-                                                });
-                                            }),
-                                        )
-                                    } else {
-                                        menu
-                                    }
-                                })
-                                .child(
-                                    ListItem::new(format!("studio-draft-row-{folder}"))
-                                        .selected(selected)
-                                        .accessibility_label(label)
-                                        .w_full()
-                                        .h(px(row_height))
-                                        .px_2()
-                                        .rounded_md()
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.select_studio_draft_by_folder(&folder, window, cx);
-                                        }))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .w_full()
-                                                .min_w_0()
-                                                .items_center()
-                                                .gap_2p5()
-                                                .child(studio_thumbnail(
-                                                    draft_picture_path(draft),
-                                                    thumbnail,
-                                                    thumbnail,
-                                                    true,
-                                                    "\u{e70f}",
-                                                    false,
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .flex()
-                                                        .flex_col()
-                                                        .gap_0p5()
-                                                        .child(
-                                                            div()
-                                                                .truncate()
-                                                                .text_size(px(title_size))
-                                                                .text_color(foreground)
-                                                                .child(draft.name.clone()),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .truncate()
-                                                                .text_size(px(meta_size))
-                                                                .text_color(status_color)
-                                                                .child(status_text),
-                                                        ),
-                                                ),
-                                        ),
-                                ),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.studio_ui.draft_scroll)
-        .size_full();
-
-        let rows_container = div()
+        let rows = div()
+            .id("studio-draft-rows")
             .w_full()
             .when(!self.narrow, |list| list.flex_1().min_h_0())
             .when(self.narrow, |list| {
                 list.h(px(count.min(4) as f32 * row_height))
             })
-            .overflow_hidden()
-            .child(rows);
+            .flex()
+            .flex_col()
+            .gap_1()
+            .overflow_y_scroll()
+            .children(filtered.iter().map(|draft| {
+                let folder = draft.folder_name.clone();
+                let path = draft.path.clone();
+                let path_copy = path.to_string_lossy().to_string();
+                let workshop_id =
+                    draft.workshop_id.clone().filter(|id| !id.trim().is_empty());
+                let selected = self.studio_ui.studio_selected.as_ref() == Some(&folder);
+                let is_dirty = dirty_folder.as_deref() == Some(folder.as_str());
+                let has_cover = draft_picture_path(draft).is_some();
+                let foreground = cx.theme().foreground;
+                let muted = cx.theme().muted_foreground;
+                let accent = cx.theme().info;
+                let warning = cx.theme().warning;
+                let status_text = if is_dirty {
+                    pick(lang, "未保存修改", "Unsaved")
+                } else if workshop_id.is_some() {
+                    pick(lang, "已绑定工坊", "Bound")
+                } else if !has_cover {
+                    pick(lang, "未发布 · 无封面", "Draft · No cover")
+                } else {
+                    pick(lang, "未发布草稿", "Draft")
+                };
+                let status_color = if is_dirty {
+                    warning
+                } else if workshop_id.is_some() {
+                    accent
+                } else {
+                    muted
+                };
+                let label = format!("{} · {}", draft.name, folder);
+                let open_path = path.clone();
+                let ws_for_menu = workshop_id.clone();
+                let game_id_for_menu = draft.game_id.clone();
+                let view_weak = cx.entity().downgrade();
+                div()
+                    .id(format!("studio-draft-wrap-{folder}"))
+                    .w_full()
+                    .flex_shrink_0()
+                    .context_menu(move |menu: PopupMenu, _window, _cx| {
+                        let open_path = open_path.clone();
+                        let path_copy = path_copy.clone();
+                        let ws_for_menu = ws_for_menu.clone();
+                        let game_id_for_menu = game_id_for_menu.clone();
+                        let view_open = view_weak.clone();
+                        let view_launcher = view_weak.clone();
+                        let view_browser = view_weak.clone();
+                        let view_steam = view_weak.clone();
+                        let menu = menu
+                            .item(
+                                PopupMenuItem::new(pick(lang, "打开目录", "Open folder"))
+                                    .on_click(move |_, _, cx| {
+                                        let p = open_path.clone();
+                                        let _ = view_open.update(cx, |this, cx| {
+                                            this.open_studio_draft_path(&p, cx);
+                                        });
+                                    }),
+                            )
+                            .item(
+                                PopupMenuItem::new(pick(lang, "复制路径", "Copy path"))
+                                    .icon(Icon::new(IconName::Copy))
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            path_copy.clone(),
+                                        ));
+                                    }),
+                            );
+                        if let Some(id) = ws_for_menu {
+                            let id_launcher = id.clone();
+                            let id_browser = id.clone();
+                            let id_steam = id.clone();
+                            menu.separator()
+                                .item(
+                                    PopupMenuItem::new(pick(
+                                        lang,
+                                        "启动器内查看",
+                                        "Open in launcher",
+                                    ))
+                                    .on_click(move |_, window, cx| {
+                                        let game_id = game_id_for_menu.clone();
+                                        let id = id_launcher.clone();
+                                        let _ = view_launcher.update(cx, |this, cx| {
+                                            this.open_studio_workshop_in_launcher(
+                                                &game_id, &id, window, cx,
+                                            );
+                                        });
+                                    }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(pick(
+                                        lang,
+                                        "浏览器查看",
+                                        "Open in browser",
+                                    ))
+                                    .icon(Icon::new(IconName::Globe))
+                                    .on_click(move |_, _, cx| {
+                                        let id = id_browser.clone();
+                                        let _ = view_browser.update(cx, |this, cx| {
+                                            this.open_studio_workshop_url(&id, cx);
+                                        });
+                                    }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(pick(
+                                        lang,
+                                        "Steam 内查看",
+                                        "Open in Steam",
+                                    ))
+                                    .icon(Icon::new(IconName::ExternalLink))
+                                    .on_click(move |_, _, cx| {
+                                        let id = id_steam.clone();
+                                        let _ = view_steam.update(cx, |this, cx| {
+                                            this.open_studio_workshop_in_steam(&id, cx);
+                                        });
+                                    }),
+                                )
+                        } else {
+                            menu
+                        }
+                    })
+                    .child(
+                        ListItem::new(format!("studio-draft-row-{folder}"))
+                            .selected(selected)
+                            .accessibility_label(label)
+                            .w_full()
+                            .h(px(row_height))
+                            .px_2()
+                            .rounded_md()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.select_studio_draft_by_folder(&folder, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_2p5()
+                                    .child(studio_thumbnail(
+                                        draft_picture_path(draft),
+                                        thumbnail,
+                                        thumbnail,
+                                        true,
+                                        "\u{e70f}",
+                                        false,
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(title_size))
+                                                    .text_color(foreground)
+                                                    .child(draft.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(meta_size))
+                                                    .text_color(status_color)
+                                                    .child(status_text),
+                                            ),
+                                    ),
+                            ),
+                    )
+            }));
+
+        let rows_container = rows;
 
         let filter_bar = TabBar::new("studio-draft-filter")
             .segmented()
@@ -800,15 +841,68 @@ impl AppView {
                     .items_center()
                     .gap_2()
                     .when_some(bound_id.clone(), |row, id| {
+                        let view = cx.entity().downgrade();
+                        let game_id = draft.game_id.clone();
                         row.child(
                             crate::ui::shared::kit_button("studio-open-workshop", crate::ui::shared::ButtonKind::Secondary)
                                 .small()
                                 .tab_stop(true)
                                 .icon(Icon::new(IconName::Globe))
                                 .label(pick(lang, "查看工坊", "Workshop"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_studio_workshop_url(&id, cx)
-                                })),
+                                .dropdown_caret(true)
+                                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                                    let view_launcher = view.clone();
+                                    let view_browser = view.clone();
+                                    let view_steam = view.clone();
+                                    let game_id = game_id.clone();
+                                    let id_launcher = id.clone();
+                                    let id_browser = id.clone();
+                                    let id_steam = id.clone();
+                                    menu.item(
+                                        PopupMenuItem::new(pick(
+                                            lang,
+                                            "启动器内查看",
+                                            "Open in launcher",
+                                        ))
+                                        .on_click(move |_, window, cx| {
+                                            let game_id = game_id.clone();
+                                            let id = id_launcher.clone();
+                                            let _ = view_launcher.update(cx, |this, cx| {
+                                                this.open_studio_workshop_in_launcher(
+                                                    &game_id, &id, window, cx,
+                                                );
+                                            });
+                                        }),
+                                    )
+                                    .item(
+                                        PopupMenuItem::new(pick(
+                                            lang,
+                                            "浏览器查看",
+                                            "Open in browser",
+                                        ))
+                                        .icon(Icon::new(IconName::Globe))
+                                        .on_click(move |_, _, cx| {
+                                            let id = id_browser.clone();
+                                            let _ = view_browser.update(cx, |this, cx| {
+                                                this.open_studio_workshop_url(&id, cx);
+                                            });
+                                        }),
+                                    )
+                                    .item(
+                                        PopupMenuItem::new(pick(
+                                            lang,
+                                            "Steam 内查看",
+                                            "Open in Steam",
+                                        ))
+                                        .icon(Icon::new(IconName::ExternalLink))
+                                        .on_click(move |_, _, cx| {
+                                            let id = id_steam.clone();
+                                            let _ = view_steam.update(cx, |this, cx| {
+                                                this.open_studio_workshop_in_steam(&id, cx);
+                                            });
+                                        }),
+                                    )
+                                }),
                         )
                     })
                     .child(
@@ -1627,6 +1721,7 @@ impl AppView {
                         format!("{} · {} KB", pick(lang, "附件", "File"), item.bytes / 1024)
                     };
                     div()
+                        .id(("studio-media-item", index))
                         .w(px(152.0))
                         .flex()
                         .flex_col()

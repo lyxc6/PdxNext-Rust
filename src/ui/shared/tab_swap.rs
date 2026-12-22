@@ -209,7 +209,7 @@ impl TabSwap {
         let layer = new_content
             .with_animation(
                 (id, epoch.wrapping_mul(4)),
-                gpui::Animation::new(resolved.total()).with_easing(|t| t),
+                crate::ui::motion::timed_animation(resolved.total(), true).with_easing(|t| t),
                 move |content: AnyElement, raw| {
                     tracker.paint_frame(epoch, raw, resolved);
                     div()
@@ -307,7 +307,10 @@ impl RenderOnce for RevealingTabBar {
         // The official base Tabs owns arrow/Home/End focus movement and
         // Enter/Space activation. Only reveal the destination on key-down;
         // this never consumes the key or registers a second activation path.
-        div().capture_key_down(move |event: &KeyDownEvent, _, _| {
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .capture_key_down(move |event: &KeyDownEvent, _, _| {
             if event.keystroke.modifiers.modified() || count == 0 {
                 return;
             }

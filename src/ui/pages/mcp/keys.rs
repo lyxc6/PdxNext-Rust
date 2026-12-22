@@ -46,22 +46,28 @@ pub(super) fn keys_group(
                 .gap_2()
                 .py_2()
                 .child(dot(theme::RED(), 6.0))
-                .child(styled_text(
-                    format!(
-                        "{} {error}",
-                        pick(lang, "密钥文件无法读取：", "Cannot read the key store:")
-                    ),
-                    TextKind::Small,
-                    theme::RED(),
-                    false,
-                )),
+                .child(
+                    styled_text(
+                        format!(
+                            "{} {error}",
+                            pick(lang, "密钥文件无法读取：", "Cannot read the key store:")
+                        ),
+                        TextKind::Small,
+                        theme::RED(),
+                        false,
+                    )
+                    .id("mcp-keys-error"),
+                ),
         );
     } else if keys.is_empty() && view.settings.mcp_access_key_sha256.is_none() {
-        section = section.child(muted(pick(
-            lang,
-            "还没有密钥。新建一把只读密钥即可让客户端连上。",
-            "No keys yet. Create a read-only key to let a client connect.",
-        )));
+        section = section.child(
+            muted(pick(
+                lang,
+                "还没有密钥。新建一把只读密钥即可让客户端连上。",
+                "No keys yet. Create a read-only key to let a client connect.",
+            ))
+            .id("mcp-keys-empty"),
+        );
     }
 
     for key in keys {
@@ -96,13 +102,19 @@ pub(super) fn keys_group(
                                 .items_center()
                                 .gap_2()
                                 .child(dot(theme::GREEN(), 6.0))
-                                .child(styled_text(label, TextKind::Body, theme::TEXT(), false))
-                                .child(styled_text(
-                                    pick(lang, "旧版全局密钥", "Legacy global key"),
-                                    TextKind::Small,
-                                    theme::MUTED(),
-                                    false,
-                                )),
+                                .child(
+                                    styled_text(label, TextKind::Body, theme::TEXT(), false)
+                                        .id("mcp-legacy-label"),
+                                )
+                                .child(
+                                    styled_text(
+                                        pick(lang, "旧版全局密钥", "Legacy global key"),
+                                        TextKind::Small,
+                                        theme::MUTED(),
+                                        false,
+                                    )
+                                    .id("mcp-legacy-badge"),
+                                ),
                         )
                         .child(
                             crate::ui::shared::kit_button("mcp-legacy-key-revoke", crate::ui::shared::ButtonKind::Ghost)
@@ -129,16 +141,19 @@ pub(super) fn keys_group(
                                 })),
                         ),
                 )
-                .child(styled_text(
-                    pick(
-                        lang,
-                        "旧版设置里的全局密钥仍可访问服务，且不受下方逐密钥能力约束。建议撤销并改用逐密钥授权。",
-                        "The global key stored in the old settings still reaches the service without per-key limits. Revoke it and use per-client keys.",
-                    ),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                )),
+                .child(
+                    styled_text(
+                        pick(
+                            lang,
+                            "旧版设置里的全局密钥仍可访问服务，且不受下方逐密钥能力约束。建议撤销并改用逐密钥授权。",
+                            "The global key stored in the old settings still reaches the service without per-key limits. Revoke it and use per-client keys.",
+                        ),
+                        TextKind::Small,
+                        theme::MUTED(),
+                        false,
+                    )
+                    .id("mcp-legacy-desc"),
+                ),
         );
     }
 
@@ -247,27 +262,39 @@ pub(super) fn key_row(view: &AppView, key: &KeyInfo, cx: &mut Context<AppView>) 
                         .items_center()
                         .gap_2()
                         .child(dot(state_color, 6.0))
-                        .child(styled_text(
-                            key.grant.label.clone(),
-                            TextKind::Body,
-                            theme::TEXT(),
-                            false,
-                        ))
-                        .child(styled_text(state, TextKind::Small, state_color, false)),
+                        .child(
+                            styled_text(
+                                key.grant.label.clone(),
+                                TextKind::Body,
+                                theme::TEXT(),
+                                false,
+                            )
+                            .id(format!("mcp-key-label-{id}")),
+                        )
+                        .child(
+                            styled_text(state, TextKind::Small, state_color, false)
+                                .id(format!("mcp-key-state-{id}")),
+                        ),
                 )
-                .child(styled_text(
-                    expiry_text(lang, expires_at),
-                    TextKind::Small,
-                    theme::MUTED(),
-                    false,
-                )),
+                .child(
+                    styled_text(
+                        expiry_text(lang, expires_at),
+                        TextKind::Small,
+                        theme::MUTED(),
+                        false,
+                    )
+                    .id(format!("mcp-key-expiry-{id}")),
+                ),
         )
-        .child(styled_text(
-            capability_labels.join(" · "),
-            TextKind::Small,
-            theme::MUTED(),
-            false,
-        ))
+        .child(
+            styled_text(
+                capability_labels.join(" · "),
+                TextKind::Small,
+                theme::MUTED(),
+                false,
+            )
+            .id(format!("mcp-key-caps-{id}")),
+        )
         .child(
             div()
                 .flex()

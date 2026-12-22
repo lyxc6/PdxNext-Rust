@@ -1337,8 +1337,10 @@ struct CacheEntry {
 impl TranslationCache {
     /// Wrap the document repository of an open store.
     pub fn new(documents: DocumentRepo) -> Self {
-        let entries = super::performance::hot_entries();
-        let memory = super::performance::memory_bytes();
+        // Text translations only need a slice of the overall memory budget.
+        let entries = (super::performance::hot_entries() / 4).clamp(128, 2048);
+        let memory = (super::performance::memory_bytes() / 8)
+            .clamp(4 * 1024 * 1024, 32 * 1024 * 1024);
         Self {
             documents,
             hot: Arc::new(BoundedCache::new(entries, memory)),

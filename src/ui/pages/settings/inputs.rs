@@ -41,6 +41,8 @@ pub(crate) struct SettingsInputs {
     pub(super) theme_inputs_dirty: bool,
     pub(super) theme_suppress_input_events: bool,
     pub(super) theme_preview_active: bool,
+    pub(super) accent_picker: Entity<ColorPickerState>,
+    pub(super) accent_color_synced: String,
 }
 
 impl SettingsInputs {
@@ -49,6 +51,11 @@ impl SettingsInputs {
         window: &mut Window,
         cx: &mut Context<AppView>,
     ) -> Self {
+        let accent_picker = cx.new(|cx| ColorPickerState::new(window, cx));
+        accent_picker.update(cx, |picker, cx| {
+            picker.set_value(theme_hsla(&settings.accent_color), window, cx);
+        });
+        let accent_color_synced = settings.accent_color.clone();
         let mut inputs = Self {
             args: new_input(
                 cx,
@@ -137,6 +144,8 @@ impl SettingsInputs {
             theme_inputs_dirty: false,
             theme_suppress_input_events: false,
             theme_preview_active: false,
+            accent_picker,
+            accent_color_synced,
         };
         for field in [
             TextField::TranslationBase,
@@ -150,6 +159,7 @@ impl SettingsInputs {
             inputs.subscribe(field, window, cx);
         }
         inputs.subscribe_theme_inputs(window, cx);
+        inputs.subscribe_accent_color(window, cx);
         cx.subscribe_in(
             &inputs.font_interface,
             window,
@@ -253,6 +263,39 @@ impl SettingsInputs {
             )
             .detach();
         }
+    }
+
+    /// Listen to the accent colour picker and persist a chosen colour.
+    pub(super) fn subscribe_accent_color(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+    ) {
+        let picker = self.accent_picker.clone();
+        cx.subscribe_in(
+            &picker,
+            window,
+            |this: &mut AppView, _, event: &ColorPickerEvent, _, cx| {
+                let ColorPickerEvent::Change(Some(color)) = event else {
+                    return;
+                };
+                let hex = hsla_hex(*color);
+                if this.settings.accent_color == hex {
+                    return;
+                }
+                this.settings_fields.accent_color_synced = hex.clone();
+                this.persist_with_notice(
+                    move |settings| {
+                        settings.accent_color = hex;
+                        settings.accent_mode = "custom".to_string();
+                    },
+                    "强调色已保存",
+                    "Accent color saved",
+                    cx,
+                );
+            },
+        )
+        .detach();
     }
 
     /// Write the current draft into the editor inputs on the next frame.
@@ -371,6 +414,12 @@ impl SettingsInputs {
             self.section_generation = self.section_generation.wrapping_add(1);
         }
         self.flush_theme_inputs(window, cx);
+        if self.accent_color_synced != settings.accent_color {
+            self.accent_color_synced = settings.accent_color.clone();
+            let color = theme_hsla(&settings.accent_color);
+            self.accent_picker
+                .update(cx, |picker, cx| picker.set_value(color, window, cx));
+        }
         let lang = if settings.is_english() { Lang::En } else { Lang::Zh };
         if settings.ui_appearance != "custom" {
             let wanted = PaletteAppearance::parse(&settings.ui_appearance);

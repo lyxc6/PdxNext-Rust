@@ -69,6 +69,80 @@ pub(super) fn route_icon(route: Route) -> &'static str {
     }
 }
 
+pub(crate) fn route_key(route: Route) -> Option<&'static str> {
+    Some(match route {
+        Route::Home => "home",
+        Route::Library => "library",
+        Route::Playsets => "playsets",
+        Route::ModLibrary => "mod_library",
+        Route::Workshop => "workshop",
+        Route::ModStudio => "mod_studio",
+        Route::Dlc => "dlc",
+        Route::Saves => "saves",
+        Route::Achievements => "achievements",
+        Route::Diagnostics => "diagnostics",
+        Route::Settings => "settings",
+        _ => return None,
+    })
+}
+
+/// Routes for the env-gated in-app page smoke run (`PDXNEXT_PAGE_SMOKE`).
+///
+/// `all` (or `1`) walks every route in navigation order; a comma list of
+/// route keys (`home,library,mod_library,...`, plus `crash`, `accounts`,
+/// `mcp`, `updates`) walks only those. Anything else yields no routes.
+pub(crate) fn smoke_routes(spec: &str) -> Vec<Route> {
+    let all = [
+        Route::Home,
+        Route::Library,
+        Route::Playsets,
+        Route::ModLibrary,
+        Route::Workshop,
+        Route::ModStudio,
+        Route::Dlc,
+        Route::Saves,
+        Route::Achievements,
+        Route::Crash,
+        Route::Diagnostics,
+        Route::Settings,
+        Route::Accounts,
+        Route::Mcp,
+        Route::Updates,
+    ];
+    let spec = spec.trim().to_ascii_lowercase();
+    if spec == "all" || spec == "1" {
+        return all.to_vec();
+    }
+    spec.split(',')
+        .filter_map(|key| {
+            let key = key.trim();
+            all.iter().copied().find(|route| match route {
+                Route::Crash => key == "crash",
+                Route::Accounts => key == "accounts",
+                Route::Mcp => key == "mcp",
+                Route::Updates => key == "updates",
+                _ => route_key(*route) == Some(key),
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn parse_restorable_route(key: &str) -> Route {
+    match key.trim().to_ascii_lowercase().as_str() {
+        "library" => Route::Library,
+        "playsets" => Route::Playsets,
+        "mod_library" => Route::ModLibrary,
+        "workshop" => Route::Workshop,
+        "mod_studio" => Route::ModStudio,
+        "dlc" => Route::Dlc,
+        "saves" => Route::Saves,
+        "achievements" => Route::Achievements,
+        "diagnostics" => Route::Diagnostics,
+        "settings" => Route::Settings,
+        _ => Route::Home,
+    }
+}
+
 pub(crate) fn game_monogram(game_id: &str) -> &'static str {
     match game_id {
         "hoi4" => "H4",
@@ -79,5 +153,21 @@ pub(crate) fn game_monogram(game_id: &str) -> &'static str {
         "stellaris" => "ST",
         "cities_skylines_2" => "CS2",
         _ => "PX",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_restorable_route, route_key, ALL_NAV_ROUTES};
+    use crate::contracts::Route;
+
+    #[::core::prelude::v1::test]
+    fn restorable_route_roundtrips_and_falls_back_to_home() {
+        for route in ALL_NAV_ROUTES {
+            let key = route_key(route).expect("main nav route has key");
+            assert_eq!(parse_restorable_route(key), route);
+        }
+        assert_eq!(parse_restorable_route("unknown"), Route::Home);
+        assert_eq!(parse_restorable_route("crash"), Route::Home);
     }
 }

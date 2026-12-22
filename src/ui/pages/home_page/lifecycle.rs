@@ -187,19 +187,20 @@ impl AppView {
         let hero_motion = motion::MotionSpec::preset(motion::MotionPreset::Standard)
             .easing(motion::Easing::EaseInOut)
             .resolve(motion_resolution);
-        let hero: AnyElement = if hero_motion.is_static() {
-            hero.into_any_element()
-        } else {
-            hero.with_animation(
-                format!("home-hero-in-{}", game.id),
-                gpui::Animation::new(hero_motion.total()),
-                move |this, raw| {
-                    this.opacity(hero_motion.opacity(raw))
-                        .mt(px(hero_motion.offset_y(raw)))
-                },
-            )
-            .into_any_element()
-        };
+        let hero: AnyElement =
+            if hero_motion.is_static() || !self.settings.performance.image_motion {
+                hero.into_any_element()
+            } else {
+                hero.with_animation(
+                    format!("home-hero-in-{}", game.id),
+                    motion::timed_animation(hero_motion.total(), true),
+                    move |this, raw| {
+                        this.opacity(hero_motion.opacity(raw))
+                            .mt(px(hero_motion.offset_y(raw)))
+                    },
+                )
+                .into_any_element()
+            };
 
         let has_news = self.home_news.feed.for_slot(home_news::NewsSlot::Main).len()
             + self.home_news.feed.for_slot(home_news::NewsSlot::Secondary1).len()
@@ -250,26 +251,34 @@ impl AppView {
                         .pr(px(page_inset))
                         .flex()
                         .justify_center()
-                        .child(self.home_news_row(lang, cx)),
+                        .child(self.home_news_row(lang, Some(version_corner.as_str()), cx)),
                 )
             })
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(16.0))
-                    .right(px(16.0))
-                    .child(
-                        Label::new(version_corner)
-                            .font_family(action_font)
-                            .text_color(gpui::rgb(home_painted(ink.secondary)))
-                            .text_size(px(self.typography.helper()))
-                            .font_semibold(),
-                    ),
-            )
+            .when(!has_news, |this| {
+                let version_ink = home_ink_for(false);
+                this.child(
+                    div()
+                        .absolute()
+                        .bottom(px(16.0))
+                        .right(px(16.0))
+                        .px(px(8.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .bg(gpui::rgba(crate::ui::theme::SCRIM_MEDIUM()))
+                        .child(
+                            Label::new(version_corner)
+                                .font_family(action_font)
+                                .text_color(gpui::rgb(home_painted(version_ink.primary)))
+                                .text_size(px(self.typography.helper()))
+                                .font_semibold(),
+                        ),
+                )
+            })
             .into_any_element()
     }
 
     /// Open the anchored playset menu at `anchor_y`.
+    #[allow(dead_code)]
     pub(super) fn open_playset_menu(&mut self, cx: &mut Context<Self>) {
         self.home_news.open_playset_menu_state();
         cx.notify();
@@ -279,6 +288,7 @@ impl AppView {
     ///
     /// The menu stays mounted until its exit animation finishes; reopening in
     /// that window reverses from the painted value and cancels the unmount.
+    #[allow(dead_code)]
     pub(crate) fn close_playset_menu(&mut self, cx: &mut Context<Self>) {
         let Some(generation) = self.home_news.begin_close_playset_menu() else {
             return;

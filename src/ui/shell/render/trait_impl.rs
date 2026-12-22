@@ -4,7 +4,12 @@ use super::super::prelude::*;
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.image_cache
+            .update(cx, |cache, cx| cache.begin_frame(window, cx));
         let viewport = window.viewport_size();
+        // Resolve the accent override before capturing the generation so a
+        // game switch or accent setting paints this frame and pushes Kit next.
+        self.sync_global_accent();
         // A theme preview, cancel or appearance switch only mutates the
         // runtime palette. Push the new generation into Kit after this frame
         // so official controls repaint in the same visible update.
@@ -86,13 +91,15 @@ impl Render for AppView {
             .when(
                 !(self.route == Route::Library && !self.narrow)
                     && self.route != Route::Saves
-                    && self.route != Route::ModStudio,
+                    && self.route != Route::ModStudio
+                    && self.route != Route::Achievements,
                 |this| this.overflow_y_scroll(),
             )
             .when(
                 (self.route == Route::Library && !self.narrow)
                     || self.route == Route::Saves
-                    || self.route == Route::ModStudio,
+                    || self.route == Route::ModStudio
+                    || self.route == Route::Achievements,
                 |this| this.flex().flex_col(),
             )
             .when(home, |this| this.bg(gpui::transparent_black()))
@@ -111,6 +118,7 @@ impl Render for AppView {
                                 | Route::Workshop
                                 | Route::ModStudio
                                 | Route::Saves
+                                | Route::Achievements
                                 | Route::Settings
                                 | Route::Accounts
                                 | Route::Mcp
@@ -146,7 +154,7 @@ impl Render for AppView {
             .overflow_hidden()
             .when_some(home_backdrop, |this, backdrop| this.child(backdrop))
             .child(content);
-        div()
+        let root = div()
             .relative()
             .flex()
             .flex_col()
@@ -250,7 +258,10 @@ impl Render for AppView {
                         cx.notify();
                     }),
                 ))
-            })
+            });
+        gpui_kit::gpui::image_cache(self.image_cache.clone())
+            .size_full()
+            .child(root)
     }
 }
 
