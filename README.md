@@ -4,7 +4,7 @@ Windows x64 上的 Paradox 游戏启动器、播放集与 Mod 管理工具，使
 
 ## 当前版本与边界
 
-版本 `0.1.0`。本仓库按 `docs/planning/IMPLEMENTATION-PLAN.md` 的全功能矩阵交付，逐项实现与证据见 `docs/acceptance/FEATURE-MATRIX.md` 和 `docs/acceptance/ACCEPTANCE.md`。当前已经打通的核心链路包括：
+版本 `0.1.1`。本仓库按 `docs/planning/IMPLEMENTATION-PLAN.md` 的全功能矩阵交付，逐项实现与证据见 `docs/acceptance/FEATURE-MATRIX.md` 和 `docs/acceptance/ACCEPTANCE.md`。当前已经打通的核心链路包括：
 
 - 真实 Steam 多库与独立库发现、游戏详情与启动计划、加载文件格式 0/1/1.1/EU5/CS2。
 - 播放集创建/重命名/复制/删除/导入导出/激活、Mod 添加/启停/批量操作/排序、加载文件原子写与重开读回。
@@ -44,7 +44,7 @@ cargo build --release --locked --offline
 
 - `target\release\pdxnext-rust.exe`：GPUI 产品可执行文件。
 - `target\release\pdxnext-mcp.exe`：stdio JSON-RPC MCP 可执行文件。
-- `dist\installer\PdxNext-Setup-0.1.0.exe`：由 `tools\build-installer.ps1` 生成的自包含安装器。
+- `dist\installer\PdxNext-Setup-0.1.1.exe`：由 `tools\build-installer.ps1` 生成的自包含安装器。
 
 构建安装器：
 

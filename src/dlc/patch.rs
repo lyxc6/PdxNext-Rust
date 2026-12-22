@@ -18,11 +18,50 @@ pub const PATCH_INI_NAME: &str = "cream_api.ini";
 pub const PATCH_INI_MARKER: &str = "; PdxNext";
 const MAX_PATCH_DEPTH: usize = 3;
 
-const LOADER64: &[u8] = include_bytes!("patch_assets/steam_api64.dll");
-const LOADER86: &[u8] = include_bytes!("patch_assets/steam_api.dll");
-const INI_TEMPLATE: &str = include_str!("patch_assets/cream_api.ini");
-const DLC_CATALOG_JSON: &str = include_str!("patch_assets/dlc-catalog.json");
-const KNOWN_VERSIONS_JSON: &str = include_str!("patch_assets/known-versions.json");
+/// Patch assets are intentionally not published in the repository: the API
+/// proxy DLLs are unreviewed binary artifacts and stay local-only. At runtime
+/// the feature resolves them from the data root, so a clean checkout builds
+/// and DLC patching reports Unsupported until the assets are supplied.
+const PATCH_ASSETS_ENV: &str = "PDXNEXT_PATCH_ASSETS";
+
+fn patch_assets_dir() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(PATCH_ASSETS_ENV) {
+        let path = PathBuf::from(path);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    let root = crate::paths::data_root();
+    let local = root.join("patch_assets");
+    local.is_dir().then_some(local)
+}
+
+fn patch_asset(name: &str) -> Option<PathBuf> {
+    patch_assets_dir().map(|dir| dir.join(name))
+}
+
+fn load_asset_bytes(name: &str) -> AppResult<Vec<u8>> {
+    let path = patch_asset(name).ok_or_else(|| {
+        AppError::unsupported(format!(
+            "DLC patch asset directory is missing; set {PATCH_ASSETS_ENV} or place the assets under the data root"
+        ))
+    })?;
+    fs::read(&path).map_err(|error| AppError::path(&path, error))
+}
+
+fn load_asset_text(name: &str) -> AppResult<String> {
+    let bytes = load_asset_bytes(name)?;
+    String::from_utf8(bytes).map_err(|error| {
+        AppError::new(
+            ErrorKind::InvalidData,
+            format!("DLC patch asset {name} is not UTF-8: {error}"),
+        )
+    })
+}
+
+pub fn patch_assets_available() -> bool {
+    patch_assets_dir().is_some()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DlcPatchState {
@@ -162,12 +201,16 @@ impl PatchTarget {
         backup_path(&self.api)
     }
 
-    fn loader(&self) -> &'static [u8] {
+    fn loader_name(&self) -> &'static str {
         if self.is_x64 {
-            LOADER64
+            "steam_api64.dll"
         } else {
-            LOADER86
+            "steam_api.dll"
         }
+    }
+
+    fn loader(&self) -> AppResult<Vec<u8>> {
+        load_asset_bytes(self.loader_name())
     }
 }
 
@@ -253,7 +296,8 @@ struct RestoreIniRecord {
 }
 
 fn catalog() -> AppResult<Vec<String>> {
-    let catalog: DlcCatalog = serde_json::from_str(DLC_CATALOG_JSON).map_err(|error| {
+    let text = load_asset_text("dlc-catalog.json")?;
+    let catalog: DlcCatalog = serde_json::from_str(&text).map_err(|error| {
         AppError::new(
             ErrorKind::InvalidData,
             format!("内置 DLC 清单无法解析: {error}"),
@@ -312,7 +356,8 @@ fn catalog() -> AppResult<Vec<String>> {
 }
 
 fn known_versions() -> AppResult<Vec<KnownVersion>> {
-    let registry: KnownRegistry = serde_json::from_str(KNOWN_VERSIONS_JSON).map_err(|error| {
+    let text = load_asset_text("known-versions.json")?;
+    let registry: KnownRegistry = serde_json::from_str(&text).map_err(|error| {
         AppError::new(
             ErrorKind::InvalidData,
             format!("内置原版版本登记表无法解析: {error}"),
@@ -602,6 +647,13 @@ fn inspect_with(
     is_running: &dyn Fn(&GameInstallation) -> bool,
 ) -> DlcPatchStatus {
     let app_id = crate::steam::app_id_for_game(game);
+    if !patch_assets_available() {
+        let mut status = DlcPatchStatus::empty(format!(
+            "DLC patch assets are not installed; set {PATCH_ASSETS_ENV} or place them under the data root."
+        ));
+        status.state = DlcPatchState::Unsupported;
+        return status;
+    }
     let targets = resolve_targets(game);
     let (files, all_backups, ini_files) = collect_patch_files(&game.install_root);
     let any_loader_present = files.iter().any(|api| {
@@ -661,7 +713,10 @@ fn inspect_with(
         }
     };
     let backup = read_optional(&primary.backup()).unwrap_or(None);
-    let is_loader = current == primary.loader();
+    let is_loader = primary
+        .loader()
+        .map(|loader| current == loader)
+        .unwrap_or(false);
     let is_backup = backup.as_deref() == Some(current.as_slice());
     let primary_ini = primary.directory.join(PATCH_INI_NAME);
     let ini_marked = contains_marker(&primary_ini);
@@ -698,12 +753,12 @@ fn inspect_with(
     let mut patched_files = Vec::new();
     if loader_present || configured {
         for api in &files {
-            if fs::read(api).is_ok_and(|bytes| {
-                targets
-                    .iter()
-                    .find(|target| target.api == *api)
-                    .is_some_and(|target| bytes == target.loader())
-            }) {
+            let is_our_loader = targets
+                .iter()
+                .find(|target| target.api == *api)
+                .and_then(|target| target.loader().ok())
+                .is_some_and(|loader| fs::read(api).is_ok_and(|bytes| bytes == loader));
+            if is_our_loader {
                 patched_files.push(api.clone());
             }
         }
@@ -791,7 +846,8 @@ fn apply_with(
         .app_id
         .ok_or_else(|| AppError::unsupported("缺少 Steam App ID"))?;
     let dlc_lines = catalog()?;
-    let ini_text = build_ini(INI_TEMPLATE, app_id, &dlc_lines)?;
+    let ini_template = load_asset_text("cream_api.ini")?;
+    let ini_text = build_ini(&ini_template, app_id, &dlc_lines)?;
     let targets = resolve_targets(game);
     if targets.is_empty() {
         return Err(AppError::new(ErrorKind::NotFound, "未找到 Steam API 文件"));
@@ -825,7 +881,7 @@ fn apply_with(
         for target in &targets {
             let current =
                 fs::read(&target.api).map_err(|error| AppError::path(&target.api, error))?;
-            let loader = target.loader();
+            let loader = target.loader()?;
             if current != loader {
                 let backup = target.backup();
                 let existing = read_optional(&backup)?;
@@ -863,7 +919,7 @@ fn apply_with(
             }
             atomic_write(
                 &target.api,
-                loader,
+                &loader,
                 Some(&revision_of_bytes(Some(&current))),
                 false,
             )?;
@@ -968,7 +1024,11 @@ fn restore_with(
             continue;
         };
         let current = fs::read(&target.api).map_err(|error| AppError::path(&target.api, error))?;
-        if current != target.loader() {
+        let is_our_loader = target
+            .loader()
+            .map(|loader| current == loader)
+            .unwrap_or(false);
+        if is_our_loader {
             if current == backup_bytes
                 || is_any_known_original(&known_versions()?, target.file_name, &current)
             {
@@ -1108,9 +1168,14 @@ mod tests {
 
     #[test]
     fn catalog_and_template_produce_an_ini_for_the_selected_app() {
-        let lines = catalog().expect("embedded catalog");
+        let Some(_dir) = patch_assets_dir() else {
+            eprintln!("skip: DLC patch assets are not installed");
+            return;
+        };
+        let lines = catalog().expect("local catalog");
         assert!(lines.len() > 400);
-        let ini = build_ini(INI_TEMPLATE, 529340, &lines).expect("ini");
+        let template = load_asset_text("cream_api.ini").expect("local template");
+        let ini = build_ini(&template, 529340, &lines).expect("ini");
         assert!(ini.starts_with("; PdxNext\r\n"));
         assert!(ini.contains("appid = 529340"));
         assert!(ini.contains("4314660 = Victoria 3: State and Revolution - Immersion Pack"));
@@ -1119,6 +1184,10 @@ mod tests {
 
     #[test]
     fn unverified_original_needs_explicit_confirmation_and_apply_restores_bytes() {
+        if patch_assets_dir().is_none() {
+            eprintln!("skip: DLC patch assets are not installed");
+            return;
+        }
         let root = temp_root("apply");
         let binaries = root.join("binaries");
         fs::create_dir_all(&binaries).unwrap();
@@ -1138,7 +1207,16 @@ mod tests {
         assert!(applied.loader_present);
         assert!(applied.backup_present);
         assert!(applied.configured);
-        assert_eq!(fs::read(&api).unwrap().len(), LOADER64.len());
+        let expected_len = {
+            let target = PatchTarget {
+                directory: binaries.clone(),
+                file_name: "steam_api64.dll",
+                api: api.clone(),
+                is_x64: true,
+            };
+            target.loader().expect("local loader asset").len()
+        };
+        assert_eq!(fs::read(&api).unwrap().len(), expected_len);
         assert_eq!(
             fs::read(binaries.join("steam_api64_o.dll")).unwrap(),
             original
@@ -1157,6 +1235,10 @@ mod tests {
 
     #[test]
     fn unknown_third_party_files_are_not_overwritten() {
+        if patch_assets_dir().is_none() {
+            eprintln!("skip: DLC patch assets are not installed");
+            return;
+        }
         let root = temp_root("third-party");
         let binaries = root.join("binaries");
         fs::create_dir_all(&binaries).unwrap();
@@ -1190,6 +1272,9 @@ mod tests {
         let Some(source) = std::env::var_os("PDXNEXT_PATCH_REAL_GAME").map(PathBuf::from) else {
             return;
         };
+        if patch_assets_dir().is_none() {
+            return;
+        }
         let source_api = source.join("steam_api64.dll");
         let original = fs::read(&source_api).expect("read real Steam API");
         assert!(original.len() > 200_000, "expected a real Steam API DLL");
@@ -1216,10 +1301,16 @@ mod tests {
         let applied = apply_patch_confirmed(&game).expect("apply real DLL in temp copy");
         assert_eq!(applied.state, DlcPatchState::Patched);
         assert_eq!(fs::read(root.join("steam_api64_o.dll")).unwrap(), original);
-        assert_eq!(
-            fs::read(root.join("steam_api64.dll")).unwrap().len(),
-            LOADER64.len()
-        );
+        let expected_len = {
+            let target = PatchTarget {
+                directory: root.clone(),
+                file_name: "steam_api64.dll",
+                api: root.join("steam_api64.dll"),
+                is_x64: true,
+            };
+            target.loader().expect("local loader asset").len()
+        };
+        assert_eq!(fs::read(root.join("steam_api64.dll")).unwrap().len(), expected_len);
         assert!(fs::read_to_string(root.join(PATCH_INI_NAME))
             .unwrap()
             .contains("appid = 394360"));

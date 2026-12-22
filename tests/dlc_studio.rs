@@ -410,6 +410,10 @@ fn manifest_depot_marks_content_installed_but_unknown_ownership_stays_none() {
 
 #[test]
 fn patch_applies_with_confirmation_and_restores_the_exact_original_bytes() {
+    if !pdxnext_rust::dlc::patch::patch_assets_available() {
+        eprintln!("skip: DLC patch assets are not installed");
+        return;
+    }
     let temp = TempDir::new();
     let install = temp.path().join("install");
     let mods = temp.path().join("mod");
@@ -480,6 +484,10 @@ fn patch_applies_with_confirmation_and_restores_the_exact_original_bytes() {
 
 #[test]
 fn patch_never_replaces_a_third_party_loader_backup_or_unmarked_config() {
+    if !pdxnext_rust::dlc::patch::patch_assets_available() {
+        eprintln!("skip: DLC patch assets are not installed");
+        return;
+    }
     let temp = TempDir::new();
     let install = temp.path().join("install");
     fs::create_dir_all(&install).unwrap();
