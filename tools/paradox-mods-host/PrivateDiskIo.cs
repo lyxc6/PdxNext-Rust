@@ -119,8 +119,12 @@ internal sealed class PrivateDiskIo(string root) : IDiskIO, IDisposable
     public List<string> ListDirectories(string path) =>
         Directory.EnumerateDirectories(Guard(path)).Select(Guard).ToList();
 
-    public List<string> FindSubdirectoriesRecursive(string root, string path) =>
-        WalkDirectories(Guard(Path.Combine(root, path))).ToList();
+    public List<string> FindSubdirectoriesRecursive(string root, string path)
+    {
+        // The SDK cleans temporary storage before it exists on first startup.
+        var directory = Guard(Path.Combine(root, path));
+        return Directory.Exists(directory) ? WalkDirectories(directory).ToList() : new();
+    }
 
     public List<string> ListFiles(string path) =>
         Directory.EnumerateFiles(Guard(path)).Select(Guard).Where(file => !IsSession(file)).ToList();

@@ -228,6 +228,8 @@ internal static class SdkRpc
         Directory.CreateDirectory(root);
         using var disk = new PrivateDiskIo(root);
         var path = Path.Combine(root, "database.json");
+        if (disk.FindSubdirectoriesRecursive(root, "missing").Count != 0)
+            return 1;
         using (var stream = disk.CreateFileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
             stream.Write("synthetic state"u8);
         var value = disk.SnapshotSession();
