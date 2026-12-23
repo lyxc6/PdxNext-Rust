@@ -1,7 +1,7 @@
 use super::prelude::*;
 use super::AppView;
 use crate::paradox_mods::{download_service, downloads::{DownloadState, DownloadTask, ModKey, TargetKey}, sync_store::SyncStore};
-use crate::ui::shared::{kit_button, kit_select, muted, styled_text, ButtonKind, SelectOption, TextKind, Tone};
+use crate::ui::shared::{action_button, empty_state, info_banner, kit_button, kit_select, muted, styled_text, ButtonKind, SelectOption, TextKind, Tone};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::input::Input;
 use std::collections::HashSet;
@@ -227,21 +227,32 @@ impl AppView {
                 rows.push(row);
             }
         }
-        let empty = if state.game.is_some() || state.platform != ALL || state.status != ALL || !query.is_empty() {
-            pick(lang, "没有符合条件的任务", "No matching downloads")
+        let filtered = state.game.is_some() || state.platform != ALL || state.status != ALL || !query.is_empty();
+        let empty = if filtered {
+            empty_state(
+                "⌕",
+                pick(lang, "没有符合条件的任务", "No matching downloads"),
+                pick(lang, "修改搜索词或筛选条件。", "Change the search or filters."),
+                None,
+            )
         } else {
-            pick(lang, "暂无下载任务", "No downloads yet")
+            empty_state(
+                "↓",
+                pick(lang, "暂无下载任务", "No downloads yet"),
+                pick(lang, "订阅或下载 Mod 后，可在这里查看进度。", "Check progress here after subscribing to or downloading a mod."),
+                Some(action_button(
+                    "downloads-browse",
+                    pick(lang, "打开创意工坊", "Open Workshop"),
+                    ButtonKind::Secondary,
+                    cx.listener(|this, _, window, cx| this.goto(Route::Workshop, window, cx)),
+                )),
+            )
         };
-        div().size_full().min_h_0().flex().flex_col().gap_4()
-            .child(styled_text(pick(lang, "下载管理", "Downloads"), TextKind::H2, theme::TEXT(), true))
+        div().size_full().min_h_0().flex().flex_col().gap_3()
             .child(filters)
-            .children(state.error.iter().map(|error| muted(error.clone())))
+            .children(state.error.iter().map(|error| info_banner(error.clone(), Tone::Red)))
             .child(div().id("download-rows").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2()
-                .when(rows.is_empty(), |list| list.child(div().w_full().max_w(px(600.)).mx_auto().mt_8().p_6().rounded_md()
-                    .bg(rgb(theme::SURFACE_HI())).flex().flex_col().items_center().gap_3()
-                    .child(styled_text(empty, TextKind::Body, theme::TEXT(), true))
-                    .child(kit_button("downloads-browse", ButtonKind::Secondary).label(pick(lang, "打开创意工坊", "Open Workshop"))
-                        .on_click(cx.listener(|this, _, window, cx| this.goto(Route::Workshop, window, cx))))))
+                .when(rows.is_empty() && state.error.is_none(), |list| list.child(empty))
                 .children(rows.into_iter().enumerate().map(|(index, row)| div().id(("download-row", index)).child(row))))
             .into_any_element()
     }

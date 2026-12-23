@@ -127,3 +127,11 @@ EU4、Imperator、Millennia、AoW4、Prison Architect 在本机未安装，仅�
 - 生效调用点：首页 `AppView::stage_update` → `updates::stage_update_recorded`；检查统一 `updates::check_and_record` 并回填页面状态；更新页 `begin_download` → `updates::prepare_staged`；`install` → `launch_installer`；`ensure_state`/`shell_check_finished` → `consume_install_result`。
 - 隔离证据：`evidence/qa/updates/updater-rollback-cases.json`（实际 `src/updates/install.ps1` + mock 安装器 7 例 PASS）；`evidence/qa/updates/updates-line-evidence-20261220.json`（范围、测试名与待测项；`rustTestsNotRun=true`）。
 - 尚未验证：主线 `cargo test --locked -j 2 --test updates`、`cargo test --lib` 中更新状态文案/持久化新用例；真实 Inno 安装、每用户/每机器 UAC、正式发布渠道与真实桌面升级。上述未通过前 UPD-02 保持 PARTIAL。
+
+## 页面基础样式与创意工坊详情回归
+
+| 项目 | 状态 | 本轮证据 |
+| --- | --- | --- |
+| 创意工坊平台入口 | PASS | CK3 宽窗从「更多」打开 Paradox Mods，返回 Steam 后进入真实条目并回到浏览页。窄窗「更多」可见 Paradox 入口，点击「下载管理」进入统一下载页。都市 II 无 Steam 入口。 |
+| Paradox Mods 详情 | PARTIAL | 都市 II 的 Map Generator（168768）实测长 Markdown 简介、9 张图的前后切换、放大和还原、窄窗布局、返回目录。修正详情分区标题复用无障碍节点 ID 导致的闪退。有依赖条目、图片请求失败重试及实际订阅、取消订阅和下载未复测。 |
+| 全站基础样式 | PARTIAL | 本轮开发构建和创意工坊相关 42 项测试通过，隔离数据根的 Windows 桌面进程导航 16 个路由并正常退出。共享空白、加载和错误组件已对齐，统一下载页去掉独立标题并采用共享状态。逐页宽窄窗、完整键盘路径和多 DPI 视觉验收待做。 |

@@ -72,29 +72,11 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let game = self.active_game();
-        let paradox = self.paradox_workshop_active();
-        let source_picker = game.as_ref().filter(|game| {
-            workshop::workshop_app_id(game).is_some()
-                && crate::paradox_mods::catalog_game_id(&game.id).is_some()
-        }).map(|_| self.workshop_source_picker(paradox, cx));
-        let page = if paradox {
+        if self.paradox_workshop_active() {
             self.render_paradox_catalog(window, cx)
         } else {
             self.page_steam_workshop(viewport, window, cx)
-        };
-        div()
-            .size_full()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(div().pb_2().flex().items_center().justify_between()
-                .child(div().children(source_picker))
-                .child(crate::ui::shared::kit_button("workshop-downloads", crate::ui::shared::ButtonKind::Ghost)
-                    .label(pick(self.lang, "下载管理", "Downloads"))
-                    .on_click(cx.listener(|this, _, window, cx| this.goto(Route::Downloads, window, cx)))))
-            .child(div().flex_1().min_h_0().child(page))
-            .into_any_element()
+        }
     }
 
     fn page_steam_workshop(
@@ -623,8 +605,22 @@ impl AppView {
             .gap_2()
             .child(scope_buttons)
             .child(div().flex_1().min_w(px(180.0)).child(search_tools));
+        let source_actions = self.workshop_secondary_actions(cx);
         if wide_toolbar {
-            toolbar = toolbar.child(filter_button).child(sort_button).child(view_button);
+            toolbar = toolbar
+                .child(filter_button)
+                .child(sort_button)
+                .child(view_button)
+                .child(
+                    gpui_kit::component::popover::Popover::new("workshop-more")
+                        .anchor(gpui::Anchor::BottomRight)
+                        .trigger(
+                            crate::ui::shared::kit_button("workshop-more-trigger", crate::ui::shared::ButtonKind::Ghost)
+                                .tab_stop(true)
+                                .label(pick(lang, "更多", "More")),
+                        )
+                        .content(move |_, _, _| source_actions()),
+                );
         } else {
             let view = cx.entity().clone();
             let more_sort_state = crate::ui::shared::kit_select_state(
@@ -754,7 +750,8 @@ impl AppView {
                                             .small()
                                             .w_full()
                                             .accessibility_label(pick(lang, "视图", "View")),
-                                    ),
+                                    )
+                                    .child(source_actions()),
                             )
                     }),
             );

@@ -30,21 +30,17 @@ impl Render for AppView {
         // sidebar is painted for every route, and management pages also lose
         // their 24 DIP horizontal / 16 DIP vertical margins and title row.
         let painted_sidebar = self.sidebar_anim_width.get();
+        let home = self.route == Route::Home;
+        let (horizontal_pad, vertical_pad) = if home { (0.0, 0.0) } else { (24.0, 16.0) };
         let available_width = (viewport.width.as_f32() - painted_sidebar).max(0.0);
         let available_height = (viewport.height.as_f32() - 36.0).max(0.0);
-        let (margin_x, margin_y) = if self.route == Route::Home {
-            (0.0, 0.0)
-        } else {
-            (48.0, 32.0)
-        };
-        self.content_width = (available_width - margin_x).max(0.0);
-        self.content_height = (available_height - margin_y).max(0.0);
+        self.content_width = (available_width - 2.0 * horizontal_pad).max(0.0);
+        self.content_height = (available_height - 2.0 * vertical_pad).max(0.0);
         // Home geometry is projected in the actual area right of the sidebar.
         // The shell row below paints the sidebar and content as siblings, so
         // artwork and page content are clipped to this same region.
         self.home_news.viewport_width = available_width;
         self.home_news.viewport_height = viewport.height.as_f32();
-        let home = self.route == Route::Home;
         // Sidebar state is user/session state, initialized once at startup
         // (default expanded). Route changes must not rewrite it.
         let collapsed = self.sidebar_collapsed;
@@ -70,18 +66,6 @@ impl Render for AppView {
         let title_row = self.render_title_row(window, cx);
         let page = self.render_page(viewport, window, cx);
         let page = self.animate_page_change(page, cx);
-        let horizontal_pad = if home {
-            px(0.0)
-        } else {
-            // Management pages share one page margin; the Home stage uses the
-            // full content container so its artwork has no inset frame.
-            px(24.0)
-        };
-        let vertical_pad = if home {
-            px(0.0)
-        } else {
-            px(16.0)
-        };
         let content = div()
             .id("pdx-page-scroll")
             .flex_1()
@@ -127,8 +111,8 @@ impl Render for AppView {
                         ) || (self.route == Route::Library && !self.narrow),
                         |this| this.h_full().min_h_0().flex().flex_col(),
                     )
-                    .px(horizontal_pad)
-                    .py(vertical_pad)
+                    .px(px(horizontal_pad))
+                    .py(px(vertical_pad))
                     // Home fills the real content height so its hero centers
                     // in the available viewport instead of collapsing to an
                     // auto height near the top of the window.

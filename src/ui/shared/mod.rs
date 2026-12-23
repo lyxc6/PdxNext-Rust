@@ -456,8 +456,9 @@ pub fn empty_state(
         .items_center()
         .justify_center()
         .gap_3()
-        .py_10()
-        .px_6()
+        .min_h(px(160.0))
+        .py_6()
+        .px_4()
         .rounded_md()
         .bg(gpui::rgb(theme::SURFACE()))
         .border_1()
@@ -475,7 +476,7 @@ pub fn empty_state(
                 .text_xl()
                 .child(icon.into()),
         )
-        .child(styled_text(title_text, TextKind::H2, theme::TEXT(), true).id("empty-state-title"))
+        .child(div().text_center().child(styled_text(title_text, TextKind::H2, theme::TEXT(), true).id("empty-state-title")))
         .child(div().max_w(px(460.0)).text_center().child(muted(body_text).id("empty-state-body")))
         .when_some(action, |this, action| this.child(action))
 }
@@ -491,13 +492,14 @@ pub fn loading_state(text: impl Into<SharedString>) -> Div {
         .items_center()
         .justify_center()
         .gap_3()
-        .py_10()
+        .py_6()
+        .px_4()
         .child(
             Spinner::new()
                 .large()
                 .color(gpui::rgb(theme::ACCENT()).into()),
         )
-        .child(muted(text).id("loading-state-text"))
+        .child(div().text_center().child(muted(text).id("loading-state-text")))
 }
 
 #[track_caller]
@@ -510,12 +512,12 @@ pub fn error_state(
         .w_full()
         .flex()
         .flex_col()
-        .gap_3()
+        .gap_2()
         .p_4()
         .rounded_md()
         .bg(gpui::rgb(theme::RED_SOFT()))
         .border_1()
-        .border_color(gpui::rgb(theme::RED()))
+        .border_color(gpui::rgb(theme::BORDER_SOFT()))
         .child(styled_text(title_text, TextKind::H2, theme::RED(), true).id("error-state-title"))
         .child(styled_text(detail, TextKind::Small, theme::TEXT(), false).id("error-state-detail"))
         .when_some(retry, |this, retry| this.child(retry))

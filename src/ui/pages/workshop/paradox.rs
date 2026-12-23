@@ -1,13 +1,19 @@
 use super::super::*;
 use crate::paradox_mods::{catalog, catalog_game_id};
-use crate::ui::shared::{kit_button, kit_select, segment_item, segmented_group, SelectOption};
+use crate::ui::shared::{
+    card, key_value, kit_button, kit_select, muted, styled_text, SelectOption, TextKind,
+};
 use crate::ui::theme;
 use crate::workshop::{self, WorkshopSort};
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::StatefulInteractiveElement as _;
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    time::Duration,
+};
 
 pub(super) struct ParadoxUi {
     selected_game: Option<String>,
@@ -23,7 +29,11 @@ pub(super) struct ParadoxUi {
     detail_loading: bool,
     detail_error: bool,
     detail_epoch: u64,
+    detail_image: usize,
+    detail_image_expanded: bool,
     images: HashMap<String, PathBuf>,
+    failed_images: HashSet<String>,
+    pending_images: HashSet<String>,
     image_tasks: Vec<Task<()>>,
     scroll: ScrollHandle,
 }
@@ -44,7 +54,11 @@ impl ParadoxUi {
             detail_loading: false,
             detail_error: false,
             detail_epoch: 0,
+            detail_image: 0,
+            detail_image_expanded: false,
             images: HashMap::new(),
+            failed_images: HashSet::new(),
+            pending_images: HashSet::new(),
             image_tasks: Vec::new(),
             scroll: ScrollHandle::new(),
         }
@@ -54,6 +68,8 @@ impl ParadoxUi {
         self.detail = None;
         self.detail_epoch = self.detail_epoch.wrapping_add(1);
         self.detail_cache_ms = None;
+        self.detail_image = 0;
+        self.detail_image_expanded = false;
     }
 
     fn invalidate_request(&mut self) {
@@ -63,6 +79,8 @@ impl ParadoxUi {
         self.result = None;
         self.image_tasks.clear();
         self.images.clear();
+        self.failed_images.clear();
+        self.pending_images.clear();
         self.close_detail();
     }
 }
@@ -81,35 +99,62 @@ impl AppView {
         self.workshop_ui.paradox.invalidate_request();
     }
 
-    pub(super) fn workshop_source_picker(
+    fn switch_workshop_source(&mut self, paradox: bool, cx: &mut Context<Self>) {
+        let Some(game) = self.active_game().filter(|game| {
+            workshop::workshop_app_id(game).is_some() && catalog_game_id(&game.id).is_some()
+        }) else {
+            return;
+        };
+        if self.paradox_workshop_active() == paradox {
+            return;
+        }
+        let ui = &mut self.workshop_ui;
+        ui.paradox.selected_game = paradox.then_some(game.id);
+        ui.paradox.invalidate_request();
+        super::service::begin_browse_request(&mut ui.browse_epoch);
+        ui.browse_task = None;
+        ui.request = None;
+        ui.close_detail();
+        ui.detail_history.clear();
+        self.ensure_workshop(cx);
+        cx.notify();
+    }
+
+    pub(super) fn workshop_secondary_actions(
         &self,
-        paradox: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        segmented_group("workshop-source")
-            .child(segment_item("workshop-source-steam", !paradox).label("Steam"))
-            .child(segment_item("workshop-source-paradox", paradox).label("Paradox Mods"))
-            .on_click(cx.listener(|this, selection: &Vec<bool>, _, cx| {
-                let Some(index) = selection.iter().position(|selected| *selected) else {
-                    cx.notify();
-                    return;
-                };
-                if this.paradox_workshop_active() == (index == 1) {
-                    return;
-                }
-                let game = this.active_game();
-                let ui = &mut this.workshop_ui;
-                ui.paradox.selected_game = game.filter(|_| index == 1).map(|game| game.id);
-                ui.paradox.invalidate_request();
-                super::service::begin_browse_request(&mut ui.browse_epoch);
-                ui.browse_task = None;
-                ui.request = None;
-                ui.close_detail();
-                ui.detail_history.clear();
-                this.ensure_workshop(cx);
-                cx.notify();
-            }))
-            .into_any_element()
+        cx: &Context<Self>,
+    ) -> impl Fn() -> Div + use<> {
+        let view = cx.entity();
+        let lang = self.lang;
+        let has_paradox = self
+            .active_game()
+            .is_some_and(|game| catalog_game_id(&game.id).is_some());
+        move || {
+            let downloads = view.clone();
+            let source = view.clone();
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .when(has_paradox, |menu| {
+                    menu.child(
+                        kit_button("workshop-open-paradox", ButtonKind::Ghost)
+                            .tab_stop(true)
+                            .label(pick(lang, "打开 Paradox Mods", "Open Paradox Mods"))
+                            .on_click(move |_, _, cx| {
+                                source.update(cx, |this, cx| this.switch_workshop_source(true, cx))
+                            }),
+                    )
+                })
+                .child(
+                    kit_button("workshop-downloads", ButtonKind::Ghost)
+                        .tab_stop(true)
+                        .label(pick(lang, "下载管理", "Downloads"))
+                        .on_click(move |_, window, cx| {
+                            downloads.update(cx, |this, cx| this.goto(Route::Downloads, window, cx))
+                        }),
+                )
+        }
     }
 
     pub(super) fn ensure_paradox_catalog(&mut self, cx: &mut Context<Self>) {
@@ -212,9 +257,14 @@ impl AppView {
         let detail_epoch = ui.detail_epoch;
         let epoch = ui.epoch;
         let id = item.id.clone();
+        let images = paradox_gallery_urls(&item)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         ui.detail = Some(item);
         ui.detail_loading = true;
         ui.detail_error = false;
+        self.load_paradox_images(epoch, images, cx);
         let root = self.data_root.clone();
         cx.spawn(async move |view, cx| {
             let result = cx
@@ -239,8 +289,10 @@ impl AppView {
                                 .map(|item| item.cover.clone())
                                 .unwrap_or_default();
                         }
-                        let mut images = result.value.images.clone();
-                        images.push(result.value.cover.clone());
+                        let images = paradox_gallery_urls(&result.value)
+                            .into_iter()
+                            .map(str::to_owned)
+                            .collect();
                         ui.detail = Some(result.value);
                         this.load_paradox_images(epoch, images, cx);
                     }
@@ -257,9 +309,13 @@ impl AppView {
         if !self.settings.online_images_enabled {
             return;
         }
-        urls.retain(|url| !url.is_empty() && !self.workshop_ui.paradox.images.contains_key(url));
-        urls.sort_unstable();
-        urls.dedup();
+        let ui = &mut self.workshop_ui.paradox;
+        urls.retain(|url| {
+            !url.is_empty()
+                && !ui.images.contains_key(url)
+                && !ui.failed_images.contains(url)
+                && ui.pending_images.insert(url.clone())
+        });
         for lane in 0..urls.len().min(4) {
             let urls: Vec<_> = urls.iter().skip(lane).step_by(4).cloned().collect();
             let root = self.data_root.clone();
@@ -288,10 +344,19 @@ impl AppView {
                             if !this.paradox_request_current(epoch) {
                                 return false;
                             }
-                            if let Ok(path) = result {
-                                this.workshop_ui.paradox.images.insert(url, path);
-                                cx.notify();
+                            let ui = &mut this.workshop_ui.paradox;
+                            ui.pending_images.remove(&url);
+                            match result {
+                                Ok(path) => {
+                                    ui.failed_images.remove(&url);
+                                    ui.images.insert(url, path);
+                                }
+                                Err(_) if !ui.images.contains_key(&url) => {
+                                    ui.failed_images.insert(url);
+                                }
+                                Err(_) => {}
                             }
+                            cx.notify();
                             true
                         });
                         if !matches!(current, Ok(true)) {
@@ -331,59 +396,83 @@ impl AppView {
             .position(|sort| *sort == ui.sort)
             .map(|i| i.to_string());
         let retry = kit_button("paradox-refresh", ButtonKind::Ghost)
+            .tab_stop(true)
             .label(pick(lang, "刷新", "Refresh"))
             .on_click(
                 cx.listener(move |this, _, _, cx| this.load_paradox_catalog(page, false, true, cx)),
             );
-        let toolbar = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .flex_wrap()
-            .child(
-                div().flex_1().min_w(px(160.)).child(
-                    Input::new(&self.workshop_ui.search)
-                        .aria_label(pick(lang, "搜索 Paradox Mods", "Search Paradox Mods"))
-                        .w_full(),
-                ),
-            )
-            .child(
-                div()
-                    .w(px(176.))
-                    .child(Input::new(&ui.tags).w_full().aria_label(pick(
-                        lang,
-                        "按标签筛选，逗号分隔",
-                        "Filter by comma-separated tags",
-                    ))),
-            )
-            .child(
-                div().w(px(136.)).child(
-                    kit_select(
-                        &self.selects,
-                        "paradox-sort",
-                        options,
-                        current_sort,
-                        window,
-                        cx,
-                        |value, this, _, cx| {
-                            if let Some(sort) = value
-                                .parse::<usize>()
-                                .ok()
-                                .and_then(|i| WorkshopSort::ALL.get(i))
-                            {
-                                this.workshop_ui.paradox.sort = *sort;
-                                this.load_paradox_catalog(1, false, false, cx);
-                            }
-                        },
-                    )
-                    .accessibility_label(pick(
-                        lang,
-                        "工坊排序",
-                        "Workshop sort",
-                    )),
-                ),
-            )
-            .child(retry);
+        let toolbar =
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    div().flex_1().min_w(px(160.)).child(
+                        Input::new(&self.workshop_ui.search)
+                            .aria_label(pick(lang, "搜索 Paradox Mods", "Search Paradox Mods"))
+                            .w_full(),
+                    ),
+                )
+                .child(
+                    div()
+                        .w(px(176.))
+                        .child(Input::new(&ui.tags).w_full().aria_label(pick(
+                            lang,
+                            "按标签筛选，逗号分隔",
+                            "Filter by comma-separated tags",
+                        ))),
+                )
+                .child(
+                    div().w(px(136.)).child(
+                        kit_select(
+                            &self.selects,
+                            "paradox-sort",
+                            options,
+                            current_sort,
+                            window,
+                            cx,
+                            |value, this, _, cx| {
+                                if let Some(sort) = value
+                                    .parse::<usize>()
+                                    .ok()
+                                    .and_then(|i| WorkshopSort::ALL.get(i))
+                                {
+                                    this.workshop_ui.paradox.sort = *sort;
+                                    this.load_paradox_catalog(1, false, false, cx);
+                                }
+                            },
+                        )
+                        .accessibility_label(pick(
+                            lang,
+                            "工坊排序",
+                            "Workshop sort",
+                        )),
+                    ),
+                )
+                .child(retry)
+                .when(
+                    self.active_game()
+                        .is_some_and(|game| workshop::workshop_app_id(&game).is_some()),
+                    |bar| {
+                        bar.child(
+                            kit_button("workshop-return-steam", ButtonKind::Ghost)
+                                .tab_stop(true)
+                                .label(pick(lang, "返回 Steam", "Back to Steam"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.switch_workshop_source(false, cx)
+                                })),
+                        )
+                    },
+                )
+                .child(
+                    kit_button("paradox-catalog-downloads", ButtonKind::Ghost)
+                        .tab_stop(true)
+                        .label(pick(lang, "下载管理", "Downloads"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.goto(Route::Downloads, window, cx)
+                        })),
+                );
         let content = div()
             .id("paradox-catalog-list")
             .flex_1()
@@ -397,8 +486,14 @@ impl AppView {
                         .flat_map(|result| &result.value.items)
                         .map(|item| {
                             let selected = item.clone();
+                            let keyboard_item = item.clone();
                             div()
                                 .id(SharedString::from(format!("paradox-mod-{}", item.id)))
+                                .role(gpui_kit::accesskit::Role::Button)
+                                .aria_label(item.name.clone())
+                                .accessibility_id(format!("paradox.catalog.{}", item.id))
+                                .tab_index(0)
+                                .focus_visible(|style| style.bg(rgb(theme::SURFACE_HI())))
                                 .w(px(card_width))
                                 .flex()
                                 .flex_col()
@@ -415,28 +510,49 @@ impl AppView {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_paradox_detail(selected.clone(), cx)
                                 }))
+                                .on_key_down(cx.listener(
+                                    move |this, event: &KeyDownEvent, _, cx| {
+                                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                        {
+                                            cx.stop_propagation();
+                                            this.open_paradox_detail(keyboard_item.clone(), cx);
+                                        }
+                                    },
+                                ))
                         }),
                 ),
             )
-            .when(ui.task.is_some(), |list| {
-                list.child(pick(
+            .when(ui.task.is_some() && ui.result.is_none(), |list| {
+                list.child(crate::ui::shared::loading_state(pick(
                     lang,
                     "正在读取 Paradox Mods…",
                     "Loading Paradox Mods…",
-                ))
+                )))
+            })
+            .when(ui.task.is_some() && ui.result.is_some(), |list| {
+                list.child(muted(pick(lang, "正在刷新…", "Refreshing…")))
             })
             .when(ui.error, |list| {
-                list.child(pick(
-                    lang,
-                    "目录读取失败，请刷新重试。",
-                    "Catalog unavailable. Refresh to retry.",
+                list.child(crate::ui::shared::error_state(
+                    pick(lang, "目录读取失败", "Catalog unavailable"),
+                    pick(lang, "请刷新重试。", "Refresh to retry."),
+                    None,
                 ))
             })
             .when(
-                ui.result
-                    .as_ref()
-                    .is_some_and(|result| result.value.items.is_empty()),
-                |list| list.child(pick(lang, "没有符合条件的 Mod", "No matching mods")),
+                ui.task.is_none()
+                    && ui
+                        .result
+                        .as_ref()
+                        .is_some_and(|result| result.value.items.is_empty()),
+                |list| {
+                    list.child(crate::ui::shared::empty_state(
+                        "⌕",
+                        pick(lang, "没有符合条件的 Mod", "No matching mods"),
+                        pick(lang, "修改搜索词或标签。", "Change the search or tags."),
+                        None,
+                    ))
+                },
             );
         let pager = div()
             .flex()
@@ -483,6 +599,7 @@ impl AppView {
         let ui = &self.workshop_ui.paradox;
         let lang = self.lang;
         let back = kit_button("paradox-detail-back", ButtonKind::Ghost)
+            .tab_stop(true)
             .label(pick(lang, "返回", "Back"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.workshop_ui.paradox.close_detail();
@@ -496,7 +613,145 @@ impl AppView {
                     .ok()
                     .map(|key| (set.id.clone(), key))
             });
-        let mut detail = div()
+        let status = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(muted(format!("Paradox Mods · {}", item.id)))
+            .when(!item.author.trim().is_empty(), |line| {
+                line.child(muted(item.author.clone()))
+            })
+            .when(ui.detail_loading, |line| {
+                line.child(muted(pick(lang, "正在读取详情…", "Loading details…")))
+            })
+            .children(
+                ui.detail_cache_ms
+                    .map(|stamp| muted(cache_caption(stamp, lang))),
+            );
+        let header = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(styled_text(
+                item.name.clone(),
+                TextKind::Display,
+                theme::TEXT(),
+                true,
+            ))
+            .child(status);
+
+        let description = card()
+            .child(paradox_section(pick(lang, "简介", "Description")))
+            .child(if item.description.trim().is_empty() {
+                muted(pick(lang, "作者未提供简介", "No description provided")).into_any_element()
+            } else {
+                let cached = ui.images.clone();
+                div()
+                    .text_size(px(theme::typography().body()))
+                    .child(
+                        gpui_kit::base::text::TextView::markdown(
+                            "paradox-description",
+                            item.description.clone(),
+                        )
+                        .markdown_raw_html(false)
+                        .selectable(true)
+                        .image_source(move |url| {
+                            cached
+                                .get(url.as_ref())
+                                .cloned()
+                                .map(gpui::ImageSource::from)
+                                .unwrap_or_else(|| {
+                                    gpui::ImageSource::Custom(std::sync::Arc::new(|_, _| None))
+                                })
+                        })
+                        .on_link_click(|url, _, _, cx| {
+                            if url.starts_with("https://") || url.starts_with("http://") {
+                                cx.open_url(url);
+                            }
+                        }),
+                    )
+                    .into_any_element()
+            });
+        let description = (!item.description.trim().is_empty()
+            || (!ui.detail_loading && !ui.detail_error))
+            .then_some(description);
+        let gallery = self.render_paradox_gallery(item, cx);
+        let updated = item
+            .updated
+            .split_once('T')
+            .map_or(item.updated.as_str(), |(date, _)| date);
+        let metadata = [
+            (pick(lang, "Mod 版本", "Mod version"), item.version.as_str()),
+            (
+                pick(lang, "适用游戏版本", "Game version"),
+                item.required_version.as_str(),
+            ),
+            (pick(lang, "更新于", "Updated"), updated),
+        ];
+        let info = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(
+                metadata.iter().any(|(_, value)| !value.trim().is_empty()) || !item.tags.is_empty(),
+                |col| {
+                    col.child(
+                        card()
+                            .child(paradox_section(pick(lang, "Mod 信息", "Mod information")))
+                            .children(
+                                metadata
+                                    .into_iter()
+                                    .filter(|(_, value)| !value.trim().is_empty())
+                                    .map(|(label, value)| key_value(label, value.to_owned())),
+                            )
+                            .when(!item.tags.is_empty(), |group| {
+                                group.child(div().flex().flex_wrap().gap_2().children(
+                                    item.tags.iter().map(|tag| {
+                                        crate::ui::shared::badge(
+                                            tag.clone(),
+                                            crate::ui::shared::BadgeTone::Neutral,
+                                        )
+                                    }),
+                                ))
+                            }),
+                    )
+                },
+            )
+            .when(!item.dependencies.is_empty(), |col| {
+                col.child(
+                    card()
+                        .child(paradox_section(pick(lang, "依赖 Mod", "Dependencies")))
+                        .child(div().flex().flex_wrap().gap_2().children(
+                            item.dependencies.iter().enumerate().map(|(index, id)| {
+                                crate::ui::shared::mono_muted(id.clone())
+                                    .id(("paradox-dependency", index))
+                            }),
+                        )),
+                )
+            });
+        let wide = self.content_width >= 820.0 && !ui.detail_image_expanded;
+        let body = div().w_full().flex().gap_3();
+        let body = if wide {
+            body.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .children(gallery)
+                    .children(description),
+            )
+            .child(info.w(px(272.)).flex_shrink_0())
+        } else {
+            body.flex_col()
+                .children(gallery)
+                .child(info)
+                .children(description)
+        };
+        let retry_item = item.clone();
+        let detail = div()
             .id("paradox-detail")
             .flex_1()
             .min_h_0()
@@ -506,68 +761,28 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(div().text_xl().child(item.name.clone()))
-                    .child(item.author.clone())
-                    .child(format!("Paradox Mods · {}", item.id))
-                    .when(!item.version.is_empty(), |body| {
-                        body.child(format!(
-                            "{} {}",
-                            pick(lang, "Mod 版本", "Mod version"),
-                            item.version
+                    .child(header)
+                    .when(ui.detail_error, |col| {
+                        col.child(crate::ui::shared::error_state(
+                            pick(lang, "详情读取失败", "Details unavailable"),
+                            pick(
+                                lang,
+                                "可以重试，也可以继续查看目录中已有的信息。",
+                                "Retry or continue with the information from the catalog.",
+                            ),
+                            Some(
+                                kit_button("paradox-detail-retry", ButtonKind::Secondary)
+                                    .tab_stop(true)
+                                    .label(pick(lang, "重试", "Retry"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_paradox_detail(retry_item.clone(), cx)
+                                    }))
+                                    .into_any_element(),
+                            ),
                         ))
                     })
-                    .when(!item.required_version.is_empty(), |body| {
-                        body.child(format!(
-                            "{} {}",
-                            pick(lang, "适用游戏版本", "Game version"),
-                            item.required_version
-                        ))
-                    })
-                    .when(!item.updated.is_empty(), |body| {
-                        body.child(format!(
-                            "{} {}",
-                            pick(lang, "更新于", "Updated"),
-                            item.updated
-                        ))
-                    })
-                    .when(!item.tags.is_empty(), |body| {
-                        body.child(item.tags.join(" · "))
-                    })
-                    .when_some(ui.images.get(&item.cover), |body, path| {
-                        body.child(div().max_w(px(520.)).child(paradox_image(Some(path), 260.)))
-                    })
-                    .child(item.description.clone())
-                    .when(!item.dependencies.is_empty(), |body| {
-                        body.child(format!(
-                            "{} {}",
-                            pick(lang, "依赖 Mod", "Dependencies"),
-                            item.dependencies.join(", ")
-                        ))
-                    })
-                    .children(
-                        item.images
-                            .iter()
-                            .filter_map(|url| ui.images.get(url))
-                            .map(|path| paradox_image(Some(path), 260.)),
-                    ),
+                    .child(body),
             );
-        if ui.detail_loading {
-            detail = detail.child(pick(lang, "正在读取详情…", "Loading details…"));
-        }
-        if ui.detail_error {
-            let retry = item.clone();
-            detail = detail.child(
-                kit_button("paradox-detail-retry", ButtonKind::Secondary)
-                    .label(pick(
-                        lang,
-                        "详情读取失败，重试",
-                        "Details unavailable. Retry",
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_paradox_detail(retry.clone(), cx)
-                    })),
-            );
-        }
         self.page_shell(
             div()
                 .size_full()
@@ -580,6 +795,7 @@ impl AppView {
                     |actions, (set_id, key)| {
                         actions.child(
                             kit_button("paradox-detail-manage", ButtonKind::Secondary)
+                                .tab_stop(true)
                                 .label(pick(lang, "订阅与下载", "Subscriptions and downloads"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_paradox_controls(
@@ -592,11 +808,137 @@ impl AppView {
                         )
                     },
                 ))
-                .children(ui.detail_cache_ms.map(|stamp| cache_caption(stamp, lang)))
                 .child(detail)
                 .into_any_element(),
         )
     }
+    fn render_paradox_gallery(&self, item: &catalog::Item, cx: &mut Context<Self>) -> Option<Div> {
+        let ui = &self.workshop_ui.paradox;
+        let lang = self.lang;
+        let urls = paradox_gallery_urls(item);
+        let index = ui.detail_image.min(urls.len().saturating_sub(1));
+        let url = *urls.get(index)?;
+        let path = ui.images.get(url);
+        let expanded = ui.detail_image_expanded;
+        let failed = ui.failed_images.contains(url);
+        let stage = if let Some(path) = path {
+            let height = if expanded { 560.0 } else { 310.0 };
+            paradox_image(Some(path), height)
+        } else {
+            let message = if !self.settings.online_images_enabled {
+                pick(lang, "在线图片已关闭", "Online images are disabled")
+            } else if failed {
+                pick(lang, "图片加载失败", "Image failed to load")
+            } else {
+                pick(lang, "正在加载图片…", "Loading image…")
+            };
+            let retry_url = url.to_owned();
+            div()
+                .h(px(180.))
+                .rounded_md()
+                .bg(rgb(theme::SURFACE_HI()))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(muted(message))
+                .when(
+                    failed && self.settings.online_images_enabled,
+                    |placeholder| {
+                        placeholder.child(
+                            kit_button("paradox-image-retry", ButtonKind::Secondary)
+                                .tab_stop(true)
+                                .label(pick(lang, "重试图片", "Retry image"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let ui = &mut this.workshop_ui.paradox;
+                                    ui.failed_images.remove(&retry_url);
+                                    let epoch = ui.epoch;
+                                    this.load_paradox_images(epoch, vec![retry_url.clone()], cx);
+                                    cx.notify();
+                                })),
+                        )
+                    },
+                )
+                .into_any_element()
+        };
+        let count = urls.len();
+        Some(
+            card()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(paradox_section(pick(lang, "图集", "Gallery")))
+                        .when(path.is_some() || expanded, |row| {
+                            row.child(
+                                kit_button("paradox-image-zoom", ButtonKind::Ghost)
+                                    .tab_stop(true)
+                                    .label(if expanded {
+                                        pick(lang, "还原", "Reduce")
+                                    } else {
+                                        pick(lang, "放大", "Enlarge")
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let ui = &mut this.workshop_ui.paradox;
+                                        ui.detail_image_expanded = !ui.detail_image_expanded;
+                                        cx.notify();
+                                    })),
+                            )
+                        }),
+                )
+                .child(stage)
+                .when(count > 1, |section| {
+                    section.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                kit_button("paradox-image-previous", ButtonKind::Ghost)
+                                    .tab_stop(true)
+                                    .label(pick(lang, "上一张", "Previous image"))
+                                    .disabled(index == 0)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.workshop_ui.paradox.detail_image =
+                                            index.saturating_sub(1);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(muted(format!("{} / {count}", index + 1)))
+                            .child(
+                                kit_button("paradox-image-next", ButtonKind::Ghost)
+                                    .tab_stop(true)
+                                    .label(pick(lang, "下一张", "Next image"))
+                                    .disabled(index + 1 == count)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.workshop_ui.paradox.detail_image =
+                                            (index + 1).min(count - 1);
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                }),
+        )
+    }
+}
+
+#[track_caller]
+fn paradox_section(title: &'static str) -> impl IntoElement {
+    styled_text(title, TextKind::H3, theme::TEXT(), true)
+}
+
+fn paradox_gallery_urls(item: &catalog::Item) -> Vec<&str> {
+    let mut seen = HashSet::new();
+    std::iter::once(&item.cover)
+        .chain(&item.images)
+        .map(String::as_str)
+        .filter(|url| !url.is_empty() && seen.insert(*url))
+        .collect()
 }
 
 fn paradox_image(path: Option<&PathBuf>, height: f32) -> AnyElement {
