@@ -31,14 +31,16 @@
 | HOME-02 | 首页启动区移除更多菜单 | `page_home`, `home_action_layout` | PASS | 2026-12-23，宽窗点击旧按钮位置无菜单，缩到最小窗口仍居中。100% 与 200% 文字缩放布局测试通过。截图见 `evidence/screenshots/home-verified/`。 |
 | LAUNCH-01 | 构建启动计划、官方/用户参数与失败提示 | `launch::build_plan`, `launch::launch` | PARTIAL | `tests/games_playsets.rs` 验证计划与无害 helper 进程；真实游戏 exe 未启动。 |
 | LAUNCH-02 | 继续存档、启动前对齐活动播放集、替代 exe 与参数编辑 | `launch_active_with`, `launch::checked::run` | PARTIAL | 隔离目录和替代进程实测首页、游戏库跨游戏启动 CK3，补建 4 份注册文件后 17 项顺序一致。模拟缺两项，取消保留原配置，确认仅写 15 项，播放集仍启用 17 项。games_playsets 24 项通过，覆盖继续参数、全禁用及 Victoria 3 启动失败恢复。CK3 实机结果见 LAUNCH-03。继续按钮和参数编辑界面未测。 |
-| LAUNCH-03 | 真实游戏进程交接与游戏内验证 | `launch::launch` | PARTIAL | 2026-12-23 修复版首页启动 CK3 1.21.2，播放集 1.21 的 17 项全部在游戏 debug.log 中标记 Enabled，Mounted Data 顺序逐项匹配（本地 4、工坊 13）。5 项有 supported_version 格式警告。未验证存档内效果及其他游戏。 |
+| LAUNCH-03 | 真实游戏进程交接与游戏内验证 | `launch::launch` | PARTIAL | 2026-12-23 修复版首页启动 CK3 1.21.2，播放集 1.21 的 17 项全部在游戏 debug.log 中标记 Enabled，Mounted Data 顺序逐项匹配（本地 4、工坊 13）。5 项有 supported_version 格式警告。另用本轮生成的隔离配置启动 CK3 和 Victoria 3，均按顺序挂载 2/2。EU5 日志识别 2 项，未确认全部挂载。HOI4 和群星已启动，日志未逐项证明加载，原加载文件已恢复。未验存档效果及其余游戏进程。 |
 | PS-01 | 播放集创建、重命名、删除与复制 | `PlaySetService::{create,rename,delete,duplicate}` | PASS | `tests/games_playsets.rs`、`tests/ui_three_pages.rs`；删除活动集有确认与唯一活动集保护。 |
 | PS-02 | 激活播放集并写 v0、v1、v1.1、CS2、EU5 加载文件 | `activate`, `games::loadfile::apply_playset` | PASS | 真实副本 6/6 读写重开；`evidence/qa/real-copy-write.json`；`tests/ui_three_pages.rs`；sentinel 保留。 |
 | PS-03 | 添加/移除 Mod、启停、批量启停、搜索与多选 | `PlaySetService`, `page_playsets`（启停/排序）, `page_mod_library`（仅加入目标集） | PASS | 三页 P0 修复后批量条、勾选、搜索、键盘焦点均已接；`tests/ui_three_pages.rs` 7/7；截图 `after-playsets.png`、`after-modlibrary*.png`。方案 B 将启停收口到播放集，Mod 库加入目标集见 MOD-03。 |
 | PS-04 | 手动上下移、指定序号与自动排序 | `reorder`, `move_mod`, `move_mod_to`, `auto_sort` | PARTIAL | 服务层与 UI 自动排序、上下移可用；指定序号和自动排序预览/撤销未完整实现。 |
 | PS-05 | 导入与导出播放集 | `export`, `import` | PASS | `tests/games_playsets.rs`、`tests/ui_three_pages.rs`；本地 Mod 排除统计已修。 |
-| PS-06 | 缺路径与非 ASCII 标注、路径修复不搬内容 | `mods::repair`, `apply_single_repair_to_descriptor` | PARTIAL | 核心修复与测试通过；正式 UI 按钮和对话框未完整接入。 |
+| PS-06 | 缺路径与非 ASCII 标注、路径修复不搬内容 | `mods::repair`, `apply_single_repair_to_descriptor` | PARTIAL | 换盘后重新扫描已登记的 Steam 库，按游戏和工坊 ID 匹配唯一目录。启动时校验并备份旧注册文件，取消缺失提示时保留原路径。群星实测切换至 Initial playset 正确显示缺失 4 项。未验证手动修复对话框及非 ASCII 全流程。 |
 | PS-07 | 保存冲突、坏 JSON、替换失败保留原文件与备份 | `atomic_write`, `games::loadfile` | PASS | `tests/games_playsets.rs`；`fs_util::replace_file_windows` 修复 1175 偶发失败并连续复测。 |
+| PS-08 | 多游戏切换、改名与跨游戏写入保护 | `tests/games_playsets.rs` | PASS | 十款完整支持游戏分别用模拟数据检查切换、重开与拒绝跨游戏写入。EU5 真实副本切换后只有一个激活节点。CS2 无有效活动 ID 时不再默认首项。本地记录见 `evidence/qa/playsets-20261223.md`。 |
+| PS-09 | EU5 与都市：天际线 II 原生播放集首次导入 | `src/playsets/native.rs` | PASS | 独立数据根从游戏库进入播放集。EU5 显示原活动集 2/2，都市 II 两组分别为 47/53 和 0/0，无激活标记。测试覆盖只读导入、保留禁用项和重复打开不覆盖本地改名。未验证云端同步。 |
 | MOD-01 | 本地 Mod 合并扫描、来源、版本、封面与警告 | `mods::scan_mods` | PASS | 真实数据 7 游戏扫描；`evidence/qa/real-data-probe.md`；`after-modlibrary.png` 显示真实缩略图与详情。 |
 | MOD-02 | 打开本地目录、Steam 页面、工坊详情与安装状态 | `page_mod_library`, `workshop` | PARTIAL | 目录、工坊详情与浏览器入口已接。HOI4 隔离缓存图片在列表和详情一致，缺图回退来源图标。一代在线预览未取得，真实 Steam 下载状态未验证。 |
 | MOD-FILTER-UI | Mod 库来源分段筛选与游戏库样式统一 | `shared_page::segmented_choice` | PARTIAL | 一代 85 项，工坊筛选、表头与大小单位、选中与悬停、说明换行、窄窗收起保持选中通过。Windows 150%，应用缩放 100% / 125%。HOI4 列表 ↑↓ 通过。分段键盘切换、其他系统 DPI 未测，超长名自适应行高未实现。见 evidence/qa/modlib-inventory.md。 |

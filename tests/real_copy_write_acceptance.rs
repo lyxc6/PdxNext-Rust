@@ -745,7 +745,26 @@ fn real_copy_write_readback_and_launch_only_refusal() {
     let mut result_rows = Vec::new();
     let mut failures = Vec::new();
     let mut formats = BTreeSet::new();
-    let mut launch_only_rejected = None;
+    // Cities 1 now supports native playsets. Keep a genuine launch-only
+    // negative control even when Prison Architect is not installed.
+    let mut control = discovered.first().expect("installed game").clone();
+    control.exe_path = temp.path.join("control.exe");
+    control.app_id = None;
+    control.format_version = "0".into();
+    control.id = "prison_architect_pc_console".into();
+    control.raw_game_id = control.id.clone();
+    control.display_name = "Prison Architect (isolated control)".into();
+    control.support = games::known_support(&control.id);
+    control.capabilities = pdxnext_rust::contracts::Capabilities::for_game(&control.id, control.support);
+    control.user_data_dir = temp.path.join("control-source");
+    control.mod_path = control.user_data_dir.join("mod");
+    control.dlc_path = control.user_data_dir.join("dlc");
+    control.launcher_settings_path = control.user_data_dir.join("launcher-settings.json");
+    let refusal = test_launch_only(&control, &temp);
+    assert_eq!(refusal["ok"], true, "{refusal}");
+    assert_eq!(refusal["rejectionKind"], "Unsupported");
+    assert_eq!(refusal["sentinelPreserved"], true);
+    let mut launch_only_rejected = refusal.get("writeRejected").and_then(Value::as_bool);
 
     for required in REQUIRED_GAMES {
         let Some(real) = discovered
@@ -813,6 +832,7 @@ fn real_copy_write_readback_and_launch_only_refusal() {
         "mode": "real-copy-write-readback",
         "capturedUtc": iso_now(),
         "sourcePolicy": "Original game/user files are read-only; all writes target isolated temporary copies.",
+        "launchOnlyControl": refusal,
         "requiredGames": REQUIRED_GAMES,
         "discoveredGameIds": discovered.iter().map(|game| game.id.clone()).collect::<Vec<_>>(),
         "tempRoot": temp_path,
@@ -840,5 +860,150 @@ fn real_copy_write_readback_and_launch_only_refusal() {
         failures.is_empty(),
         "real-copy acceptance failed: {}",
         failures.join(" | ")
+    );
+}
+
+#[test]
+#[ignore = "read-only local official library inventory and isolated EU5 switching"]
+fn installed_playset_inventory() {
+    use pdxnext_rust::store::official::OfficialDb;
+    let temp = TempRoot::new().unwrap();
+    for game in games::discover_games().unwrap() {
+        if !game.capabilities.playsets || game.id == "cities_skylines" {
+            continue;
+        }
+        let rows = mods::scan_mods(&game, &[]).unwrap();
+        let db = OfficialDb::for_game_data_dir(&game.user_data_dir);
+        if db.path().is_file() {
+            let snapshot = db.snapshot(&game.id).unwrap();
+            let ids = pdxnext_rust::playsets::resolve_official_mod_ids(&snapshot, &rows);
+            for (index, set) in snapshot.playsets.iter().enumerate() {
+                let enabled = set.mods.iter().filter(|m| m.enabled).count();
+                let missing = set
+                    .mods
+                    .iter()
+                    .filter(|m| m.enabled && !ids.contains_key(&m.mod_id))
+                    .count();
+                let absent = set.mods.iter().filter(|m| m.enabled)
+                    .filter_map(|m| ids.get(&m.mod_id))
+                    .filter_map(|id| rows.iter().find(|r| &r.id == id))
+                    .filter(|r| mods::content_missing(r))
+                    .count();
+                println!(
+                    "{} #{} enabled={enabled} unresolved={missing} absent={absent}",
+                    game.id,
+                    index + 1
+                );
+            }
+        }
+        if game.id != "eu5" {
+            continue;
+        }
+        let source = loadfile::load_file_path(&game);
+        let original = fs::read(&source).unwrap();
+        let mut copy = game.clone();
+        copy.user_data_dir = temp.path.join("eu5");
+        fs::create_dir_all(&copy.user_data_dir).unwrap();
+        let path = loadfile::load_file_path(&copy);
+        fs::write(&path, &original).unwrap();
+        let service = PlaySetService::new(temp.path.join("data"));
+        assert_eq!(game.app_id, Some(3450310));
+        println!(
+            "eu5 library={} enabled={}",
+            rows.len(),
+            rows.iter().filter(|m| m.enabled).count()
+        );
+        for name in ["QA A", "QA B"] {
+            let set = service.create("eu5", name).unwrap();
+            if let Some(row) = rows.first() {
+                service.add_mod(&set.id, &row.id).unwrap();
+            }
+            service.activate(&set.id, &copy, &rows).unwrap();
+            let raw = loadfile::read_load_file(&path).unwrap().raw;
+            let active: Vec<_> = raw["playsets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| s["isActive"] == true)
+                .collect();
+            assert_eq!(active.len(), 1);
+            assert_eq!(active[0]["id"], set.id);
+            assert_eq!(
+                active[0]["orderedListMods"].as_array().unwrap().len(),
+                rows.len().min(1)
+            );
+        }
+        assert_eq!(fs::read(source).unwrap(), original);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an installed Stellaris Workshop item, runs only a local helper"]
+fn moved_library_recovers_only_the_selected_registered_item() {
+    use pdxnext_rust::{launch::checked, store::Store};
+    let temp = TempRoot::new().unwrap();
+    let mut game = games::probe_game("stellaris").unwrap().unwrap();
+    let entry = mods::scan_mods(&game, &[])
+        .unwrap()
+        .into_iter()
+        .find(|r| {
+            r.path
+                .as_ref()
+                .is_some_and(|p| p.join("descriptor.mod").is_file())
+                && r.workshop_id
+                    .as_ref()
+                    .is_some_and(|id| r.id == format!("mod/ugc_{id}.mod"))
+        })
+        .unwrap();
+    let id = entry.workshop_id.unwrap();
+    let root = temp.path.join("data");
+    game.user_data_dir = temp.path.join("user");
+    game.mod_path = game.user_data_dir.join("mod");
+    game.exe_path = PathBuf::from(env::var_os("COMSPEC").unwrap());
+    game.exe_args.clear();
+    fs::create_dir_all(&game.mod_path).unwrap();
+    let old = temp
+        .path
+        .join("old/steamapps/workshop/content/281990")
+        .join(&id);
+    let descriptor = game.user_data_dir.join(&entry.id);
+    let source = format!(
+        "name=\"Moved\"\r\nremote_file_id=\"{id}\"\r\npath=\"{}\"\r\n",
+        old.to_string_lossy().replace('\\', "/")
+    );
+    fs::write(&descriptor, &source).unwrap();
+    let service = PlaySetService::from_store(&root, Store::open(&root).unwrap());
+    let set = service.create("stellaris", "Moved").unwrap();
+    service.add_mod(&set.id, &entry.id).unwrap();
+    service.add_mod(&set.id, "mod/missing.mod").unwrap();
+    let rows = mods::scan_mods(&game, &[]).unwrap();
+    let moved = rows.iter().find(|r| r.id == entry.id).unwrap();
+    assert_eq!(moved.path, entry.path);
+    assert!(!mods::content_missing(moved));
+    service.activate(&set.id, &game, &rows).unwrap();
+    let args = vec!["/C".into(), "exit".into(), "0".into()];
+    let checked::ResultState::Review(review) =
+        checked::run(&game, &service, &args, false, None).unwrap()
+    else {
+        panic!("expected missing-mod review")
+    };
+    assert_eq!(review.available, vec![entry.id]);
+    assert_eq!(fs::read_to_string(&descriptor).unwrap(), source);
+    assert!(matches!(
+        checked::run(&game, &service, &args, false, Some(&review)).unwrap(),
+        checked::ResultState::Started(..)
+    ));
+    let updated = fs::read_to_string(&descriptor).unwrap();
+    assert_eq!(
+        updated,
+        source.replace(
+            &old.to_string_lossy().replace('\\', "/"),
+            &entry.path.unwrap().to_string_lossy().replace('\\', "/")
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(descriptor.with_extension("mod.bak")).unwrap(),
+        source
     );
 }

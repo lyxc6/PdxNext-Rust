@@ -417,7 +417,7 @@ impl AppView {
                     tags,
                     deps,
                     cover,
-                    entry.is_none(),
+                    entry.is_none_or(crate::mods::content_missing),
                 )
             };
 
@@ -503,6 +503,9 @@ impl AppView {
                         BadgeTone::Neutral
                     },
                 ));
+            if missing {
+                badges_row = badges_row.child(badge(pick(lang, "缺失", "Missing"), BadgeTone::Gold));
+            }
             if total > 0 {
                 badges_row = badges_row.child(badge(
                     format!("#{:02} / {}", pos + 1, total),

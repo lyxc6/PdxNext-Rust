@@ -887,7 +887,7 @@ impl AppView {
                         let source = entry_ref
                             .map(|entry| source_label_for(entry.source, &entry.id, lang))
                             .unwrap_or(pick(lang, "缺失", "Missing"));
-                        let missing = entry_ref.is_none();
+                        let missing = entry_ref.is_none_or(crate::mods::content_missing);
                         let source_tone = if missing {
                             BadgeTone::Gold
                         } else if entry_ref.is_some_and(|entry| {
@@ -912,6 +912,8 @@ impl AppView {
                             pick(lang, "不写入", "Skipped")
                         } else if required {
                             pick(lang, "必需前置", "Required")
+                        } else if missing {
+                            pick(lang, "缺失", "Missing")
                         } else if row_enabled {
                             pick(lang, "已启用", "Enabled")
                         } else {

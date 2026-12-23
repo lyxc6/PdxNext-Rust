@@ -430,11 +430,19 @@ pub fn apply_playset(
     Ok(apply_playset_with_report(game, playset, mods)?.preview)
 }
 
+fn validate_playset_game(game: &GameInstallation, playset: &PlaySet) -> AppResult<()> {
+    if !game.id.eq_ignore_ascii_case(&playset.game_id) {
+        return Err(AppError::new(ErrorKind::InvalidData, "播放集不属于当前游戏"));
+    }
+    Ok(())
+}
+
 pub fn apply_playset_with_report(
     game: &GameInstallation,
     playset: &PlaySet,
     mods: &[ModEntry],
 ) -> AppResult<LoadFileWriteReport> {
+    validate_playset_game(game, playset)?;
     if crate::mods::cities1::is_cities1(game) {
         return crate::mods::cities1::apply_playset_report(
             game,
@@ -698,6 +706,12 @@ fn apply_eu5_playsets(
         ordered_mods
             .push(json!({ "path": normalize_eu5_path(&effective), "isEnabled": play_mod.enabled }));
     }
+    if !skipped.is_empty() {
+        return Err(AppError::new(
+            ErrorKind::NotFound,
+            format!("EU5 播放集有 {} 项无法定位，已保留原配置", skipped.len()),
+        ));
+    }
     // Same-name playsets are distinct nodes: match our id first and only
     // adopt a legacy node (one without an id) by name. This keeps an official
     // node that happens to share the name from being overwritten.
@@ -731,6 +745,7 @@ fn apply_eu5_playsets(
     let node_obj = node
         .as_object_mut()
         .ok_or_else(|| invalid(&path, "播放集节点格式错误"))?;
+    node_obj.insert("id".to_string(), json!(playset.id));
     node_obj.insert("name".to_string(), json!(playset.name));
     node_obj.insert("isActive".to_string(), json!(playset.active));
     node_obj
@@ -769,6 +784,13 @@ fn apply_eu5_playsets(
         }
     } else {
         return Err(invalid(&path, "DLC 必须是数组"));
+    }
+    if playset.active {
+        for other in array.iter_mut() {
+            if let Some(active) = other.get_mut("isActive") {
+                *active = json!(false);
+            }
+        }
     }
     let replaced_index = array
         .iter()
@@ -830,6 +852,15 @@ fn apply_cs2_playset_config(
     let mut skipped = Vec::new();
     let mut cs2_mods = Vec::new();
     for play_mod in ordered {
+        // Native subscriptions remain in the playset even while not downloaded.
+        if let Some(id) = play_mod.mod_id.strip_prefix("pdx:").filter(|id| {
+            !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+        }) {
+            cs2_mods.push(json!({
+                "source": "pdx_mods", "sourceId": id, "isEnabled": play_mod.enabled
+            }));
+            continue;
+        }
         let Some(entry) = by_id.get(play_mod.mod_id.as_str()) else {
             skipped.push(play_mod.mod_id.clone());
             warnings.push(format!(
@@ -944,7 +975,7 @@ fn apply_cs2_playset_config(
     })
 }
 
-fn looks_like_uuid(value: &str) -> bool {
+pub(crate) fn looks_like_uuid(value: &str) -> bool {
     let parts: Vec<&str> = value.split('-').collect();
     parts.len() == 5
         && [8, 4, 4, 4, 12]
@@ -1091,6 +1122,7 @@ pub fn apply_playset_verified(
     mods: &[ModEntry],
 ) -> AppResult<LoadFileWriteReport> {
     if crate::mods::cities1::is_cities1(game) {
+        validate_playset_game(game, playset)?;
         return crate::mods::cities1::apply_playset_verified(
             game,
             playset,

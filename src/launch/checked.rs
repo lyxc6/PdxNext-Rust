@@ -87,6 +87,7 @@ fn check_entry(
     entry: &mut ModEntry,
     kind: LoadFileKind,
     libraries: &[std::path::PathBuf],
+    repairs: &mut Vec<(std::path::PathBuf, String, Vec<u8>)>,
 ) -> Result<(), String> {
     let dir = entry.path.as_deref().is_some_and(Path::is_dir);
     let archive = entry.archive_path.as_deref().is_some_and(Path::is_file);
@@ -99,8 +100,10 @@ fn check_entry(
             entry.unregistered = false;
         }
         let file = mods::descriptor_path_for(game, entry).ok_or("缺少注册文件")?;
-        let source = fs_util::read_text(&file).map_err(|e| e.to_string())?;
-        let parsed = mods::descriptor::parse(&source)?;
+        let bytes = fs::read(&file).map_err(|e| e.to_string())?;
+        let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+        let source = text.trim_start_matches('\u{feff}');
+        let parsed = mods::descriptor::parse(source)?;
         let valid = parsed
             .path
             .as_deref()
@@ -110,7 +113,34 @@ fn check_entry(
                 .as_deref()
                 .is_some_and(|p| fs_util::resolve_relative(&game.user_data_dir, p).is_file());
         if !valid {
-            return Err("注册文件中的路径无效".into());
+            let invalid = || "注册文件中的路径无效".to_string();
+            let old = parsed.path.as_deref().ok_or_else(invalid)?;
+            let id = entry.workshop_id.as_deref().ok_or_else(invalid)?;
+            let new = mods::repair::moved_workshop_dir(game, entry, Path::new(old), libraries)
+                .ok_or_else(invalid)?;
+            if entry.id != format!("mod/ugc_{id}.mod")
+                || parsed.remote_file_id.as_deref() != Some(id)
+                || parsed.archive.is_some()
+                || entry.path.as_ref() != Some(&new)
+                || text.matches(old).count() != 1
+                || file.is_symlink()
+            {
+                return Err(invalid());
+            }
+            let path = new.to_str().ok_or_else(invalid)?.replace('\\', "/");
+            let updated = text.replacen(old, &path, 1);
+            if mods::descriptor::parse(updated.trim_start_matches('\u{feff}'))?
+                .path
+                .as_deref()
+                != Some(path.as_str())
+            {
+                return Err(invalid());
+            }
+            repairs.push((
+                file,
+                fs_util::revision_of_bytes(Some(&bytes)),
+                updated.into_bytes(),
+            ));
         }
     }
     Ok(())
@@ -175,14 +205,15 @@ pub fn run(
         available: vec![],
         missing: vec![],
     };
-    let libraries = if kind == LoadFileKind::DlcLoadV0 && rows.iter().any(|r| r.unregistered) {
+    let mut repairs = Vec::new();
+    let libraries = if kind == LoadFileKind::DlcLoadV0 {
         games::steam_libraries()
     } else {
         vec![]
     };
     for item in selected.mods.iter_mut().filter(|m| m.enabled) {
         let error = match rows.iter_mut().find(|r| r.id == item.mod_id) {
-            Some(row) => check_entry(game, row, kind, &libraries)
+            Some(row) => check_entry(game, row, kind, &libraries, &mut repairs)
                 .err()
                 .map(|e| format!("{} · {e}", row.name)),
             None => Some(format!("{} · 未找到 MOD", item.mod_id)),
@@ -213,6 +244,10 @@ pub fn run(
     };
     if !skipped.is_empty() || raw[key].as_array().map(Vec::len) != Some(review.available.len()) {
         return Err(conflict("可加载的 MOD 已变化，请重新检查"));
+    }
+    // A cancelled missing-mod review must not change existing descriptors.
+    for (file, revision, updated) in repairs {
+        fs_util::atomic_write(&file, &updated, Some(&revision), true)?;
     }
     let content = serde_json::to_vec(&raw).map_err(|e| conflict(&e.to_string()))?;
     let backup = session::prepare(game, service.data_root(), session::ApplyMode::Manual)?;

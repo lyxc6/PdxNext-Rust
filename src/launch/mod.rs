@@ -149,26 +149,14 @@ pub fn prepare_plan_aligned(
             .push("content_management=launch_only".to_string());
         return Ok(plan);
     }
-    match service.get_active_for_game(&game.id) {
-        Ok(Some(_playset)) => match service.sync_active(game, mods) {
-            Ok(preview) => {
-                plan.preflight.push("active_playset=aligned".to_string());
-                plan.preflight
-                    .push(format!("load_file={}", preview.path.display()));
-            }
-            Err(error) => {
-                plan.warnings
-                    .push(format!("启动前加载文件对齐失败，继续使用现有配置: {error}"));
-            }
-        },
-        Ok(None) => {
-            plan.warnings
-                .push("当前游戏没有激活的播放集，沿用游戏现有加载文件".to_string());
-        }
-        Err(error) => {
-            plan.warnings
-                .push(format!("读取激活播放集失败，沿用现有配置: {error}"));
-        }
+    if service.get_active_for_game(&game.id)?.is_some() {
+        let preview = service.sync_active(game, mods)?;
+        plan.preflight.push("active_playset=aligned".to_string());
+        plan.preflight
+            .push(format!("load_file={}", preview.path.display()));
+    } else {
+        plan.warnings
+            .push("当前游戏没有激活的播放集，沿用游戏现有加载文件".to_string());
     }
     Ok(plan)
 }
@@ -316,10 +304,7 @@ pub fn launch_with_session(
     // Finish earlier sessions whose game already exited (app restart or a
     // crashed launch) before writing a new configuration for this launch.
     let _ = session::recover_all(repo, session::process_alive);
-    let previous = match session::pending(repo, &game.id) {
-        Ok(previous) => previous,
-        Err(_) => None,
-    };
+    let previous = session::pending(repo, &game.id)?;
     let previous_still_running = previous.as_ref().is_some_and(|previous| {
         previous.state == session::SessionState::Running
             && previous.pid.is_some_and(session::process_alive)
@@ -329,51 +314,27 @@ pub fn launch_with_session(
         plan.preflight
             .push("content_management=launch_only".to_string());
     } else if previous_still_running {
-        plan.warnings.push(
-            "上一个游戏进程仍在运行，跳过启动前配置对齐，避免覆盖正在加载的配置".to_string(),
-        );
-    } else {
-        match service.get_active_for_game(&game.id) {
-            Ok(Some(_)) => {
-                let pending = session::prepare(game, data_root, mode)?;
-                match service.sync_active(game, mods) {
-                    Ok(preview) => {
-                        let expected = preview
-                            .revision
-                            .clone()
-                            .or_else(|| fs_util::file_revision(&preview.path).ok())
-                            .unwrap_or_default();
-                        match session::confirm(repo, pending, &expected) {
-                            Ok(launch_session) => {
-                                plan.preflight.push("active_playset=aligned".to_string());
-                                plan.preflight
-                                    .push(format!("load_file={}", preview.path.display()));
-                                recorded = Some(launch_session);
-                            }
-                            Err(error) => {
-                                plan.warnings.push(format!(
-                                    "启动会话记录失败，继续使用现有配置: {error}"
-                                ));
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        session::discard(pending);
-                        plan.warnings.push(format!(
-                            "启动前加载文件对齐失败，继续使用现有配置: {error}"
-                        ));
-                    }
-                }
-            }
-            Ok(None) => {
-                plan.warnings
-                    .push("当前游戏没有激活的播放集，沿用游戏现有加载文件".to_string());
-            }
+        return Err(AppError::new(ErrorKind::Conflict, "游戏正在运行，请先退出游戏"));
+    } else if service.get_active_for_game(&game.id)?.is_some() {
+        let pending = session::prepare(game, data_root, mode)?;
+        let preview = match service.sync_active(game, mods) {
+            Ok(preview) => preview,
             Err(error) => {
-                plan.warnings
-                    .push(format!("读取激活播放集失败，沿用现有配置: {error}"));
+                session::discard(pending);
+                return Err(error);
             }
-        }
+        };
+        let expected = match preview.revision {
+            Some(revision) => revision,
+            None => fs_util::file_revision(&preview.path)?,
+        };
+        recorded = Some(session::confirm(repo, pending, &expected)?);
+        plan.preflight.push("active_playset=aligned".to_string());
+        plan.preflight
+            .push(format!("load_file={}", preview.path.display()));
+    } else {
+        plan.warnings
+            .push("当前游戏没有激活的播放集，沿用游戏现有加载文件".to_string());
     }
 
     match launch(&plan) {

@@ -502,7 +502,7 @@ fn detect_by_signature(install_root: &Path) -> Option<GameInstallation> {
         format_version: "2".to_string(),
         support,
         capabilities: Capabilities::for_game("eu5", support),
-        app_id: None,
+        app_id: known_steam_app_id("eu5"),
         theme_file: None,
         dlc_path: clean_path(&install_root.join("game").join("dlc")),
         mod_path: clean_path(&user_data_dir.join("mod")),
@@ -842,9 +842,25 @@ fn discover_from_root(
     detect_by_signature(install_root)
 }
 
+// A moved Steam game can leave launcher-settings.json in the old library.
+fn remember_installation(found: &mut Vec<GameInstallation>, game: GameInstallation) {
+    if let Some(old) = found
+        .iter_mut()
+        .find(|old| old.id.eq_ignore_ascii_case(&game.id))
+    {
+        if (old.missing && !game.missing)
+            || (!game.missing && old.app_id.is_none() && game.app_id.is_some())
+        {
+            *old = game;
+        }
+    } else {
+        found.push(game);
+    }
+}
+
 pub fn discover_games() -> AppResult<Vec<GameInstallation>> {
     let mut found = Vec::new();
-    let mut seen_game_ids = HashSet::new();
+
 
     for library in steam_libraries() {
         let common = library.join("steamapps").join("common");
@@ -860,37 +876,35 @@ pub fn discover_games() -> AppResult<Vec<GameInstallation>> {
             let dir_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             let app_id = manifests.get(&dir_name).copied();
             if let Some(game) = discover_from_root(&install_root, app_id, "steam") {
-                if seen_game_ids.insert(game.id.to_ascii_lowercase()) {
-                    found.push(game);
-                }
+                remember_installation(&mut found, game);
             }
         }
     }
 
     for root in paradox_launcher_libraries() {
         if let Some(game) = discover_from_root(&root, None, "pdx_standalone") {
-            if seen_game_ids.insert(game.id.to_ascii_lowercase()) {
-                found.push(game);
-            }
+            remember_installation(&mut found, game);
         }
         for entry in read_dir_sorted(&root) {
             if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
                 continue;
             }
             if let Some(game) = discover_from_root(&entry.path(), None, "pdx_standalone") {
-                if seen_game_ids.insert(game.id.to_ascii_lowercase()) {
-                    found.push(game);
-                }
+                remember_installation(&mut found, game);
             }
         }
     }
 
     if let Some(cities1) = cities1_support::discover() {
-        if seen_game_ids.insert(cities1.id.to_ascii_lowercase()) {
-            found.push(cities1);
-        }
+        remember_installation(&mut found, cities1);
     }
 
+    // Only infer the workshop ID after preferring a manifest-backed install.
+    for game in &mut found {
+        if game.discovery_source == "steam" && game.app_id.is_none() {
+            game.app_id = known_steam_app_id(&game.id);
+        }
+    }
     found.sort_by(|left, right| {
         left.id
             .to_ascii_lowercase()

@@ -1242,3 +1242,186 @@ fn checked_launch_rescans_victoria_and_restores_on_spawn_failure() {
     let loaded = loadfile::read_load_file(&file).unwrap();
     assert_eq!(loaded.enabled_mods, [game.mod_path.join("a").to_string_lossy()]);
 }
+
+#[test]
+fn supported_games_switch_and_reopen_without_cross_game_writes() {
+    for (id, version) in [
+        ("ck3", "0"),
+        ("hoi4", "0"),
+        ("eu4", "0"),
+        ("stellaris", "0"),
+        ("imperator_rome", "0"),
+        ("victoria3", "1.1"),
+        ("millenia", "1"),
+        ("aow4", "1.1"),
+        ("eu5", "2"),
+        ("cities_skylines_2", "1"),
+    ] {
+        let temp = TempDir::new(id);
+        let game = fixture_game(temp.path(), id, version, Path::new("unused.exe"));
+        let data = temp.path().join("data");
+        let service = PlaySetService::new(&data);
+        let path = loadfile::load_file_path(&game);
+        let a = service.create(id, "A").unwrap();
+        let b = service.create(id, "B").unwrap();
+        let archive = temp.path().join("test.zip");
+        write(&archive, b"PK");
+        let mut entry = fixture_mod("mod/a.mod", "A", None, Some(&archive));
+        entry.game_id = id.into();
+        entry.workshop_id = Some("123".into());
+        let rows = [entry];
+        service.add_mod(&a.id, "mod/a.mod").unwrap();
+        if id == "eu5" {
+            write(&path, br#"{"playsets":[{"name":"A","isActive":true,"custom":17},{"name":"B","id":"official","isActive":false}]}"#);
+        }
+        service.activate(&a.id, &game, &rows).unwrap();
+        service.rename(&a.id, "Renamed").unwrap();
+        service.activate(&b.id, &game, &rows).unwrap();
+        let before = fs::read(&path).unwrap();
+        let mut foreign = a.clone();
+        foreign.game_id = "other".into();
+        assert!(loadfile::apply_playset_verified(&game, &foreign, &rows).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let reopened = PlaySetService::new(&data);
+        assert_eq!(reopened.get_active_for_game(id).unwrap().unwrap().id, b.id);
+        reopened.activate(&a.id, &game, &rows).unwrap();
+        let raw = loadfile::read_load_file(&path).unwrap().raw;
+        match id {
+            "eu5" => {
+                let sets = raw["playsets"].as_array().unwrap();
+                assert_eq!(sets.len(), 3);
+                assert_eq!(sets.iter().filter(|s| s["isActive"] == true).count(), 1);
+                assert_eq!(sets[0]["id"], a.id);
+                assert_eq!(sets[0]["custom"], 17);
+                assert_eq!(sets[0]["name"], "Renamed");
+                assert_eq!(sets[0]["orderedListMods"][0]["isEnabled"], true);
+                assert_eq!(sets[1]["id"], "official");
+            }
+            "cities_skylines_2" => {
+                assert_eq!(raw["activePlaysetId"], a.id);
+                assert_eq!(raw["playsets"][0]["mods"][0]["sourceId"], "123");
+            }
+            _ if version == "0" => assert_eq!(raw["enabled_mods"], json!(["mod/a.mod"])),
+            _ => assert_eq!(
+                raw["enabledMods"][0]["path"],
+                archive.to_string_lossy().as_ref()
+            ),
+        }
+    }
+}
+
+#[test]
+fn broken_active_config_blocks_launch_before_spawning() {
+    let temp = TempDir::new("invalid-active");
+    let exe = temp.path().join("invalid.exe");
+    write(&exe, b"not an executable");
+    let game = fixture_game(temp.path(), "eu5", "2", &exe);
+    let data = temp.path().join("data");
+    let store = pdxnext_rust::store::Store::open(&data).unwrap();
+    let service = PlaySetService::from_store(data, store);
+    let set = service.create("eu5", "A").unwrap();
+    service.activate(&set.id, &game, &[]).unwrap();
+    let path = loadfile::load_file_path(&game);
+    write(&path, b"{broken");
+    let expected = loadfile::read_load_file(&path).unwrap_err();
+    let error = launch::prepare_plan_aligned(&game, &service, &[], &[], false).unwrap_err();
+    assert_eq!(error.kind, expected.kind);
+    let error = launch::align_and_launch(&game, &service, &[], &[], false).unwrap_err();
+    assert_eq!(error.kind, expected.kind);
+    assert_eq!(fs::read(path).unwrap(), b"{broken");
+}
+
+#[test]
+fn registered_but_missing_content_is_not_ready() {
+    let temp = TempDir::new("missing-directory");
+    let game = fixture_game(temp.path(), "stellaris", "0", Path::new("unused.exe"));
+    write(game.mod_path.join("a.mod"), "name=\"A\"\npath=\"mod/a\"\n");
+    let service = PlaySetService::new(temp.path().join("data"));
+    let set = service.create("stellaris", "A").unwrap();
+    service.add_mod(&set.id, "mod/a.mod").unwrap();
+    let set = service.get(&set.id).unwrap();
+    let missing_count = || {
+        let rows = mods::scan_mods(&game, &[]).unwrap();
+        pdxnext_rust::playsets::diff_playset(&rows, &set, &Default::default()).missing
+    };
+    assert_eq!(missing_count(), 1);
+    write(game.mod_path.join("a/common/content.txt"), b"fixture");
+    assert_eq!(missing_count(), 0);
+}
+
+#[test]
+fn signature_only_eu5_has_workshop_identity() {
+    let temp = TempDir::new("eu5-signature");
+    write(temp.path().join("binaries/eu5.exe"), b"fixture");
+    let game = games::probe_game_path(temp.path()).unwrap();
+    assert_eq!(game.app_id, Some(3450310));
+}
+
+#[test]
+fn cs2_requires_a_matching_active_id_before_marking_mods_enabled() {
+    let temp = TempDir::new("cs2-active");
+    let game = fixture_game(
+        temp.path(),
+        "cities_skylines_2",
+        "1.1",
+        Path::new("unused.exe"),
+    );
+    write(game.mod_path.join("pdx_mods/75190_5/mod.dll"), b"fixture");
+    let mut raw =
+        json!({"playsets":[{"id":"first","mods":[{"sourceId":"75190","isEnabled":true}]}]});
+    for (id, expected) in [
+        (None, false),
+        (Some("missing"), false),
+        (Some("first"), true),
+    ] {
+        if let Some(id) = id {
+            raw["activePlaysetId"] = json!(id);
+        }
+        write(loadfile::load_file_path(&game), raw.to_string());
+        let rows = mods::scan_mods(&game, &[]).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].enabled, expected);
+    }
+}
+
+#[test]
+fn native_playsets_import_once_without_editing_the_source() {
+    for id in ["eu5", "cities_skylines_2"] {
+        let temp = TempDir::new(id);
+        let game = fixture_game(temp.path(), id, "2", Path::new("unused.exe"));
+        let data = temp.path().join("data");
+        let service = PlaySetService::from_store(&data, Store::open(&data).unwrap());
+        let path = loadfile::load_file_path(&game);
+        let uuid = "dbaaac5f-56b0-475f-a250-cd268ad33fef";
+        let raw = if id == "eu5" {
+            json!({"playsets":[{"name":"Original","isActive":true,
+                "orderedListMods":[{"path":"E:/steamapps/workshop/content/3450310/123/","isEnabled":false}],
+                "DLC":[{"paradoxAppId":"example","isEnabled":false}]}]})
+        } else {
+            json!({"activePlaysetId":uuid,"playsets":[{"id":uuid,"presentation":{"name":"Original"},
+                "mods":[{"source":"pdx_mods","sourceId":"123","isEnabled":false}]}]})
+        };
+        write(&path, raw.to_string());
+        assert_eq!(service.import_official_once(&game).unwrap().imported, 1);
+        let set = service.get_active_for_game(id).unwrap().unwrap();
+        assert_eq!(set.name, "Original");
+        assert_eq!(set.mods.len(), 1);
+        assert!(!set.mods[0].enabled);
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw.to_string());
+        if id == "eu5" {
+            assert_eq!(set.mods[0].mod_id, "mod/ugc_123.mod");
+            assert_eq!(set.disabled_dlcs, ["example"]);
+            assert!(service.sync_active(&game, &[]).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), raw.to_string());
+        } else {
+            assert_eq!(set.id, uuid);
+            assert_eq!(set.mods[0].mod_id, "pdx:123");
+            service.sync_active(&game, &[]).unwrap();
+            let file = loadfile::read_load_file(&path).unwrap();
+            assert_eq!(file.raw["playsets"][0]["mods"], raw["playsets"][0]["mods"]);
+        }
+        service.rename(&set.id, "Edited").unwrap();
+        assert!(service.import_official_once(&game).unwrap().already_done);
+        assert_eq!(service.list_for_game(id).unwrap().len(), 1);
+    }
+}

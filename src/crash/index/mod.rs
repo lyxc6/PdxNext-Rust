@@ -1119,26 +1119,21 @@ fn collect_eu5_enabled(raw: &serde_json::Value, ids: &mut Vec<String>) {
 }
 
 fn collect_cs2_enabled(raw: &serde_json::Value, ids: &mut Vec<String>) {
-    let active_id = raw
+    let Some(active_id) = raw
         .get("activePlaysetId")
         .and_then(|value| value.as_str())
-        .unwrap_or("");
-    let Some(playsets) = raw
-        .get("playsets")
-        .and_then(|value| value.as_array())
-        .cloned()
+        .filter(|id| !id.is_empty())
     else {
         return;
     };
-    let active = playsets
-        .iter()
-        .find(|node| {
-            node.get("id")
-                .and_then(|value| value.as_str())
-                .map(|id| id.eq_ignore_ascii_case(active_id))
-                .unwrap_or(false)
-        })
-        .or_else(|| playsets.first());
+    let Some(playsets) = raw.get("playsets").and_then(|value| value.as_array()) else {
+        return;
+    };
+    let active = playsets.iter().find(|node| {
+        node.get("id")
+            .and_then(|value| value.as_str())
+            .is_some_and(|id| id.eq_ignore_ascii_case(active_id))
+    });
     let Some(mods) = active
         .and_then(|node| node.get("mods"))
         .and_then(|value| value.as_array())

@@ -34,6 +34,43 @@ fn content_looks_valid(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+// Auto-recovery is stricter than the user-initiated repair search. Never
+// substitute a local directory by name or choose between multiple copies.
+pub(crate) fn moved_workshop_dir(
+    game: &GameInstallation,
+    entry: &ModEntry,
+    old: &Path,
+    libraries: &[PathBuf],
+) -> Option<PathBuf> {
+    let app = game.app_id?;
+    let id = entry.workshop_id.as_deref()?;
+    if id.is_empty()
+        || !id.bytes().all(|b| b.is_ascii_digit())
+        || entry.archive_path.is_some()
+        || !old.is_absolute()
+        || !matches!(old.try_exists(), Ok(false))
+    {
+        return None;
+    }
+    let tail = format!("steamapps/workshop/content/{app}/{id}");
+    if !fs_util::norm_key(old)
+        .replace('\\', "/")
+        .ends_with(&format!("/{tail}"))
+    {
+        return None;
+    }
+    let mut matches = libraries
+        .iter()
+        .map(|root| root.join(&tail))
+        .filter(|path| {
+            path.is_dir()
+                && (path.join("descriptor.mod").is_file()
+                    || path.join(".metadata/metadata.json").is_file())
+        });
+    let path = matches.next()?;
+    matches.next().is_none().then_some(path)
+}
+
 fn candidate_paths(game: &GameInstallation, entry: &ModEntry) -> Vec<(PathBuf, String)> {
     let mut candidates = Vec::new();
     let expected_dir = entry.path.clone().filter(|path| path.is_dir());

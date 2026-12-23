@@ -195,6 +195,8 @@ pub fn diff_playset(
         let recorded = recorded_version(&options.recorded_versions, &item.mod_id).map(str::to_string);
         let state = if matches.len() > 1 {
             ModDiffState::Unknown
+        } else if entry.is_some_and(crate::mods::content_missing) {
+            ModDiffState::Missing
         } else if let Some(entry) = entry {
             match recorded.as_deref() {
                 Some(recorded)

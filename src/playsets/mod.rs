@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use rusqlite::{params, OptionalExtension};
 
 pub mod membership;
+mod native;
 pub mod mod_diff;
 
 pub use mod_diff::{
@@ -1248,6 +1249,9 @@ impl PlaySetService {
             // Legacy JSON-mode service: there is no shared store to import into.
             return Ok(OfficialImportSummary::default());
         };
+        if matches!(game.id.as_str(), "eu5" | "cities_skylines_2") {
+            return self.import_native_once(game);
+        }
         let marker_key = format!("playset_official_import:{}", game.id);
         let repair_key = format!("playset_official_id_repair:v1:{}", game.id);
         // A marker means a previous run finished. A transient read error

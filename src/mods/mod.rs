@@ -156,6 +156,19 @@ fn find_thumbnail(
     None
 }
 
+const MISSING_DIR: &str = "Mod 路径不存在: ";
+const MISSING_ARCHIVE: &str = "Mod 压缩包不存在: ";
+const UNDECLARED_PATH: &str = "描述符未声明 path 或 archive";
+
+/// Use the scan result rather than querying the filesystem on every UI frame.
+pub fn content_missing(entry: &ModEntry) -> bool {
+    entry.warning.as_deref().is_some_and(|warning| {
+        warning.starts_with(MISSING_DIR)
+            || warning.starts_with(MISSING_ARCHIVE)
+            || warning == UNDECLARED_PATH
+    })
+}
+
 fn add_descriptor_file(
     game: &GameInstallation,
     path: &Path,
@@ -209,7 +222,7 @@ fn add_descriptor_file(
         .map(str::to_string)
         .or_else(|| dir_path.as_deref().and_then(workshop_id_from_path));
     if warning.is_none() && dir_path.is_none() && archive_path.is_none() {
-        warning = Some("描述符未声明 path 或 archive".to_string());
+        warning = Some(UNDECLARED_PATH.to_string());
     } else if warning.is_none() {
         if let Some(dir) = dir_path.as_ref() {
             if !dir.exists()
@@ -217,11 +230,11 @@ fn add_descriptor_file(
                     .as_ref()
                     .is_none_or(|archive| !archive.exists())
             {
-                warning = Some(format!("Mod 路径不存在: {}", dir.display()));
+                warning = Some(format!("{MISSING_DIR}{}", dir.display()));
             }
         } else if let Some(archive) = archive_path.as_ref() {
             if !archive.exists() {
-                warning = Some(format!("Mod 压缩包不存在: {}", archive.display()));
+                warning = Some(format!("{MISSING_ARCHIVE}{}", archive.display()));
             }
         }
     }
@@ -510,12 +523,12 @@ fn scan_root(root: &Path, game: &GameInstallation, drafts: &mut Vec<ModDraft>) -
     Ok(())
 }
 
-fn scan_workshop(game: &GameInstallation, drafts: &mut Vec<ModDraft>) {
+fn scan_workshop(game: &GameInstallation, drafts: &mut Vec<ModDraft>, libraries: &[PathBuf]) {
     let app_id = game.app_id;
     let Some(app_id) = app_id else {
         return;
     };
-    for library in games::steam_libraries() {
+    for library in libraries {
         let content = library
             .join("steamapps")
             .join("workshop")
@@ -841,7 +854,11 @@ fn merge_missing_fields(target: &mut ModDraft, source: &ModDraft) {
     if target.tags.is_empty() {
         target.tags = source.tags.clone();
     }
-    if target.warning.is_none() {
+    // A stale Workshop descriptor must not mark a working local copy missing.
+    if target.warning.is_none()
+        && !(target.path.as_deref().is_some_and(Path::is_dir)
+            && source.warning.as_deref().is_some_and(|w| w.starts_with(MISSING_DIR)))
+    {
         target.warning = source.warning.clone();
     }
 }
@@ -915,23 +932,21 @@ fn add_playlist_enabled_state(
             }
         }
         LoadFileKind::PlaysetConfigV1 => {
-            let active_id = document
-                .raw
+            let Some(active_id) = document.raw
                 .get("activePlaysetId")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let Some(playsets) = document.raw.get("playsets").and_then(Value::as_array) else {
+                .and_then(|value| value.as_str())
+                .filter(|id| !id.is_empty())
+            else {
                 return;
             };
-            let active = playsets
-                .iter()
-                .find(|node| {
-                    node.get("id")
-                        .and_then(Value::as_str)
-                        .map(|id| id.eq_ignore_ascii_case(active_id))
-                        .unwrap_or(false)
-                })
-                .or_else(|| playsets.first());
+            let Some(playsets) = document.raw.get("playsets").and_then(|value| value.as_array()) else {
+                return;
+            };
+            let active = playsets.iter().find(|node| {
+                node.get("id")
+                    .and_then(|value| value.as_str())
+                    .is_some_and(|id| id.eq_ignore_ascii_case(active_id))
+            });
             if let Some(mods) = active
                 .and_then(|node| node.get("mods"))
                 .and_then(Value::as_array)
@@ -1019,11 +1034,29 @@ fn scan(game: &GameInstallation, extra_paths: &[PathBuf], measure: bool) -> AppR
         scan_cs2(game, &mut drafts);
     }
     scan_root(&game.mod_path, game, &mut drafts)?;
-    scan_workshop(game, &mut drafts);
+    let libraries = if game.app_id.is_some() {
+        games::steam_libraries()
+    } else {
+        Vec::new()
+    };
+    scan_workshop(game, &mut drafts, &libraries);
     for extra in extra_paths {
         scan_root(extra, game, &mut drafts)?;
     }
     let mut rows = merge_drafts(drafts, game, measure);
+    for row in &mut rows {
+        if let Some(path) = row.path.as_deref().and_then(|old| {
+            repair::moved_workshop_dir(game, row, old, &libraries)
+        }) {
+            row.path = Some(path);
+            if content_missing(row) {
+                row.warning = None;
+            }
+            if measure {
+                row.size_bytes = row.path.as_deref().map(fs_util::size_of_path).unwrap_or(0);
+            }
+        }
+    }
 
     let path = loadfile::load_file_path(game);
     let document = loadfile::read_load_file(&path)?;
