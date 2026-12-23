@@ -9,20 +9,24 @@ impl AppView {
             None => {
                 self.playsets.clear();
                 self.selected_playset_id = None;
+                self.playset_page.paradox_names.clear();
                 return;
             }
         };
         let epoch = self.epoch;
         let game_id = game.id.clone();
         let service = crate::playsets::PlaySetService::new(&self.data_root);
+        let data_root = self.data_root.clone();
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let (result, names) = cx
                 .background_executor()
                 .spawn(async move {
                     // Import the official launcher playsets once, then read the
                     // local store: every selector shares this one data source.
                     let _ = service.import_official_once(&game);
-                    service.list_for_game(&game.id)
+                    let mut names = crate::mods::cached_paradox_names(&game);
+                    names.extend(crate::paradox_mods::catalog::cached_names(&data_root, &game.id));
+                    (service.list_for_game(&game.id), names)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -31,6 +35,7 @@ impl AppView {
                 }
                 this.home_playset_pending = false;
                 this.home_playset_name = None;
+                this.playset_page.paradox_names = names;
                 match result {
                     Ok(playsets) => {
                         this.playsets = playsets;

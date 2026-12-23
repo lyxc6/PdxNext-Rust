@@ -93,6 +93,7 @@ impl BrowseRequest {
 }
 
 pub(crate) struct WorkshopUi {
+    pub(super) paradox: super::paradox::ParadoxUi,
     pub(super) search: Entity<InputState>,
     pub(super) scope: Scope,
     pub(super) installed_filter: InstalledFilter,
@@ -237,7 +238,9 @@ impl WorkshopUi {
                 .placeholder(pick(lang, "搜索创意工坊", "Search Workshop"))
                 .clean_on_escape()
         });
-        let tags = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
+        let tags = cx.new(|cx| InputState::new(window, cx)
+            .placeholder(pick(lang, "标签（逗号分隔）", "Tags (comma-separated)"))
+            .clean_on_escape());
         for input in [&search, &tags] {
             let is_search = input == &search;
             cx.subscribe_in(input, window, move |this, state, event, _, cx| match event {
@@ -258,6 +261,7 @@ impl WorkshopUi {
             .detach();
         }
         Self {
+            paradox: super::paradox::ParadoxUi::new(tags),
             search,
             scope: Scope::default(),
             installed_filter: InstalledFilter::default(),

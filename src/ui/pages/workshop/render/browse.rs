@@ -72,6 +72,33 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let game = self.active_game();
+        let paradox = self.paradox_workshop_active();
+        let source_picker = game.as_ref().filter(|game| {
+            workshop::workshop_app_id(game).is_some()
+                && crate::paradox_mods::catalog_game_id(&game.id).is_some()
+        }).map(|_| self.workshop_source_picker(paradox, cx));
+        let page = if paradox {
+            self.render_paradox_catalog(window, cx)
+        } else {
+            self.page_steam_workshop(viewport, window, cx)
+        };
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .when_some(source_picker, |layout, picker| layout.child(div().pb_2().child(picker)))
+            .child(div().flex_1().min_h_0().child(page))
+            .into_any_element()
+    }
+
+    fn page_steam_workshop(
+        &mut self,
+        viewport: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.lang;
         let motion_resolution = motion::resolution(
             &self.settings.ui_motion,
@@ -93,8 +120,8 @@ impl AppView {
                         "\u{e774}",
                         pick(
                             lang,
-                            "此游戏没有 Steam 创意工坊",
-                            "Steam Workshop unavailable",
+                            "此游戏没有可用的创意工坊来源",
+                            "No workshop source available for this game",
                         ),
                         game.display_name,
                         Some(

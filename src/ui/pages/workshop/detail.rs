@@ -218,6 +218,7 @@ impl AppView {
         if active_app != app_id {
             return;
         }
+        self.select_steam_workshop_for_direct_open();
         // Load the browse page first: the route change below calls the same
         // ensure step, and a pending request would otherwise clear the detail.
         self.ensure_workshop(cx);

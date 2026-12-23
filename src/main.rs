@@ -12,6 +12,8 @@ Usage:
   pdxnext-rust --demo         Legacy HOI4 demo workspace (regression fixture)
   pdxnext-rust --user-dir <path>
                               Legacy HOI4-only workspace for a real user directory
+  pdxnext-rust --probe-paradox-sdk <host.exe> <game-id> --data-root <isolated-path>
+                              Run the anonymous Paradox SDK diagnostic
 
 Options:
   --data-root <path>          Override the new application's data directory
@@ -32,6 +34,7 @@ fn main() {
     let mut user_dir: Option<PathBuf> = None;
     let mut demo = false;
     let mut data_root: Option<PathBuf> = None;
+    let mut paradox_probe = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -48,6 +51,12 @@ fn main() {
                     fail_cli("--data-root requires a path");
                 }
             },
+            "--probe-paradox-sdk" => {
+                paradox_probe = Some((
+                    args.next().unwrap_or_else(|| fail_cli("Missing Paradox SDK host path")),
+                    args.next().unwrap_or_else(|| fail_cli("Missing Paradox Mods game ID")),
+                ));
+            }
             "-h" | "--help" => {
                 emit_cli(USAGE);
                 return;
@@ -58,6 +67,16 @@ fn main() {
         }
     }
 
+    if let Some((host, game)) = paradox_probe {
+        let root = data_root.unwrap_or_else(|| fail_cli("Use --data-root with an isolated directory"));
+        match pdxnext_rust::paradox_mods::host::probe(&PathBuf::from(host), &game, &root) {
+            Ok(report) => {
+                emit_cli(&serde_json::to_string(&report).expect("probe report is serializable"));
+                std::process::exit(i32::from(!report.catalog || !report.shutdown));
+            }
+            Err(error) => fail_cli(&error.to_string()),
+        }
+    }
     if let Some(data_root) = data_root {
         std::env::set_var("PDXNEXT_DATA_ROOT", data_root);
     }

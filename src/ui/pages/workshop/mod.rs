@@ -5,6 +5,7 @@ mod browse;
 mod detail;
 mod filters;
 mod media;
+mod paradox;
 mod render;
 mod service;
 mod state;

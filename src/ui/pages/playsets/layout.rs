@@ -117,6 +117,7 @@ impl PlaysetEffectiveLayout {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PlaysetPageState {
+    pub(crate) paradox_names: HashMap<String, String>,
     pub(crate) view: PlaysetView,
     pub(crate) layout_pref: PlaysetLayoutMode,
     pub(crate) split_ratio: f32,
@@ -504,6 +505,29 @@ pub(crate) fn safe_row_name(
         return fallback_id.trim().to_string();
     }
     missing_mod_label(lang).to_string()
+}
+
+pub(super) fn cached_paradox_name<'a>(
+    entry: Option<&ModEntry>,
+    mod_id: &str,
+    names: &'a HashMap<String, String>,
+) -> Option<&'a str> {
+    if entry.is_some_and(|entry| !entry.name.trim().is_empty() && !looks_like_uuid(&entry.name)
+        && entry.name != entry.id)
+    {
+        return None;
+    }
+    names.get(pdx_source_id(mod_id)?).map(String::as_str)
+}
+
+pub(super) fn missing_paradox_members<'a>(
+    mods: &'a [ModEntry],
+    set: &PlaySet,
+) -> Vec<(PlaySetMod, Option<&'a ModEntry>)> {
+    playset_mod_rows(mods, set).into_iter().filter(|(item, entry)| {
+        item.enabled && pdx_source_id(&item.mod_id).is_some()
+            && entry.is_none_or(crate::mods::content_missing)
+    }).collect()
 }
 
 pub(crate) fn row_supported_version(entry: Option<&ModEntry>, lang: Lang) -> String {

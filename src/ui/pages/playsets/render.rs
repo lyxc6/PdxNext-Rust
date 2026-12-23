@@ -870,6 +870,7 @@ impl AppView {
         let mono = typography.mono_family.clone();
         let table_size = typography.table();
         let helper_size = typography.helper();
+        let paradox_names = self.playset_page.paradox_names.clone();
         uniform_list(
             list_id,
             count,
@@ -881,12 +882,20 @@ impl AppView {
                     })
                     .map(|(index, item, entry)| {
                         let entry_ref = entry.as_ref();
-                        let name = row_display_name(entry_ref, &item.mod_id, &translations, lang);
+                        let name = cached_paradox_name(entry_ref, &item.mod_id, &paradox_names)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| row_display_name(entry_ref, &item.mod_id, &translations, lang));
                         let supported = row_supported_version(entry_ref, lang);
                         let size = row_size(entry_ref);
                         let source = entry_ref
                             .map(|entry| source_label_for(entry.source, &entry.id, lang))
-                            .unwrap_or(pick(lang, "缺失", "Missing"));
+                            .unwrap_or_else(|| {
+                                if pdx_source_id(&item.mod_id).is_some() {
+                                    "Paradox Mods"
+                                } else {
+                                    pick(lang, "缺失", "Missing")
+                                }
+                            });
                         let missing = entry_ref.is_none_or(crate::mods::content_missing);
                         let source_tone = if missing {
                             BadgeTone::Gold

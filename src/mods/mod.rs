@@ -640,6 +640,24 @@ fn cs2_non_empty_field(entry: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Read display metadata independently of installed payloads.
+pub(crate) fn cached_paradox_names(game: &GameInstallation) -> HashMap<String, String> {
+    if !game.id.eq_ignore_ascii_case("cities_skylines_2") {
+        return HashMap::new();
+    }
+    cs2_cache_entries(&game.mod_path.join("pdx_mods"))
+        .into_iter()
+        .filter(|item| item["source"].as_str().is_none_or(|source| source.eq_ignore_ascii_case("pdx_mods")))
+        .filter_map(|item| {
+            let id = item["id"].as_str()?;
+            if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            Some((id.to_owned(), cs2_non_empty_field(&item, "displayName")?))
+        })
+        .collect()
+}
+
 fn scan_cs2(game: &GameInstallation, drafts: &mut Vec<ModDraft>) {
     if !game.id.eq_ignore_ascii_case("cities_skylines_2") {
         return;

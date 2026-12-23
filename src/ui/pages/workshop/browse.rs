@@ -14,6 +14,10 @@ impl AppView {
     }
 
     pub(crate) fn ensure_workshop(&mut self, cx: &mut Context<Self>) {
+        if self.paradox_workshop_active() {
+            self.ensure_paradox_catalog(cx);
+            return;
+        }
         let Some((game, app_id)) = self.workshop_game() else {
             let ui = &mut self.workshop_ui;
             begin_browse_request(&mut ui.browse_epoch);
@@ -53,6 +57,10 @@ impl AppView {
         force: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.paradox_workshop_active() {
+            self.load_paradox_catalog(page, debounce, force, cx);
+            return;
+        }
         let Some((game, app_id)) = self.workshop_game() else {
             return;
         };

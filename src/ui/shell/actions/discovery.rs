@@ -162,6 +162,7 @@ impl AppView {
         self.playsets.clear();
         self.selected_playset_id = None;
         self.playset_page.reset_for_playset();
+        self.playset_page.paradox_names.clear();
         self.playset_interaction.clear();
         self.playset_draft.clear();
         self.saves_page.reset();

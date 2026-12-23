@@ -174,7 +174,10 @@ pub fn now_iso() -> String {
     let duration = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    let seconds = duration.as_secs() as i64;
+    utc_iso(duration.as_secs() as i64)
+}
+
+pub fn utc_iso(seconds: i64) -> String {
     let days = seconds.div_euclid(86_400);
     let seconds_of_day = seconds.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);

@@ -878,7 +878,16 @@ impl AppView {
                         false,
                     )),
             );
-        if mod_diff.missing > 0 {
+        if !missing_paradox_members(&self.mods, set).is_empty() {
+            let set_id = set.id.clone();
+            strip = strip.child(playset_text_button(
+                "playset-paradox-missing-preview",
+                pick(lang, "查看待补齐的 Mod", "Preview missing mods"),
+                pick(lang, "预览已启用的 Paradox 缺失项", "Preview missing enabled Paradox mods"),
+                PlaysetButtonTone::Secondary,
+                cx.listener(move |this, _, window, cx| this.open_paradox_missing_preview(&set_id, window, cx)),
+            ));
+        } else if mod_diff.missing > 0 {
             strip = strip.child(playset_text_button(
                 "playset-diff-workshop",
                 pick(lang, "处理缺失项", "Resolve missing"),
