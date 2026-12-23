@@ -16,7 +16,7 @@
 
 - 可运行产品、真实游戏发现、播放集与 Mod 核心读写、三页紧凑 UI、工坊与 Mod 创作本地 UI、安装器与 MCP 本地授权均已有实现和本轮证据。
 - 真实用户配置写入仅做 HOI4 可逆验证：写入生效且新服务、新扫描能读回，随后逐字节恢复；不等同于游戏内加载验证。
-- 真实 Steamworks 订阅、发布、Paradox 账号登录、游戏内验证与帧级性能对照仍未实现或未采集，继续列在矩阵内；DLC 补丁已实现 fixture/隔离路径，真实游戏内加载未执行。
+- Steamworks 真实订阅和发布、Paradox 真实账号与下载、游戏内验证及帧级性能对照的缺口继续列在矩阵内。
 - 最新全量测试见 `evidence/logs/test/integration-test-final.log` 与 `evidence/logs/test/integration-test-3.log`，全绿；4 个真实机探针按设计 `ignored`，由独立脚本运行并记录证据。
 
 ## 用户工作流矩阵
@@ -50,8 +50,8 @@
 | WS-03 | Steamworks 订阅、取消订阅与下载状态回流 | `workshop::subscription::{status,subscribe,unsubscribe}`, `--steam-host workshop_*` | PARTIAL | 短命宿主已接通 Steamworks：CS1（app 255710）实机读回 `stateBits=5`（已订阅+已安装）。真实订阅/取消订阅写入与下载状态回流**未执行**（会改用户账号状态）；V3 取接口路径已修但未复测。旧的 `workshop-actions.json` 本地队列已从代码中移除，页面直接调用 Steamworks 宿主并按读回状态显示订阅、安装、等待与下载。 |
 | PDX-01 | Paradox Mods 匿名目录、详情、来源切换与缓存 | 创意工坊 | PARTIAL | 都市 II 实测单来源目录和详情，CK3 实测双来源切换、Paradox 搜索与分页、Steam 默认目录和已安装列表。缓存回落和时间单测通过，桌面断网未测。逐款目录证据见 [能力核查](PARADOX-MODS-CAPABILITIES.md)。 |
 | PDX-02 | 隔离 SDK 启动、搜索、关闭与重启 | `--probe-paradox-sdk` | FAIL | Windows 本机宿主两次启动并关闭成功，SDK 对 CS2 匿名目录查询两次返回 `Forbidden`。同游戏公开 HTTP 目录可读。SDK DLL 未打包。 |
-| PDX-03 | 播放集缺失项预览、批量下载与重试 | 播放集、`paradox_mods::downloads` | PARTIAL | CS2 副本 53 项中 47 项启用，8 项有文件，39 项启用且缺失，另有 6 项禁用且缺失。最终桌面构建打开预览并显示 39 项，缓存名称保留缺失状态。队列逻辑测试通过，订阅读回、下载及故障恢复的产品执行链未实现。 |
-| PDX-04 | 混合播放集双向同步、冲突暂停和保留选择 | `paradox_mods::sync` | PARTIAL | 三方比较和混排逻辑可独立验证。账号绑定、云端读写、成功快照落盘及冲突 UI 未实现。 |
+| PDX-03 | 播放集缺失项预览、批量下载与重试 | 播放集 → 云端播放集 | PARTIAL | CS2 副本确认默认 39 个启用缺失项，另有 6 个禁用缺失项。已接绑定目标、选择范围、共用队列、失败重试与 SDK 安装路径。隔离测试覆盖中断、部分失败和读回。待授权验证真实订阅、下载、更新、退订及进度；其他游戏的落盘格式未接入。 |
+| PDX-04 | 混合播放集双向同步、冲突暂停和保留选择 | 播放集 → 云端播放集 | PARTIAL | 已接绑定、冲突差异、应用本地结果及成功基线持久化。模拟两端覆盖陈旧选择、账号切换、跨端部分失败与重复同步。当前 SDK Setter 没有可验证的条件写入接口，需要修改云端的选择禁用。真实云端读回未测。 |
 | PDX-05 | 逐款完成订阅、下载、排序并验证游戏内加载 | 游戏库 → 创意工坊 → 播放集 | NOT_RUN | 缺授权测试账号与播放集，SDK 匿名目录验证受阻。真实账号、订阅及游戏配置保持只读。 |
 | STUDIO-01 | 按游戏创建本地 Mod 草稿与描述符 | `mod_studio::create_draft`, `page_mod_studio_real` | PASS | 真实创建 legacy 与 metadata 草稿；`tests/workshop_studio_ui.rs`、`tests/dlc_studio.rs`。 |
 | STUDIO-02 | 编辑草稿、标签、可见性、描述与 YouTube | `save_draft`, `StudioUi` 表单 | PARTIAL | 名称、版本、支持版本、标签、描述、YouTube、可见性保存回读可用；多语言、附件和截图完整编辑未实现。 |
@@ -71,7 +71,7 @@
 | DIAG-01 | 日志、缓存、网络、启动耗时与脱敏报告 | `diagnostics::collect` | PASS | `tests/diagnostics.rs`；`evidence/qa/settings-mcp-diagnostics.json`；UI `evidence/screenshots/history/v3/v3-diagnostics.png`。实时性能和缓存清理未实现。 |
 | SET-01 | 语言、紧凑列表、代理与更新日志等 UI | `settings::{load,save}`, `Route::Settings` | PARTIAL | 常用开关与代理地址保存可用；主题、背景、翻译等大量字段仍只读或部分无消费者。 |
 | SET-02 | 持久化与凭据脱敏 | `SettingsStore`, `effective_proxy` | PASS | `tests/settings_mcp_diagnostics.rs`、`tests/runtime_integration_fixes.rs`；代理透传并脱敏。 |
-| ACC-01 | 账号入口、本地会话边界与清除 marker | `accounts::status` | PARTIAL | 本地边界与 Steam 本地账号提示可用；Paradox 登录和 DPAPI 会话未实现。 |
+| ACC-01 | Steam 状态、Paradox 登录与本地会话 | 设置 → 账号 | PARTIAL | Paradox 登录、续期、切换与本地退出已接入。使用模拟账号响应验证 DPAPI 恢复、过期阻断、退出与旧租约失效。待授权账号验证服务端登录、续期与撤销。 |
 | MCP-01 | 客户端配置、密钥管理、只读与读写模式 | `mcp`, `pdxnext-mcp` | PASS | `evidence/qa/mcp-smoke.json`；错误密钥、禁用、审计、明文密钥不外泄。 |
 | MCP-02 | 工具清单、授权拒绝与调用记录 | `handle_request` | PASS | 9 只读、22 授权工具、白名单写、审计落盘；每密钥能力和有效期未实现。 |
 | UPD-01 | Windows x64 Release、每用户、自选目录、卸载保留数据 | `installer/inno/PdxNext.iss`, `xtask/src/package.rs` | PARTIAL | Inno 每用户安装静态 manifest=asInvoker；2026-12-20 修复隔离编译宏后，ISCC 静态编译 PASS，隔离脚本默认模式测试构建编译 PASS（`evidence/qa/inno-isolated-lifecycle.json`，仅 isolated-compile，未执行安装器）。**真实安装/升级/卸载/每机器 UAC 未实测（NOT_RUN）**，不记 PASS。 |
@@ -108,7 +108,7 @@ EU4、Imperator、Millennia、AoW4、Prison Architect 在本机未安装，仅�
 | 真实 Steam Mod 发布与更新 | NOT_RUN | 发布链路已接通 `--steam-host workshop_publish` 短命宿主，创作页二次确认后调用并回写工坊 ID；**实机写入未执行**，需要明确授权的测试条目。`mod_studio::publish_draft` 仍是显式拒绝的无人值守入口。 |
 | 成就页面级 GUI 交互与降级路径实测 | NOT_RUN | 真实解锁时间与全球比例已由宿主实机读回（CS1 135/22、V3 152/27、CK3 218/55）；本机会话无可交互桌面，页面搜索/筛选/切游戏/滚动/窄窗与 Steam 未运行、未登录、无数据三条降级路径未实测。 |
 | DLC 补丁应用与恢复 | PASS（fixture） / NOT_RUN（真实游戏内加载） | 后端应用、恢复与状态机；`tests/dlc_studio.rs` 与 `src/dlc/patch.rs`；页面确认流已接。 |
-| Paradox 账号登录、续期与 DPAPI 会话 | NOT_IMPLEMENTED | 账号页只给本地边界与 Steam 提示。 |
+| Paradox 真实账号登录、续期和服务端退出 | NOT_RUN | 已接账号 UI 和 DPAPI，模拟登录、持久化、续期、失效和本地退出通过。服务器会话撤销未接入。 |
 | 更新暂存退出后自动替换 | PARTIAL | 退出后助手消费者已实现并由隔离 mock 验证回滚/重启（7/7，见 `evidence/qa/updates/updater-rollback-cases.json`）；真实 Inno 安装、UAC 与正式发布渠道仍未测，主线 Cargo 回归待跑。 |
 | 每机器安装与正式发布渠道 | NOT_RUN | 需 UAC 与真实发布环境；本地 smoke 不覆盖。 |
 | 真实游戏进程启动与游戏内加载验证 | NOT_RUN | 未启动任何真实游戏，只验证计划与可逆配置写读回。 |
