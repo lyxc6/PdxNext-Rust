@@ -30,6 +30,7 @@ use crate::ui::theme;
 use super::settings::SettingsSection;
 
 mod paradox;
+mod legal;
 
 /// Width of the label column of a form row.
 const LABEL_COLUMN: f32 = 200.0;

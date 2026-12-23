@@ -14,6 +14,7 @@ use std::{
 };
 
 const MAX_REPLY: u64 = 2 * 1024 * 1024;
+pub const LEGAL_PENDING: &str = "请先查看 Paradox 法律文件，确认后刷新云端播放集。";
 const SDK_HOST_ENV: &str = "PDXNEXT_PARADOX_SDK_HOST";
 
 pub struct Sdk<'a> {
@@ -48,6 +49,8 @@ pub struct StagedMod {
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
+    Legal,
+    Acknowledge,
     List,
     Members,
     Download,
@@ -70,6 +73,7 @@ struct Request<'a> {
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Target<'a> {
+    pub document_key: Option<&'a str>,
     pub playset_id: i32,
     pub mod_id: i32,
     pub version: Option<&'a str>,
@@ -94,7 +98,37 @@ fn configured_host() -> AppResult<PathBuf> {
         .ok_or_else(|| AppError::new(ErrorKind::NotFound, "未配置可用的 Paradox SDK 宿主"))
 }
 
+#[derive(Clone, Deserialize)]
+pub struct LegalDocument {
+    pub key: String,
+    pub title: String,
+    pub kind: String,
+    pub language: String,
+    pub text: String,
+    pub url: String,
+}
+
 impl Sdk<'_> {
+    pub fn legal_documents(&self, confirm: Option<&str>) -> AppResult<Vec<LegalDocument>> {
+        if let Some(key) = confirm {
+            let _: bool = self.call(
+                Action::Acknowledge,
+                Target {
+                    document_key: Some(key),
+                    ..Default::default()
+                },
+            )?;
+        }
+        // A new SDK process verifies the server state without the local viewed cache.
+        let docs: Vec<LegalDocument> = self.call(Action::Legal, Target::default())?;
+        if docs.iter().any(|d| Some(d.key.as_str()) == confirm) {
+            return Err(AppError::new(
+                ErrorKind::Conflict,
+                "官方仍返回该文件，请稍后刷新核对。",
+            ));
+        }
+        Ok(docs)
+    }
     pub fn playsets(&self) -> AppResult<Vec<CloudPlayset>> {
         self.call(Action::List, Target::default())
     }
@@ -113,10 +147,11 @@ impl Sdk<'_> {
         let host = configured_host()?;
         let game = catalog_game_id(self.game_id)
             .ok_or_else(|| AppError::unsupported("此游戏没有 Paradox Mods 目录"))?;
-        if !matches!(action, Action::List) && target.playset_id <= 1 {
+        let legal = matches!(action, Action::Legal | Action::Acknowledge);
+        if !legal && !matches!(action, Action::List) && target.playset_id <= 1 {
             return Err(AppError::new(ErrorKind::InvalidData, "必须指定云端播放集"));
         }
-        let root = if matches!(action, Action::List | Action::Members) {
+        let root = if legal || matches!(action, Action::List | Action::Members) {
             let root = super::host::probe_directory(self.data_root)?;
             root.join("state")
         } else {
@@ -222,7 +257,10 @@ fn run<T: DeserializeOwned>(
         let _ = received.send(result);
     });
     let start = Instant::now();
-    let timeout = if matches!(request.action, Action::List | Action::Members) {
+    let timeout = if matches!(
+        request.action,
+        Action::List | Action::Members | Action::Legal | Action::Acknowledge
+    ) {
         Duration::from_secs(55)
     } else {
         Duration::from_secs(300)
@@ -262,10 +300,11 @@ fn run<T: DeserializeOwned>(
             .ok_or_else(|| AppError::new(ErrorKind::InvalidData, "SDK 缺少读回数据"));
     }
     Err(match reply.error.as_deref() {
-        Some("account_unverified" | "legal_documents_pending") => AppError::new(
-            ErrorKind::Permission,
-            "Paradox 账号或法律文档状态未通过 SDK 校验",
-        ),
+        Some("legal_documents_pending") => AppError::new(ErrorKind::Permission, LEGAL_PENDING),
+        Some("document_changed") => AppError::new(ErrorKind::Conflict, "文件已更新，请重新阅读。"),
+        Some("account_unverified") => {
+            AppError::new(ErrorKind::Permission, "Paradox 账号未通过 SDK 校验")
+        }
         Some("forbidden") => AppError::new(ErrorKind::Permission, "Paradox SDK 拒绝访问"),
         Some("not_found") => AppError::new(ErrorKind::NotFound, "SDK 未找到目标播放集、Mod 或版本"),
         Some("playset_changed") => {

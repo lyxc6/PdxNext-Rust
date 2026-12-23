@@ -8,13 +8,14 @@ using PDX.SDK.Contracts.Internal;
 using PDX.SDK.Contracts.Logging;
 using PDX.SDK.Contracts.Service.Mods.Enums;
 using PDX.SDK.Contracts.Service.Mods.Models;
+using LegalDocument = PDX.SDK.Contracts.Service.Legal.Models.Document;
 
 internal static class SdkRpc
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private sealed record Request(string Action, string AccountId, string SessionToken, int PlaysetId,
-        int ModId, string? Version, bool? Enabled, int[]? Order);
+        int ModId, string? Version, bool? Enabled, int[]? Order, string? DocumentKey);
     private sealed record Member(int Id, bool Enabled, string? Version, int Order, string Name);
 
     public static async Task<int> Run(string game, string suppliedRoot)
@@ -63,9 +64,27 @@ internal static class SdkRpc
                 var startup = await context.Account.Startup().WaitAsync(TimeSpan.FromSeconds(20));
                 if (startup?.IsLoggedIn != true || startup.UserId != request.AccountId)
                     throw new RpcFailure("account_unverified");
-                if (startup.LegalDocuments is { Count: > 0 })
-                    throw new RpcFailure("legal_documents_pending");
-                reply = new { ok = true, data = await Dispatch(context, request) };
+                var pending = startup.LegalDocuments;
+                if (request.Action == "legal")
+                {
+                    var documents = pending?.Select(d => new {
+                        key = DocumentKey(d), title = d.Title, kind = d.Type,
+                        text = d.Text, url = d.URL ?? "", language = d.Language.ToString()
+                    }).ToArray();
+                    reply = new { ok = true, data = documents ?? [] };
+                }
+                else if (request.Action == "acknowledge")
+                {
+                    var document = ReviewedDocument(pending, request.DocumentKey);
+                    Require(await context.Legal.MarkAsViewed(document));
+                    reply = new { ok = true, data = true };
+                }
+                else
+                {
+                    if (pending is { Count: > 0 })
+                        throw new RpcFailure("legal_documents_pending");
+                    reply = new { ok = true, data = await Dispatch(context, request) };
+                }
             }
             finally
             {
@@ -92,6 +111,17 @@ internal static class SdkRpc
         }
         output.WriteLine(JsonSerializer.Serialize(reply, JsonOptions));
         return 0;
+    }
+
+    private static string DocumentKey(LegalDocument document) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(document)));
+
+    private static LegalDocument ReviewedDocument(List<LegalDocument>? pending, string? key)
+    {
+        var matches = pending?.Where(d => DocumentKey(d) == key).ToArray();
+        if (matches is not { Length: 1 } || string.IsNullOrWhiteSpace(matches[0].Text))
+            throw new RpcFailure("document_changed");
+        return matches[0];
     }
 
     private static async Task<object> Dispatch(IContext context, Request request)
@@ -225,6 +255,17 @@ internal static class SdkRpc
 
     public static int CheckPrivateIo(string root)
     {
+        var sample = new LegalDocument { Title = "example", Type = "eula", Text = "first" };
+        var key = DocumentKey(sample);
+        if (ReviewedDocument([sample], key) != sample)
+            return 1;
+        sample.Text = "changed";
+        try
+        {
+            ReviewedDocument([sample], key);
+            return 1;
+        }
+        catch (RpcFailure failure) when (failure.Code == "document_changed") { }
         Directory.CreateDirectory(root);
         using var disk = new PrivateDiskIo(root);
         var path = Path.Combine(root, "database.json");

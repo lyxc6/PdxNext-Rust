@@ -407,6 +407,15 @@ fn render_panel(
     }
     if let Some((message, tone)) = &state.notice {
         body = body.child(info_banner(message.clone(), *tone));
+        if message == sdk::LEGAL_PENDING {
+            let view = view.clone();
+            let game = state.set.game_id.clone();
+            body = body.child(kit_button("cloud-legal", ButtonKind::Secondary)
+                .label(pick(lang, "查看法律文件", "Review documents"))
+                .on_click(move |_, window, app| {
+                    let _ = view.update(app, |this, cx| this.open_paradox_legal(game.clone(), window, cx));
+                }));
+        }
     }
     if state.busy {
         let message = match state.progress {
@@ -786,6 +795,9 @@ fn watch_queue(
 }
 
 fn sync_error(error: &AppError, lang: Lang) -> String {
+    if error.message == sdk::LEGAL_PENDING {
+        return error.message.clone();
+    }
     match error.kind {
         ErrorKind::Permission => pick(
             lang,

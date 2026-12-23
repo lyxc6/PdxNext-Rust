@@ -116,6 +116,19 @@ impl AppView {
                         ),
                 ));
         }
+        if state.status.signed_in && !state.switch {
+            section = section.child(row(
+                pick(lang, "法律文件", "Legal documents"),
+                Some(pick(lang, "查看当前游戏的待确认文件。", "Review pending documents for the current game.").into()),
+                kit_button("paradox-legal", ButtonKind::Secondary)
+                    .label(pick(lang, "查看法律文件", "Review documents"))
+                    .disabled(state.busy)
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        let game = view.active_game().map(|g| g.id).unwrap_or_default();
+                        view.open_paradox_legal(game, window, cx);
+                    })),
+            ));
+        }
         if !state.status.signed_in || state.switch {
             section = section
                 .child(row(
