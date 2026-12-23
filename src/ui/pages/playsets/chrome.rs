@@ -892,7 +892,7 @@ impl AppView {
             let set_id = set.id.clone();
             strip = strip.child(playset_text_button(
                 "playset-paradox-missing-preview",
-                pick(lang, "查看待补齐的 Mod", "Preview missing mods"),
+                pick(lang, "补齐缺失 Mod", "Fill missing mods"),
                 pick(lang, "预览已启用的 Paradox 缺失项", "Preview missing enabled Paradox mods"),
                 PlaysetButtonTone::Secondary,
                 cx.listener(move |this, _, window, cx| this.open_paradox_missing_preview(&set_id, window, cx)),

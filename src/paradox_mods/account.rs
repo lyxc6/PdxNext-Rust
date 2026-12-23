@@ -336,6 +336,11 @@ impl AccountService {
     }
 
     /// Local status only; never renews or contacts the network.
+    pub fn try_user_id(&self) -> Option<Option<String>> {
+        let state = self.0.state.try_lock()?;
+        Some(self.status_locked(&state).user_id)
+    }
+
     pub fn status(&self) -> AccountStatus {
         let state = self.0.state.lock();
         self.status_locked(&state)

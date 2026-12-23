@@ -116,6 +116,7 @@ impl Render for AppView {
                             Route::Playsets
                                 | Route::ModLibrary
                                 | Route::Workshop
+                                | Route::Downloads
                                 | Route::ModStudio
                                 | Route::Saves
                                 | Route::Achievements

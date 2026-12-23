@@ -776,6 +776,10 @@ impl AppView {
                                 }
                             }),
                     );
+                    menu = menu.item(PopupMenuItem::new(pick(lang, "下载管理", "Downloads")).on_click({
+                        let view = more_view.clone();
+                        move |_, window, cx| { let _ = view.update(cx, |this, cx| this.goto(Route::Downloads, window, cx)); }
+                    }));
                     if compact_toolbar {
                         menu = menu.item(
                             PopupMenuItem::new(pick(lang, "刷新", "Refresh")).on_click({

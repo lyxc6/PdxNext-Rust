@@ -171,14 +171,14 @@ impl AppView {
             ));
         }
         if matches!(self.load_state, LoadState::Loading) {
-            stack = stack.child(info_banner(
+            stack = stack.child(div().id("playsets-loading-notice").child(info_banner(
                 pick(
                     lang,
                     "正在读取当前游戏与播放集…",
                     "Loading the current game and playsets…",
                 ),
                 Tone::Blue,
-            ));
+            )));
         }
         if crate::mods::cities1::is_cities1(&game) {
             let locked = self.config_read_only();
@@ -854,13 +854,13 @@ impl AppView {
                 ))
                 .into_any_element();
         }
-        let game_id = self.active_game().map(|game| game.id).unwrap_or_default();
         let workshop_thumbnails: Vec<(String, PathBuf)> = self
             .active_game()
             .and_then(|game| game.app_id)
             .map(|app_id| mod_library::load_cached_workshop_thumbnails(&self.data_root, app_id))
             .unwrap_or_default();
         let set_id = set.id.clone();
+        let game_id = set.game_id.clone();
         let total_count = set.mods.len();
         let filtered = !self.playset_search_query.trim().is_empty();
         let drag_hover = self.playset_page.drag_hover_target;
@@ -1223,7 +1223,11 @@ impl AppView {
                                                     .when(show_state_label, |this| {
                                                         this.child(
                                                             playset_typography_label(
-                                                                state_label,
+                                                                if missing {
+                                                                    pdx_source_id(&item.mod_id)
+                                                                        .and_then(|id| _this.paradox_mod_download_label(&game_id, id))
+                                                                        .unwrap_or(state_label)
+                                                                } else { state_label },
                                                                 helper_size,
                                                                 &font,
                                                                 if missing {

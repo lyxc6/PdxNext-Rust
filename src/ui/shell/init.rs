@@ -250,6 +250,7 @@ impl AppView {
             &settings.playset_layout,
             Some(settings.playset_split_percent as f32 / 100.0),
         );
+        let workshop_downloads = super::workshop_downloads::WorkshopDownloadsState::new(&data_root);
         let mut view = Self {
             route: initial_route,
             lang,
@@ -378,7 +379,8 @@ impl AppView {
             studio_ui,
             selects: crate::ui::shared::SelectRegistry::new(),
             search_suggests: crate::ui::shared::SearchSuggestRegistry::new(),
-            workshop_downloads: super::workshop_downloads::WorkshopDownloadsState::new(),
+            downloads: super::downloads::DownloadsPage::new(lang, window, cx),
+            workshop_downloads,
             image_cache: crate::ui::shared::BoundedImageCache::new(cx),
         };
         if view.settings.startup_logging {
@@ -396,6 +398,7 @@ impl AppView {
             }
             view.start_discovery(cx);
         }
+        view.ensure_workshop_download_poller(cx);
         view.root_focus.focus(window, cx);
         // Follow Windows light/dark changes while the app runs. Only the
         // `system` appearance reacts; an explicit light/dark/custom choice

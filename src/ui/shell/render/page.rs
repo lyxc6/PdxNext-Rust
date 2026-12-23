@@ -20,6 +20,7 @@ impl AppView {
             Route::Library => self.page_library(window, cx),
             Route::Playsets => self.page_playsets(window, cx),
             Route::ModLibrary => self.page_mod_library(window, cx),
+            Route::Downloads => self.page_downloads(window, cx),
             Route::Workshop => self.page_workshop(viewport, window, cx),
             Route::ModStudio => self.page_mod_studio(window, cx),
             Route::Dlc => self.page_dlc(window, cx),

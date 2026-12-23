@@ -422,15 +422,17 @@ pub enum Route {
     Accounts,
     Mcp,
     Updates,
+    Downloads,
 }
 
 impl Route {
-    pub const ALL: [Route; 15] = [
+    pub const ALL: [Route; 16] = [
         Route::Home,
         Route::Library,
         Route::Playsets,
         Route::ModLibrary,
         Route::Workshop,
+        Route::Downloads,
         Route::ModStudio,
         Route::Dlc,
         Route::Saves,
@@ -450,6 +452,7 @@ impl Route {
             Self::Playsets => "播放集",
             Self::ModLibrary => "Mod 库",
             Self::Workshop => "创意工坊",
+            Self::Downloads => "下载管理",
             Self::ModStudio => "Mod 创作",
             Self::Dlc => "DLC",
             Self::Saves => "存档",

@@ -3,12 +3,13 @@
 use super::prelude::*;
 
 /// Every route reachable from the navigation, used for keyboard cycling.
-pub(super) const ALL_NAV_ROUTES: [Route; 11] = [
+pub(super) const ALL_NAV_ROUTES: [Route; 12] = [
     Route::Home,
     Route::Library,
     Route::Playsets,
     Route::ModLibrary,
     Route::Workshop,
+    Route::Downloads,
     Route::ModStudio,
     Route::Dlc,
     Route::Saves,
@@ -20,7 +21,7 @@ pub(super) const ALL_NAV_ROUTES: [Route; 11] = [
 pub(super) fn route_group(route: Route) -> u8 {
     match route {
         Route::Home | Route::Library => 0,
-        Route::Playsets | Route::ModLibrary | Route::Workshop | Route::ModStudio => 1,
+        Route::Playsets | Route::ModLibrary | Route::Workshop | Route::Downloads | Route::ModStudio => 1,
         Route::Dlc | Route::Saves | Route::Achievements | Route::Crash => 2,
         Route::Diagnostics | Route::Settings | Route::Accounts | Route::Mcp | Route::Updates => 3,
     }
@@ -36,6 +37,7 @@ pub(crate) fn route_label(route: Route, lang: Lang) -> &'static str {
         Route::Playsets => "Playsets",
         Route::ModLibrary => "Mod Library",
         Route::Workshop => "Workshop",
+        Route::Downloads => "Downloads",
         Route::ModStudio => "Mod Studio",
         Route::Dlc => "DLC",
         Route::Saves => "Saves",
@@ -56,6 +58,7 @@ pub(super) fn route_icon(route: Route) -> &'static str {
         Route::Playsets => "\u{e768}",
         Route::ModLibrary => "\u{e71d}",
         Route::Workshop => "\u{e774}",
+        Route::Downloads => "\u{e896}",
         Route::ModStudio => "\u{e70f}",
         Route::Dlc => "\u{e7b8}",
         Route::Saves => "\u{e74e}",
@@ -76,6 +79,7 @@ pub(crate) fn route_key(route: Route) -> Option<&'static str> {
         Route::Playsets => "playsets",
         Route::ModLibrary => "mod_library",
         Route::Workshop => "workshop",
+        Route::Downloads => "downloads",
         Route::ModStudio => "mod_studio",
         Route::Dlc => "dlc",
         Route::Saves => "saves",
@@ -98,6 +102,7 @@ pub(crate) fn smoke_routes(spec: &str) -> Vec<Route> {
         Route::Playsets,
         Route::ModLibrary,
         Route::Workshop,
+        Route::Downloads,
         Route::ModStudio,
         Route::Dlc,
         Route::Saves,
@@ -133,6 +138,7 @@ pub(crate) fn parse_restorable_route(key: &str) -> Route {
         "playsets" => Route::Playsets,
         "mod_library" => Route::ModLibrary,
         "workshop" => Route::Workshop,
+        "downloads" => Route::Downloads,
         "mod_studio" => Route::ModStudio,
         "dlc" => Route::Dlc,
         "saves" => Route::Saves,

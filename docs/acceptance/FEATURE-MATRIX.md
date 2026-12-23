@@ -48,11 +48,12 @@
 | WS-01 | 工坊浏览、搜索、筛选、排序、详情与依赖 | `workshop::online::{browse,detail,comments,changelog}`, `src/ui/pages/workshop/**` | PASS | 本地扫描、缓存、六档排序、依赖树与详情；`tests/workshop_studio_ui.rs` 7/7。联机浏览、搜索、详情、依赖、评论与更新日志由 `tests/workshop_live.rs` 独立 smoke 实测通过（CS1 与 V3 在线 + 断网缓存回落）。 |
 | WS-02 | 缓存封面与元数据、离线回落 | `workshop::load_cached_workshop_items`, `refresh_workshop_page` | PASS | 真实缓存扫描与合并；`tests/steam_workshop.rs` 13/13；curl 手动代理已接并脱敏。 |
 | WS-03 | Steamworks 订阅、取消订阅与下载状态回流 | `workshop::subscription::{status,subscribe,unsubscribe}`, `--steam-host workshop_*` | PARTIAL | 短命宿主已接通 Steamworks：CS1（app 255710）实机读回 `stateBits=5`（已订阅+已安装）。真实订阅/取消订阅写入与下载状态回流**未执行**（会改用户账号状态）；V3 取接口路径已修但未复测。旧的 `workshop-actions.json` 本地队列已从代码中移除，页面直接调用 Steamworks 宿主并按读回状态显示订阅、安装、等待与下载。 |
+| WS-04 | 统一下载管理、历史和失败提示 | 创意工坊 → 下载管理 | PARTIAL | 隔离实测两种平台任务、活动数量、搜索和错误重试。模拟 Steam 等待项启动后恢复。Steam 由客户端管理下载，Paradox SDK 宿主尚未提供传输字节和速度。真实 Steam 下载及逐款回归未测。 |
 | PDX-01 | Paradox Mods 匿名目录、详情、来源切换与缓存 | 创意工坊 | PARTIAL | 都市 II 实测单来源目录和详情，CK3 实测双来源切换、Paradox 搜索与分页、Steam 默认目录和已安装列表。缓存回落和时间单测通过，桌面断网未测。逐款目录证据见 [能力核查](PARADOX-MODS-CAPABILITIES.md)。 |
 | PDX-02 | 隔离 SDK 启动、搜索、关闭与重启 | `--probe-paradox-sdk` | FAIL | Windows 本机宿主两次启动并关闭成功，SDK 对 CS2 匿名目录查询两次返回 `Forbidden`。同游戏公开 HTTP 目录可读。SDK DLL 未打包。 |
-| PDX-02A | 登录后只读查询都市 II 云端播放集 | AccountService → SDK List | PARTIAL | 真实会话恢复及 SDK 身份校验通过。已修复首次清理临时目录报错，宿主自测与 57 项隔离测试通过。SDK 返回 `legal_documents_pending`，未执行列表和成员查询，未更改订阅或播放集。 |
+| PDX-02A | 登录后只读查询都市 II 云端播放集 | AccountService → SDK List | FAIL | 2026-12-24 真实会话通过 SDK 校验，待确认法律文件为 0。在线列表接口返回 forbidden-access，SDK 外层将其包装成成功加错误。宿主现在保留拒绝访问错误，创建和订阅未执行。 |
 | PDX-02B | Paradox 法律文件 | 设置 → 账号 → 查看法律文件，云端播放集提示 | PARTIAL | 按账号、游戏和文件版本保存记录。58 项模块测试、宿主自测及隔离模拟提交、回查、重开和换号通过。2026-12-24 复现并修复确认最后一份文件时两条提示的无障碍节点 ID 重复导致的崩溃。模拟账号实际点击确认、关闭、重开通过。用户本人确认后，两代都市的 SDK 待确认数均为 0，修复版真实账号页复核通过。云端播放集提示入口未测。 |
-| PDX-03 | 播放集缺失项预览、批量下载与重试 | 播放集 → 云端播放集 | PARTIAL | CS2 副本确认默认 39 个启用缺失项，另有 6 个禁用缺失项。已接绑定目标、选择范围、共用队列、失败重试与 SDK 安装路径。隔离测试覆盖中断、部分失败和读回。待授权验证真实订阅、下载、更新、退订及进度；其他游戏的落盘格式未接入。 |
+| PDX-03 | 播放集缺失项预览、批量下载与重试 | 播放集 → 云端播放集 → 核对缺失项 | PARTIAL | 100% 字体缩放 2 项和 150% 字体缩放 39 项通过实际点击。实测全选、取消全选、单选和滚动。独立模拟宿主覆盖创建、部分失败、重开恢复、重试与安装读回。真实接口拒绝访问，服务端下载与其他游戏的落盘格式未验收。见 [下载验收](../../evidence/qa/downloads-2026-12-24.md)。 |
 | PDX-04 | 混合播放集双向同步、冲突暂停和保留选择 | 播放集 → 云端播放集 | PARTIAL | 已接绑定、冲突差异、应用本地结果及成功基线持久化。模拟两端覆盖陈旧选择、账号切换、跨端部分失败与重复同步。当前 SDK Setter 没有可验证的条件写入接口，需要修改云端的选择禁用。真实云端读回未测。 |
 | PDX-05 | 逐款完成订阅、下载、排序并验证游戏内加载 | 游戏库 → 创意工坊 → 播放集 | NOT_RUN | 缺授权测试账号与播放集，SDK 匿名目录验证受阻。真实账号、订阅及游戏配置保持只读。 |
 | STUDIO-01 | 按游戏创建本地 Mod 草稿与描述符 | `mod_studio::create_draft`, `page_mod_studio_real` | PASS | 真实创建 legacy 与 metadata 草稿；`tests/workshop_studio_ui.rs`、`tests/dlc_studio.rs`。 |

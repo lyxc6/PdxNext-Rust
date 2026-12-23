@@ -9,8 +9,9 @@ use crate::paradox_mods::{
 };
 use crate::ui::shared::{info_banner, kit_button, muted, pick, ButtonKind, Lang, Tone};
 use crate::ui::shell::AppView;
-use gpui_kit::base::Disableable as _;
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::base::{Disableable as _, StyledExt as _};
+use gpui_kit::component::{checkbox::Checkbox, WindowExt as _};
+use crate::ui::theme;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -18,6 +19,8 @@ use std::collections::HashSet;
 struct Panel {
     set: PlaySet,
     only_mod: Option<ModKey>,
+    fill_missing: bool,
+    confirm_create: bool,
     owner: Option<(String, u64)>,
     cloud: Vec<CloudPlayset>,
     bound: Option<i32>,
@@ -34,6 +37,7 @@ struct Panel {
 enum Work {
     List,
     Inspect(i32),
+    Create,
     Apply(Box<PresentedPlan>, ConflictResolution),
     Unbind(i32),
     PreviewDownload(i32),
@@ -55,23 +59,33 @@ enum ResultView {
 }
 
 impl AppView {
-    pub(super) fn open_paradox_sync(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_paradox_sync(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_paradox_controls(id, None, window, cx);
     }
 
     pub(crate) fn open_paradox_controls(
-        &self,
+        &mut self,
         id: &str,
         only_mod: Option<ModKey>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_paradox_panel(id, only_mod, false, window, cx);
+    }
+
+    pub(super) fn open_paradox_missing_preview(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_paradox_panel(id, None, true, window, cx);
+    }
+
+    fn open_paradox_panel(&mut self, id: &str, only_mod: Option<ModKey>, fill_missing: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(set) = self.playsets.iter().find(|set| set.id == id).cloned() else {
             return;
         };
         let panel = cx.new(|_| Panel {
             set,
             only_mod,
+            fill_missing,
+            confirm_create: false,
             owner: None,
             cloud: Vec::new(),
             bound: None,
@@ -87,20 +101,24 @@ impl AppView {
         let weak = cx.weak_entity();
         let lang = self.lang;
         let panel_view = panel.clone();
-        window.open_sheet(cx, move |sheet, _, app| {
+        window.open_sheet(cx, move |sheet, window, app| {
+            let preview = panel_view.read(app).download.is_some();
+            let height = window.viewport_size().height;
             sheet
-                .size(px(560.))
+                .size(px(if preview { 480. } else { 560. }))
                 .overlay(true)
                 .overlay_closable(true)
-                .title(pick(lang, "Paradox 云端播放集", "Paradox cloud playset"))
-                .child(render_panel(&panel_view, &weak, lang, app))
+                .title(if preview { pick(lang, "补齐缺失 Mod", "Fill missing mods") } else { pick(lang, "Paradox 云端播放集", "Paradox cloud playset") })
+                .child(render_panel(&panel_view, &weak, lang, height, app))
         });
         self.run_paradox_sync(panel, Work::List, cx);
     }
 
-    fn run_paradox_sync(&self, panel: Entity<Panel>, work: Work, cx: &mut Context<Self>) {
+    fn run_paradox_sync(&mut self, panel: Entity<Panel>, work: Work, cx: &mut Context<Self>) {
         let set = panel.read(cx).set.clone();
         let only_mod = panel.read(cx).only_mod.clone();
+        let fill_missing = panel.read(cx).fill_missing;
+        let open_preview = fill_missing && matches!(&work, Work::List | Work::Inspect(_) | Work::Create);
         let owner = panel.read(cx).owner.clone();
         if self
             .selected_playset()
@@ -108,6 +126,14 @@ impl AppView {
             || panel.read(cx).busy
         {
             return;
+        }
+        let marker = match &work {
+            Work::ExecuteDownload(id, _) | Work::RetryDownload(id) => Some((set.game_id.clone(), id.to_string())),
+            _ => None,
+        };
+        if let Some((game, cloud)) = &marker {
+            if self.paradox_download_active(game, cloud) { return; }
+            self.track_paradox_download(game.clone(), cloud.clone(), true, cx);
         }
         let account = self.paradox_account(cx);
         let root = self.data_root.clone();
@@ -173,6 +199,19 @@ impl AppView {
                                     account.user_id.clone(),
                                     account.revision,
                                 ))
+                            }
+                            Work::Create => {
+                                let sdk = client(&root, &set.game_id, account);
+                                if !sdk.playsets()?.is_empty() || store.bindings.values().any(|saved| {
+                                    saved.account_id == account.user_id && saved.game_id == set.game_id
+                                        && saved.local_playset_id == set.id
+                                }) {
+                                    return Err(AppError::new(ErrorKind::Conflict, "目标已变化，请刷新并选择云端播放集"));
+                                }
+                                let id = sdk.create_playset(&cloud_name(&set))?;
+                                let mut sync = SyncOrchestrator::new(&mut store, backend);
+                                sync.bind(&account.user_id, binding(id))?;
+                                Ok(ResultView::Listed(sdk.playsets()?, Some(id), false, account.user_id.clone(), account.revision))
                             }
                             Work::Inspect(id) => {
                                 let binding = binding(id);
@@ -286,6 +325,9 @@ impl AppView {
                 })
                 .await;
             let _ = view.update(cx, |this, cx| {
+                if let Some((game, cloud)) = marker {
+                    this.track_paradox_download(game, cloud, false, cx);
+                }
                 let applied = matches!(result, Ok(ResultView::Applied));
                 let downloaded = matches!(result, Ok(ResultView::Downloaded(..)));
                 panel.update(cx, |panel, cx| {
@@ -293,6 +335,7 @@ impl AppView {
                     match result {
                         Ok(ResultView::Listed(sets, bound, queued, owner, revision)) => {
                             panel.cloud = sets;
+                            panel.confirm_create = false;
                             panel.owner = Some((owner, revision));
                             panel.bound = bound;
                             panel.plan = None;
@@ -360,6 +403,11 @@ impl AppView {
                     }
                     cx.notify();
                 });
+                if open_preview && panel.read(cx).notice.is_none() {
+                    if let Some(id) = panel.read(cx).bound {
+                        this.run_paradox_sync(panel.clone(), Work::PreviewDownload(id), cx);
+                    }
+                }
                 if applied {
                     this.refresh_playsets(cx);
                 }
@@ -374,6 +422,10 @@ impl AppView {
     }
 }
 
+fn cloud_name(set: &PlaySet) -> String {
+    set.name.chars().filter(|ch| !ch.is_control()).take(40).collect::<String>() + " (PdxNext)"
+}
+
 fn can_apply(plan: &PresentedPlan, choice: ConflictResolution) -> bool {
     sync::resolve_sync(&plan.plan, choice)
         .is_ok_and(|decision| matches!(decision, SyncDecision::Merged(merge) if merge.cloud == plan.plan.cloud))
@@ -383,6 +435,7 @@ fn render_panel(
     panel: &Entity<Panel>,
     view: &WeakEntity<AppView>,
     lang: Lang,
+    height: Pixels,
     app: &App,
 ) -> AnyElement {
     let state = panel.read(app);
@@ -392,7 +445,7 @@ fn render_panel(
         .flex()
         .flex_col()
         .gap_3()
-        .child(div().text_lg().child(state.set.name.clone()));
+        .when(state.download.is_none(), |body| body.child(div().text_lg().child(state.set.name.clone())));
     if !sdk::host_available() {
         return body
             .child(info_banner(
@@ -406,7 +459,7 @@ fn render_panel(
             .into_any_element();
     }
     if let Some((message, tone)) = &state.notice {
-        body = body.child(info_banner(message.clone(), *tone));
+        body = body.child(div().id("paradox-panel-notice").child(info_banner(message.clone(), *tone)));
         if message == sdk::LEGAL_PENDING {
             let view = view.clone();
             let game = state.set.game_id.clone();
@@ -486,67 +539,86 @@ fn render_panel(
         }
         let selected_count = selected_plan.selected().len();
         let id = binding.cloud_playset_id.parse::<i32>().unwrap_or_default();
+        let target_name = state.cloud.iter().find(|set| set.id == id).map(|set| set.name.clone())
+            .unwrap_or_else(|| format!("#{id}"));
+        let entries = plan.selected();
+        let total = entries.len();
+        let typography = theme::typography();
+        let row_height = px((typography.body() + typography.helper() + 18.).max(54.));
+        let list_height = row_height * total.min(6) as f32;
         let mut rows = div()
             .id("paradox-download-items")
-            .flex_1()
+            .h(list_height.min((height - px(270.)).max(row_height)))
+            .rounded_md().border_1().border_color(rgb(theme::BORDER()))
             .min_h_0()
             .overflow_y_scroll();
-        for (index, item) in plan.selected().into_iter().enumerate() {
+        for (index, item) in entries.iter().enumerate() {
             let selected = !state.excluded.contains(&item.key);
             let (key, panel) = (item.key.clone(), panel.clone());
-            let title = item.display_name.as_deref().unwrap_or(&item.key.mod_id);
+            let title = item.display_name.clone().unwrap_or_else(|| format!("Paradox Mod #{}", item.key.mod_id));
             let status = match item.status {
                 PlanStatus::Repair => pick(lang, "修复下载", "Repair download"),
                 PlanStatus::Subscribe => pick(lang, "订阅并下载", "Subscribe and download"),
                 _ => pick(lang, "待核对", "Check required"),
             };
+            let mod_id = item.key.mod_id.clone();
+            let selection_label = title.clone();
             rows = rows.child(
-                div()
-                    .id(("paradox-download-item", index))
-                    .py_1()
-                    .child(
-                        kit_button("paradox-download-select", ButtonKind::Secondary)
-                            .label(format!(
-                                "{} {title} · {status}",
-                                if selected { "✓" } else { "○" }
-                            ))
-                            .on_click(move |_, _, app| {
-                                panel.update(app, |panel, cx| {
-                                    if !panel.excluded.remove(&key) {
-                                        panel.excluded.insert(key.clone());
-                                    }
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                    .when(!item.dependencies.is_empty(), |row| {
-                        row.child(div().text_sm().child(format!(
-                                "{} {}",
-                                pick(lang, "缓存依赖", "Cached dependencies"),
-                                item.dependencies
-                                    .iter()
-                                    .map(|key| key.mod_id.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            )))
-                    }),
+                div().id(("paradox-download-item", index)).h(row_height).px_3()
+                    .flex().items_center().gap_3()
+                    .when(index > 0, |row| row.border_t_1().border_color(rgb(theme::BORDER())))
+                    .hover(|row| row.bg(rgb(theme::SURFACE_HI())))
+                    .child(Checkbox::new(("paradox-download-check", index))
+                        .checked(selected).aria_label(selection_label)
+                        .on_change(move |checked, _, app| panel.update(app, |state, cx| {
+                            if *checked { state.excluded.remove(&key); } else { state.excluded.insert(key.clone()); }
+                            cx.notify();
+                        })))
+                    .child(div().size(px(32.)).flex_shrink_0().rounded_md().bg(rgb(theme::SURFACE_ACTIVE()))
+                        .flex().items_center().justify_center().text_sm().text_color(rgb(theme::MUTED())).child("Mod"))
+                    .child(div().min_w_0().flex_1().flex().flex_col()
+                        .child(div().truncate().text_size(px(typography.body())).child(title))
+                        .child(muted(format!("#{mod_id}"))))
+                    .child(div().flex_shrink_0().rounded_md().bg(rgb(theme::SURFACE_HI())).px_2().py_1()
+                        .child(muted(status))),
             );
         }
+        let all_keys = entries.iter().map(|item| item.key.clone()).collect::<Vec<_>>();
+        let all_selected = total != 0 && selected_count == total;
+        let toggle_panel = panel.clone();
         let (view, panel) = (view.clone(), panel.clone());
-        return body.child(format!("{} #{id} · {} {selected_count}",
-                pick(lang, "目标云端播放集", "Cloud playset"), pick(lang, "已选择", "Selected")))
-            .child(muted(pick(lang,
-                "SDK 会同时核对该云端播放集的已订阅内容。依赖来自已缓存的详情。",
-                "The SDK also checks existing subscriptions in this cloud playset. Dependencies are from cached details.",
-            )))
-            .child(rows)
-            .child(kit_button("paradox-download-execute", ButtonKind::Primary)
-                .label(pick(lang, "确认并开始下载", "Confirm and download"))
-                .disabled(selected_count == 0)
-                .on_click(move |_, _, app| {
-                    let _ = view.update(app, |this, cx| this.run_paradox_sync(panel.clone(),
-                        Work::ExecuteDownload(id, Box::new(selected_plan.clone())), cx));
-                }))
+        let summary = match lang {
+            Lang::Zh => format!("已选 {selected_count} / {total}"),
+            Lang::En => format!("{selected_count} of {total} selected"),
+        };
+        return body
+            .child(div().flex().flex_col().gap_1()
+                .child(muted(pick(lang, "目标云端播放集", "Target cloud playset")))
+                .child(div().truncate().text_base().font_semibold().child(target_name)))
+            .child(muted(pick(lang, "勾选要补齐的 Mod。需订阅的项目会加入此播放集。", "Choose the missing mods to install. New subscriptions go to this playset.")))
+            .child(div().flex().items_center().justify_between()
+                .child(kit_button("paradox-download-all", ButtonKind::Ghost)
+                    .label(if all_selected { pick(lang, "取消全选", "Clear selection") } else { pick(lang, "全选", "Select all") })
+                    .disabled(total == 0)
+                    .on_click(move |_, _, app| toggle_panel.update(app, |state, cx| {
+                        state.excluded.clear();
+                        if all_selected { state.excluded.extend(all_keys.iter().cloned()); }
+                        cx.notify();
+                    })))
+                .child(muted(summary)))
+            .when(total == 0, |body| body.child(muted(pick(lang, "没有符合条件的缺失 Mod。", "No eligible missing mods."))))
+            .when(total > 0, |body| body.child(rows))
+            .child(div().flex().justify_end().gap_2().pt_3().pb_2().mt_1().border_t_1().border_color(rgb(theme::BORDER()))
+                .child(kit_button("paradox-download-cancel", ButtonKind::Secondary)
+                    .label(pick(lang, "取消", "Cancel"))
+                    .on_click(|_, window, app| window.close_sheet(app)))
+                .child(kit_button("paradox-download-execute", ButtonKind::Primary)
+                    .label(format!("{}（{selected_count}）", pick(lang, "开始下载", "Download")))
+                    .disabled(selected_count == 0)
+                    .on_click(move |_, _, app| {
+                        let _ = view.update(app, |this, cx| this.run_paradox_sync(panel.clone(),
+                            Work::ExecuteDownload(id, Box::new(selected_plan.clone())), cx));
+                    })))
             .into_any_element();
     }
     if let Some(plan) = &state.plan {
@@ -661,6 +733,24 @@ fn render_panel(
         ));
     }
     let mut buttons = div().flex().flex_wrap().gap_2();
+    if state.bound.is_none() && state.cloud.is_empty() && state.owner.is_some() {
+        if state.confirm_create {
+            let name = cloud_name(&state.set);
+            body = body.child(muted(match lang {
+                Lang::Zh => format!("将新建空的云端播放集「{name}」，随后可预览要下载的 Mod。"),
+                Lang::En => format!("Create an empty cloud playset named {name}, then preview the missing mods."),
+            }));
+            let (view, panel) = (view.clone(), panel.clone());
+            buttons = buttons.child(kit_button("paradox-create-confirm", ButtonKind::Primary)
+                .label(pick(lang, "确认新建云端播放集", "Confirm cloud playset creation"))
+                .on_click(move |_, _, app| { let _ = view.update(app, |this, cx| this.run_paradox_sync(panel.clone(), Work::Create, cx)); }));
+        } else {
+            let panel = panel.clone();
+            buttons = buttons.child(kit_button("paradox-create", ButtonKind::Secondary)
+                .label(pick(lang, "新建云端播放集", "Create cloud playset"))
+                .on_click(move |_, _, app| panel.update(app, |state, cx| { state.confirm_create = true; cx.notify(); })));
+        }
+    }
     if let Some(id) = state.bound {
         if state.set.game_id == "cities_skylines_2" {
             let (download_view, download_panel) = (view.clone(), panel.clone());

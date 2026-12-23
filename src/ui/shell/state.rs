@@ -256,6 +256,7 @@ pub struct AppView {
     pub(crate) studio_ui: crate::ui::pages::workshop_studio::StudioUi,
     pub(crate) selects: crate::ui::shared::SelectRegistry,
     pub(crate) search_suggests: crate::ui::shared::SearchSuggestRegistry,
+    pub(super) downloads: super::downloads::DownloadsPage,
     pub(crate) workshop_downloads: super::workshop_downloads::WorkshopDownloadsState,
     pub(crate) image_cache: Entity<crate::ui::shared::BoundedImageCache>,
 }

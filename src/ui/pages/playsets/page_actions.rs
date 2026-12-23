@@ -17,49 +17,6 @@ use super::interaction::state::{
 use super::layout::*;
 
 impl AppView {
-    pub(super) fn open_paradox_missing_preview(
-        &self,
-        set_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use gpui_kit::component::WindowExt as _;
-
-        let Some(set) = self.playsets.iter().find(|set| set.id == set_id) else { return };
-        let lang = self.lang;
-        let name = set.name.clone();
-        let rows: Vec<_> = missing_paradox_members(&self.mods, set)
-            .into_iter()
-            .map(|(item, entry)| {
-                let id = pdx_source_id(&item.mod_id).unwrap_or(&item.mod_id);
-                let name = cached_paradox_name(entry, &item.mod_id, &self.playset_page.paradox_names)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| safe_row_name(entry, &item.mod_id, lang));
-                (name, id.to_owned())
-            })
-            .collect();
-        window.open_sheet(cx, move |sheet, _, _| {
-            let count = rows.len();
-            sheet.size(px(420.)).overlay(true).overlay_closable(true)
-                .title(pick(lang, "待补齐的 Paradox Mods", "Missing Paradox Mods"))
-                .child(div().size_full().flex().flex_col().gap_3()
-                    .child(div().text_lg().child(name.clone()))
-                    .child(format!("{} {count}", pick(lang, "已启用但缺少文件", "Enabled and missing files")))
-                    .child(muted(pick(lang,
-                        "先在「云端播放集」绑定目标，再核对订阅状态。",
-                        "Link a cloud playset to check subscription status.",
-                    )))
-                    .child(div().id("paradox-missing-rows").flex_1().min_h_0().overflow_y_scroll()
-                        .children(rows.iter().map(|(name, id)| {
-                            div().id(SharedString::from(format!("missing-paradox-{id}")))
-                                .py_1().flex().flex_col()
-                                .child(name.clone())
-                                .child(div().text_color(rgb(crate::ui::theme::MUTED()))
-                                    .child(format!("Paradox Mods · {id}")))
-                        }))))
-        });
-    }
-
     pub(crate) fn selected_playset(&self) -> Option<&PlaySet> {
         let id = self.selected_playset_id.as_deref()?;
         self.playsets.iter().find(|set| set.id == id)

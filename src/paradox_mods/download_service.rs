@@ -41,6 +41,7 @@ pub fn preview(
     let cloud = backend.sdk.members(backend.playset)?;
     let mods = crate::mods::scan_mods(game, &[])?;
     let catalog_names = super::catalog::cached_names(root, &game.id);
+    let local_names = crate::mods::cached_paradox_names(game);
     let mut members = Vec::new();
     let mut dependencies = BTreeMap::new();
     for member in &set.mods {
@@ -78,7 +79,8 @@ pub fn preview(
                 SubscriptionState::NotSubscribed
             },
             version: remote.and_then(|row| row.version.clone()),
-            display_name: catalog_names.get(id).cloned(),
+            display_name: catalog_names.get(id).or_else(|| local_names.get(id)).cloned()
+                .or_else(|| remote.map(|row| row.name.clone())).filter(|name| !name.trim().is_empty()),
         });
     }
     if let Some(keys) = selected.as_ref().filter(|_| allow_new) {
@@ -116,7 +118,8 @@ pub fn preview(
                     SubscriptionState::NotSubscribed
                 },
                 version: remote.and_then(|row| row.version.clone()),
-                display_name: catalog_names.get(&key.mod_id).cloned(),
+                display_name: catalog_names.get(&key.mod_id).or_else(|| local_names.get(&key.mod_id)).cloned()
+                    .or_else(|| remote.map(|row| row.name.clone())).filter(|name| !name.trim().is_empty()),
             });
         }
     }
@@ -177,6 +180,36 @@ pub fn retry_failed(
     let mut backend = Backend::new(root, game, account, binding)?;
     let path = file(root, &backend.target)?;
     DownloadRunner::new(&mut backend, StoreFile(&path)).retry_failed(None)
+}
+
+pub fn resume_task(root: &Path, game: &GameInstallation, account: &AccountSnapshot, binding: &SyncBinding, key: ModKey, queued: bool) -> AppResult<RunReport> {
+    let mut backend = Backend::new(root, game, account, binding)?;
+    let path = file(root, &backend.target)?;
+    let mut runner = DownloadRunner::new(&mut backend, StoreFile(&path));
+    if queued { runner.run_selected(Some(&[key])) } else { runner.retry_failed(Some(&[key])) }
+}
+
+pub fn history(root: &Path, account: &str) -> AppResult<Vec<downloads::DownloadTask>> {
+    let directory = root.join("paradox-downloads");
+    let entries = match std::fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(AppError::path(&directory, error)),
+    };
+    let mut rows = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|error| AppError::path(&directory, error))?.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") { continue; }
+        let bytes = std::fs::read(&path).map_err(|error| AppError::path(&path, error))?;
+        let store: DownloadStore = serde_json::from_slice(&bytes)
+            .map_err(|_| AppError::new(ErrorKind::InvalidData, "下载队列格式无效"))?;
+        store.validate()?;
+        if store.queue.target.account_id == account && path == file(root, &store.queue.target)? {
+            rows.extend(store.queue.tasks);
+        }
+    }
+    rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(rows)
 }
 
 pub fn queue_exists(root: &Path, binding: &SyncBinding) -> bool {

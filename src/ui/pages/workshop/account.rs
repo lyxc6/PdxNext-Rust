@@ -43,6 +43,13 @@ impl AppView {
             change,
             move |this, result, cx| {
                 this.workshop_ui.account_ops.remove(&(app_id, id));
+                if let Ok(state) = &result {
+                    if change {
+                        this.track_workshop_download(game_id.clone(), &tracked_item, *state, None, cx);
+                    } else {
+                        this.untrack_workshop_download(app_id, id);
+                    }
+                }
                 if !this.is_current_workshop(&game_id, app_id) {
                     return;
                 }
@@ -70,27 +77,10 @@ impl AppView {
                         }
                     }
                 }
-                if subscribe.is_some() {
-                    if let Ok(state) = &result {
-                        if change {
-                            this.track_workshop_download(
-                                game_id.clone(),
-                                &tracked_item,
-                                *state,
-                                None,
-                                cx,
-                            );
-                        } else {
-                            this.untrack_workshop_download(app_id, id);
-                        }
-                        this.start_load_active(cx);
-                        let page = this
-                            .workshop_ui
-                            .request
-                            .as_ref()
-                            .map_or(1, |request| request.page);
-                        this.load_workshop_page(page, false, true, cx);
-                    }
+                if result.is_ok() {
+                    this.start_load_active(cx);
+                    let page = this.workshop_ui.request.as_ref().map_or(1, |request| request.page);
+                    this.load_workshop_page(page, false, true, cx);
                 }
                 cx.notify();
             },

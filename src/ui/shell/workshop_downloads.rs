@@ -106,6 +106,7 @@ impl TrackedDownload {
 /// Shared state for tracked downloads and optional persistent Steam daemons.
 pub(crate) struct WorkshopDownloadsState {
     pub(crate) items: BTreeMap<(u32, u64), TrackedDownload>,
+    pub(crate) history: BTreeMap<(u32, u64), TrackedDownload>,
     pub(crate) daemons: Arc<Mutex<HashMap<u32, DaemonHandle>>>,
     pub(crate) active_daemon_apps: Vec<u32>,
     pub(crate) polling: bool,
@@ -113,13 +114,44 @@ pub(crate) struct WorkshopDownloadsState {
 }
 
 impl WorkshopDownloadsState {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(root: &std::path::Path) -> Self {
+        let saved: Vec<SavedDownload> = std::fs::read(root.join("steam-workshop-downloads.json"))
+            .ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let mut items = BTreeMap::new();
+        let mut history = BTreeMap::new();
+        for item in saved {
+            let table = if item.completed { &mut history } else { &mut items };
+            table.insert((item.app_id, item.item_id), item.into_tracked());
+        }
         Self {
-            items: BTreeMap::new(),
+            items,
+            history,
             daemons: Arc::new(Mutex::new(HashMap::new())),
             active_daemon_apps: Vec::new(),
             polling: false,
             poll_epoch: 0,
+        }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedDownload {
+    game_id: String,
+    app_id: u32,
+    item_id: u64,
+    title: String,
+    expected_total: Option<u64>,
+    completed: bool,
+}
+
+impl SavedDownload {
+    fn into_tracked(self) -> TrackedDownload {
+        TrackedDownload {
+            game_id: self.game_id, app_id: self.app_id, item_id: self.item_id, title: self.title,
+            preview_path: None, expected_total: self.expected_total,
+            state: SubscriptionState::from_bits(if self.completed { 5 } else { 1 }),
+            download: None, speed_bps: None, last_bytes: 0, last_sample_at: Instant::now(),
+            source: ProgressSource::Local, last_error: None,
         }
     }
 }
@@ -250,6 +282,20 @@ impl AppView {
         cx.notify();
     }
 
+    fn persist_workshop_downloads(&self) {
+        let snapshot = self.workshop_downloads.items.values().map(|item| (item, false))
+            .chain(self.workshop_downloads.history.values().map(|item| (item, true)))
+            .map(|(item, completed)| SavedDownload {
+                game_id: item.game_id.clone(), app_id: item.app_id, item_id: item.item_id,
+                title: item.title.clone(), expected_total: item.expected_total, completed,
+            }).collect::<Vec<_>>();
+        if let Ok(bytes) = serde_json::to_vec(&snapshot) {
+            if let Err(error) = crate::settings::atomic_write(&self.data_root.join("steam-workshop-downloads.json"), &bytes) {
+                eprintln!("Steam download history: {error}");
+            }
+        }
+    }
+
     pub(crate) fn track_workshop_download(
         &mut self,
         game_id: String,
@@ -274,6 +320,7 @@ impl AppView {
         } else {
             item.title.clone()
         };
+        self.workshop_downloads.history.remove(&(item.app_id, item_id));
         self.workshop_downloads.items.insert(
             (item.app_id, item_id),
             TrackedDownload {
@@ -292,12 +339,14 @@ impl AppView {
                 last_error: None,
             },
         );
+        self.persist_workshop_downloads();
         self.ensure_workshop_download_poller(cx);
         cx.notify();
     }
 
     pub(crate) fn untrack_workshop_download(&mut self, app_id: u32, item_id: u64) {
         self.workshop_downloads.items.remove(&(app_id, item_id));
+        self.persist_workshop_downloads();
     }
 
     pub(crate) fn execute_workshop_subscription_change(
@@ -609,10 +658,13 @@ impl AppView {
                                     .apply_account_state(app_id, item_id, state);
                             }
                             PollItemOutcome::Completed { state } => {
-                                if let Some(entry) =
+                                if let Some(mut entry) =
                                     this.workshop_downloads.items.remove(&(app_id, item_id))
                                 {
-                                    completed_titles.push(entry.title);
+                                    completed_titles.push(entry.title.clone());
+                                    entry.state = state;
+                                    entry.last_error = None;
+                                    this.workshop_downloads.history.insert((app_id, item_id), entry);
                                 }
                                 this.workshop_ui
                                     .apply_account_state(app_id, item_id, state);
@@ -641,6 +693,7 @@ impl AppView {
                     }
 
                     if any_finished {
+                        this.persist_workshop_downloads();
                         this.start_load_active(cx);
                     }
                     if !completed_titles.is_empty() {

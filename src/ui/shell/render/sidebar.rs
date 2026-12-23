@@ -20,12 +20,13 @@ struct NavRowPlacement {
     height: f32,
 }
 
-const MAIN_NAV_ROUTES: [Route; 9] = [
+const MAIN_NAV_ROUTES: [Route; 10] = [
     Route::Home,
     Route::Library,
     Route::Playsets,
     Route::ModLibrary,
     Route::Workshop,
+    Route::Downloads,
     Route::ModStudio,
     Route::Dlc,
     Route::Saves,
@@ -153,9 +154,11 @@ impl AppView {
                     | (Route::Settings, Route::Accounts | Route::Mcp | Route::Updates)
             );
         let label = route_label(route, self.lang);
+        let count = if route == Route::Downloads { self.active_download_count() } else { 0 };
+        let label = if count > 0 { format!("{label} ({count})") } else { label.to_owned() };
         let nav_tip = format!(
             "{} · {}",
-            route_label(route, Lang::Zh),
+            if count > 0 { format!("{} ({count})", route_label(route, Lang::Zh)) } else { route_label(route, Lang::Zh).to_owned() },
             route_label(route, Lang::En),
         );
         let (ink, muted_ink) = self.home_ink();

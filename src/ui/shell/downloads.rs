@@ -1,0 +1,275 @@
+use super::prelude::*;
+use super::AppView;
+use crate::paradox_mods::{download_service, downloads::{DownloadState, DownloadTask, ModKey, TargetKey}, sync_store::SyncStore};
+use crate::ui::shared::{kit_button, kit_select, muted, styled_text, ButtonKind, SelectOption, TextKind, Tone};
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::input::Input;
+use std::collections::HashSet;
+
+pub(super) struct DownloadsPage {
+    search: Entity<InputState>,
+    platform: usize,
+    status: usize,
+    game: Option<String>,
+    account: Option<String>,
+    rows: Vec<DownloadTask>,
+    error: Option<String>,
+    polling: bool,
+    pub(crate) active: HashSet<(String, String)>,
+}
+
+impl DownloadsPage {
+    pub(super) fn new(lang: Lang, window: &mut Window, cx: &mut Context<AppView>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(pick(lang, "搜索 Mod 名称或 ID", "Search mod name or ID")).clean_on_escape());
+        cx.subscribe_in(&search, window, |_, _, _: &InputEvent, _, cx| cx.notify()).detach();
+        Self { search, platform: 0, status: 0, game: None, account: None, rows: Vec::new(), error: None, polling: false, active: HashSet::new() }
+    }
+}
+
+const ALL: usize = 0;
+const WAITING: usize = 1;
+const DOWNLOADING: usize = 2;
+const COMPLETED: usize = 3;
+const FAILED: usize = 4;
+const INTERRUPTED: usize = 5;
+
+fn paradox_status(state: DownloadState, live: bool) -> usize {
+    match state {
+        DownloadState::Installed => COMPLETED,
+        DownloadState::Failed => FAILED,
+        DownloadState::Cancelled | DownloadState::Interrupted => INTERRUPTED,
+        _ if !live => INTERRUPTED,
+        DownloadState::Downloading | DownloadState::Installing => DOWNLOADING,
+        _ => WAITING,
+    }
+}
+
+fn status_label(lang: Lang, status: usize) -> &'static str {
+    match status {
+        WAITING => pick(lang, "等待", "Waiting"),
+        DOWNLOADING => pick(lang, "下载中", "Downloading"),
+        COMPLETED => pick(lang, "已完成", "Completed"),
+        FAILED => pick(lang, "失败", "Failed"),
+        INTERRUPTED => pick(lang, "已中断", "Interrupted"),
+        _ => pick(lang, "全部状态", "All statuses"),
+    }
+}
+
+impl AppView {
+    pub(crate) fn active_download_count(&self) -> usize {
+        self.workshop_downloads.items.values().filter(|item| item.last_error.is_none()).count()
+            + self.downloads.active.iter().map(|(game, cloud)| self.downloads.rows.iter().filter(|row| {
+                &row.target.game_id == game && &row.target.playset_id == cloud
+                    && matches!(paradox_status(row.state, true), WAITING | DOWNLOADING)
+            }).count().max(1)).sum::<usize>()
+    }
+
+    pub(crate) fn paradox_download_active(&self, game: &str, cloud: &str) -> bool {
+        self.downloads.active.iter().any(|(g, c)| g == game && c == cloud)
+    }
+
+    pub(crate) fn track_paradox_download(&mut self, game: String, cloud: String, active: bool, cx: &mut Context<Self>) {
+        if active {
+            self.downloads.active.insert((game, cloud));
+            self.poll_download_history(cx);
+        } else {
+            self.downloads.active.remove(&(game, cloud));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn paradox_mod_download_label(&self, game: &str, id: &str) -> Option<&'static str> {
+        self.downloads.rows.iter().find_map(|row| {
+            let live = self.paradox_download_active(game, &row.target.playset_id);
+            let status = paradox_status(row.state, live);
+            (row.target.game_id == game && row.key.mod_id == id && live && matches!(status, WAITING | DOWNLOADING))
+                .then(|| status_label(self.lang, status))
+        })
+    }
+
+    fn poll_download_history(&mut self, cx: &mut Context<Self>) {
+        if self.downloads.polling { return; }
+        self.downloads.polling = true;
+        let account = self.paradox_account(cx);
+        let root = self.data_root.clone();
+        cx.spawn(async move |view, cx| {
+            loop {
+                if let Some(owner) = account.try_user_id() {
+                    let _ = view.update(cx, |this, cx| {
+                        if this.downloads.account != owner {
+                            this.downloads.account = owner.clone();
+                            this.downloads.rows.clear();
+                            cx.notify();
+                        }
+                    });
+                }
+                let Ok(owner) = view.update(cx, |this, _| this.downloads.account.clone()) else { break; };
+                let result = if let Some(owner) = owner {
+                    let root = root.clone();
+                    cx.background_executor().spawn(async move { download_service::history(&root, &owner) }).await
+                } else { Ok(Vec::new()) };
+                let Ok(keep_polling) = view.update(cx, |this, cx| {
+                    let keep = this.route == Route::Downloads || !this.downloads.active.is_empty();
+                    match result {
+                        Ok(rows) => { this.downloads.rows = rows; this.downloads.error = None; }
+                        Err(error) => { this.downloads.error = Some(error.message); }
+                    }
+                    this.downloads.polling = keep;
+                    if keep { cx.notify(); }
+                    keep
+                }) else { break; };
+                if !keep_polling { break; }
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            }
+        }).detach();
+    }
+
+    fn retry_paradox_download(&mut self, target: TargetKey, key: ModKey, queued: bool, cx: &mut Context<Self>) {
+        let marker = (target.game_id.clone(), target.playset_id.clone());
+        if self.downloads.active.contains(&marker) { return; }
+        let Some(game) = self.games.iter().find(|game| game.id == target.game_id).cloned() else { return; };
+        let account = self.paradox_account(cx);
+        let root = self.data_root.clone();
+        self.track_paradox_download(marker.0.clone(), marker.1.clone(), true, cx);
+        cx.spawn(async move |view, cx| {
+            let result = cx.background_executor().spawn(async move {
+                let lease = account.lease()?;
+                account.with_authorized(&lease, |account| {
+                    let store = SyncStore::open(&root)?;
+                    let binding = store.bindings.values().find(|binding| {
+                        binding.account_id == target.account_id && binding.game_id == target.game_id && binding.cloud_playset_id == target.playset_id
+                    }).ok_or_else(|| AppError::new(crate::contracts::ErrorKind::Conflict, "下载目标已解绑"))?;
+                    download_service::resume_task(&root, &game, account, &binding.binding(), key, queued)
+                })?
+            }).await;
+            let _ = view.update(cx, |this, cx| {
+                this.track_paradox_download(marker.0, marker.1, false, cx);
+                match result {
+                    Ok(_) => { this.reload(cx); }
+                    Err(error) => this.notify_toast(error.message, Tone::Red, cx),
+                }
+            });
+        }).detach();
+    }
+
+    pub(super) fn page_downloads(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.poll_download_history(cx);
+        let lang = self.lang;
+        let state = &self.downloads;
+        let query = state.search.read(cx).value().to_lowercase();
+        let matches = |game: &str, title: &str, id: &str, status| {
+            state.game.as_deref().is_none_or(|active| active == game)
+                && (state.status == ALL || state.status == status)
+                && (title.to_lowercase().contains(&query) || id.contains(&query))
+        };
+        let platform_options = [pick(lang, "全部平台", "All platforms"), "Steam", "Paradox Mods"]
+            .into_iter().enumerate().map(|(index, label)| SelectOption::new(index.to_string(), label)).collect();
+        let game_options = std::iter::once(SelectOption::new("", pick(lang, "全部游戏", "All games")))
+            .chain(self.games.iter().map(|game| SelectOption::new(game.id.clone(), game.display_name.clone())))
+            .collect();
+        let statuses = (ALL..=INTERRUPTED).map(|status| SelectOption::new(status.to_string(), status_label(lang, status))).collect();
+        let filters = div().flex().items_center().gap_2().flex_wrap()
+            .child(div().flex_1().min_w(px(160.)).child(Input::new(&state.search).w_full()
+                .aria_label(pick(lang, "搜索 Mod 名称或 ID", "Search mod name or ID"))))
+            .child(div().w(px(160.)).child(kit_select(&self.selects, "download-game", game_options,
+                Some(state.game.clone().unwrap_or_default()), window, cx, |value, this, _, cx| {
+                    this.downloads.game = (!value.is_empty()).then_some(value); cx.notify();
+                }).accessibility_label(pick(lang, "按游戏筛选", "Filter by game"))))
+            .child(div().w(px(130.)).child(kit_select(&self.selects, "download-platform", platform_options,
+                Some(state.platform.to_string()), window, cx, |value, this, _, cx| {
+                    this.downloads.platform = value.parse().unwrap_or_default(); cx.notify();
+                }).accessibility_label(pick(lang, "按平台筛选", "Filter by platform"))))
+            .child(div().w(px(130.)).child(kit_select(&self.selects, "download-status", statuses,
+                Some(state.status.to_string()), window, cx, |value, this, _, cx| {
+                    this.downloads.status = value.parse().unwrap_or_default(); cx.notify();
+                }).accessibility_label(pick(lang, "按状态筛选", "Filter by status"))));
+        let mut rows = Vec::new();
+        if state.platform != 2 {
+            for item in self.workshop_downloads.items.values().chain(self.workshop_downloads.history.values()) {
+                let id = item.item_id.to_string();
+                let installed = item.state.installed && !item.state.needs_update && !item.state.downloading && !item.state.download_pending;
+                let status = if item.last_error.is_some() { FAILED } else if installed { COMPLETED } else if item.state.downloading { DOWNLOADING } else { WAITING };
+                if !matches(&item.game_id, &item.title, &id, status) { continue; }
+                let caption = item.last_error.clone().unwrap_or_else(|| if installed { String::new() } else { item.progress_summary(lang) });
+                let mut row = download_row(&item.title, &format!("Steam · {} · #{id}", self.download_game_label(&item.game_id)), lang, status, caption, item.percent());
+                let (app_id, item_id) = (item.app_id, item.item_id);
+                if installed {
+                    row = row.child(kit_button(("steam-open", rows.len()), ButtonKind::Ghost).label(pick(lang,"打开位置","Open folder"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let path = crate::games::steam_libraries().into_iter().map(|root| root.join("steamapps/workshop/content").join(app_id.to_string()).join(item_id.to_string())).find(|path| path.is_dir());
+                            this.open_download_folder(path, cx);
+                        })));
+                }
+                if status == FAILED {
+                    row = row.child(kit_button(("steam-recheck", rows.len()), ButtonKind::Secondary).label(pick(lang,"重新跟踪","Retry tracking"))
+                        .on_click(cx.listener(|this, _, _, cx| this.ensure_workshop_download_poller(cx))));
+                }
+                rows.push(row);
+            }
+        }
+        if state.platform != 1 {
+            for item in &state.rows {
+                let live = state.active.contains(&(item.target.game_id.clone(), item.target.playset_id.clone()));
+                let status = paradox_status(item.state, live);
+                let title = item.display_name.as_deref().unwrap_or(&item.key.mod_id);
+                if !matches(&item.target.game_id, title, &item.key.mod_id, status) { continue; }
+                let caption = item.error.clone().unwrap_or_default();
+                let mut row = download_row(title, &format!("Paradox Mods · {} · #{}", self.download_game_label(&item.target.game_id), item.key.mod_id), lang, status, caption, None);
+                if !live && matches!(status, FAILED | INTERRUPTED) && item.state != DownloadState::Cancelled && self.games.iter().any(|game| game.id == item.target.game_id) {
+                    let (target, key, queued) = (item.target.clone(), item.key.clone(), matches!(item.state, DownloadState::Queued | DownloadState::WaitingDownload));
+                    row = row.child(kit_button(("paradox-retry", rows.len()), ButtonKind::Secondary).label(if queued { pick(lang,"继续","Resume") } else { pick(lang,"重试","Retry") })
+                        .on_click(cx.listener(move |this, _, _, cx| this.retry_paradox_download(target.clone(), key.clone(), queued, cx))));
+                } else if status == COMPLETED {
+                    let path = self.games.iter().find(|game| game.id == item.target.game_id).map(|game| game.mod_path.join("pdx_mods"));
+                    row = row.child(kit_button(("paradox-open", rows.len()), ButtonKind::Ghost).label(pick(lang,"打开位置","Open folder"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_download_folder(path.clone(), cx))));
+                }
+                rows.push(row);
+            }
+        }
+        let empty = if state.game.is_some() || state.platform != ALL || state.status != ALL || !query.is_empty() {
+            pick(lang, "没有符合条件的任务", "No matching downloads")
+        } else {
+            pick(lang, "暂无下载任务", "No downloads yet")
+        };
+        div().size_full().min_h_0().flex().flex_col().gap_4()
+            .child(styled_text(pick(lang, "下载管理", "Downloads"), TextKind::H2, theme::TEXT(), true))
+            .child(filters)
+            .children(state.error.iter().map(|error| muted(error.clone())))
+            .child(div().id("download-rows").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2()
+                .when(rows.is_empty(), |list| list.child(div().w_full().max_w(px(600.)).mx_auto().mt_8().p_6().rounded_md()
+                    .bg(rgb(theme::SURFACE_HI())).flex().flex_col().items_center().gap_3()
+                    .child(styled_text(empty, TextKind::Body, theme::TEXT(), true))
+                    .child(kit_button("downloads-browse", ButtonKind::Secondary).label(pick(lang, "打开创意工坊", "Open Workshop"))
+                        .on_click(cx.listener(|this, _, window, cx| this.goto(Route::Workshop, window, cx))))))
+                .children(rows.into_iter().enumerate().map(|(index, row)| div().id(("download-row", index)).child(row))))
+            .into_any_element()
+    }
+
+    fn download_game_label<'a>(&'a self, id: &'a str) -> &'a str {
+        self.games.iter().find(|game| game.id == id).map_or(id, |game| game.display_name.as_str())
+    }
+
+    fn open_download_folder(&mut self, path: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if path.filter(|path| path.is_dir()).is_none_or(|path| std::process::Command::new("explorer.exe").arg(path).spawn().is_err()) {
+            self.notify_toast(pick(self.lang,"下载目录无法打开","Could not open download folder"), Tone::Red, cx);
+        }
+    }
+}
+
+fn download_row(title: &str, source: &str, lang: Lang, status: usize, caption: String, percent: Option<f32>) -> Div {
+    let color = match status {
+        COMPLETED => theme::GREEN(),
+        FAILED => theme::RED(),
+        DOWNLOADING => theme::ACCENT(),
+        _ => theme::MUTED(),
+    };
+    div().flex().items_center().gap_3().p_3().rounded_md().border_1().border_color(rgb(theme::BORDER())).bg(rgb(theme::SURFACE_HI()))
+        .child(div().flex_1().min_w_0().flex().flex_col().gap_1()
+            .child(styled_text(title.to_owned(), TextKind::Body, theme::TEXT(), true).id("download-title"))
+            .child(muted(source.to_owned()).id("download-source"))
+            .when_some(percent.filter(|_| status == DOWNLOADING), |row, pct| row.child(Progress::new("download-progress").w_full().max_w(px(340.)).h(px(4.)).value(pct))))
+        .child(div().w(px(190.)).flex_shrink_0().flex().flex_col()
+            .child(styled_text(status_label(lang, status), TextKind::Small, color, true).id("download-state"))
+            .when(!caption.is_empty(), |node| node.child(muted(caption).id("download-caption"))))
+}

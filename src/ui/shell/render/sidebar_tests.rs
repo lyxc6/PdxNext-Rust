@@ -39,13 +39,14 @@ fn navigation_rows_follow_the_painted_group_spacing() {
     assert_eq!(row(&MAIN_NAV_ROUTES, Route::Playsets).top, 100.0);
     assert_eq!(row(&MAIN_NAV_ROUTES, Route::ModLibrary).top, 140.0);
     assert_eq!(row(&MAIN_NAV_ROUTES, Route::Workshop).top, 180.0);
-    assert_eq!(row(&MAIN_NAV_ROUTES, Route::ModStudio).top, 220.0);
-    assert_eq!(row(&MAIN_NAV_ROUTES, Route::Dlc).top, 280.0);
-    assert_eq!(row(&MAIN_NAV_ROUTES, Route::Saves).top, 320.0);
-    assert_eq!(row(&MAIN_NAV_ROUTES, Route::Achievements).top, 360.0);
+    assert_eq!(row(&MAIN_NAV_ROUTES, Route::Downloads).top, 220.0);
+    assert_eq!(row(&MAIN_NAV_ROUTES, Route::ModStudio).top, 260.0);
+    assert_eq!(row(&MAIN_NAV_ROUTES, Route::Dlc).top, 320.0);
+    assert_eq!(row(&MAIN_NAV_ROUTES, Route::Saves).top, 360.0);
+    assert_eq!(row(&MAIN_NAV_ROUTES, Route::Achievements).top, 400.0);
     assert_eq!(
         row(&MAIN_NAV_ROUTES, Route::Achievements).top + NAV_ROW_HEIGHT,
-        396.0,
+        436.0,
         "no bottom gap on the last row"
     );
     assert_eq!(row(&FOOTER_NAV_ROUTES, Route::Diagnostics).top, 0.0);

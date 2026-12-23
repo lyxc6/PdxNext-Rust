@@ -545,7 +545,7 @@ impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
                     self.store = None;
                     return Err(RunFailure::AccountChanged);
                 }
-                return self.reconcile_ambiguous(active, target, key);
+                return self.reconcile_ambiguous(active, target, key, &error);
             }
             Err(error) => {
                 if self.account_confirmed(active).is_err() {
@@ -623,7 +623,7 @@ impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
                     self.store = None;
                     return Err(RunFailure::AccountChanged);
                 }
-                return self.reconcile_ambiguous(active, target, key);
+                return self.reconcile_ambiguous(active, target, key, &error);
             }
             Err(error) => {
                 if self.account_confirmed(active).is_err() {
@@ -684,7 +684,7 @@ impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
         }
         match outcome {
             DriveOutcome::Failed(error) if error.may_have_written() => {
-                self.reconcile_ambiguous(active, target, key)
+                self.reconcile_ambiguous(active, target, key, &error)
             }
             DriveOutcome::Failed(error) => Err(self.fail_task(active, target, key, error)),
             DriveOutcome::Complete(_) => {
@@ -717,6 +717,7 @@ impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
         active: &str,
         target: &TargetKey,
         key: &ModKey,
+        cause: &BackendError,
     ) -> Result<bool, RunFailure> {
         if self.account_confirmed(active).is_err() {
             self.store = None;
@@ -762,7 +763,7 @@ impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
             target,
             key,
             BackendError::WriteNotAcknowledged(
-                "写入结果未确认，已重新读取两端；未完成，可核对后重试".into(),
+                format!("{}。已核对云端和本地，下载尚未完成，可以重试。", cause.message()),
             ),
         ))
     }

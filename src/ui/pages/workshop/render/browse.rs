@@ -88,7 +88,11 @@ impl AppView {
             .min_h_0()
             .flex()
             .flex_col()
-            .when_some(source_picker, |layout, picker| layout.child(div().pb_2().child(picker)))
+            .child(div().pb_2().flex().items_center().justify_between()
+                .child(div().children(source_picker))
+                .child(crate::ui::shared::kit_button("workshop-downloads", crate::ui::shared::ButtonKind::Ghost)
+                    .label(pick(self.lang, "下载管理", "Downloads"))
+                    .on_click(cx.listener(|this, _, window, cx| this.goto(Route::Downloads, window, cx)))))
             .child(div().flex_1().min_h_0().child(page))
             .into_any_element()
     }
