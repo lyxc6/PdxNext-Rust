@@ -52,6 +52,7 @@ pub enum Action {
     Legal,
     Acknowledge,
     List,
+    CreatePlayset,
     Members,
     Download,
     Subscribe,
@@ -84,6 +85,7 @@ struct Receipt {
 pub struct Target<'a> {
     pub document_key: Option<&'a str>,
     pub playset_id: i32,
+    pub playset_name: Option<&'a str>,
     pub mod_id: i32,
     pub version: Option<&'a str>,
     pub enabled: Option<bool>,
@@ -200,6 +202,17 @@ impl Sdk<'_> {
         self.call(Action::List, Target::default())
     }
 
+    pub fn create_playset(&self, name: &str) -> AppResult<i32> {
+        let id: i32 = self.call(
+            Action::CreatePlayset,
+            Target { playset_name: Some(name), ..Target::default() },
+        )?;
+        if !self.playsets()?.iter().any(|set| set.id == id && set.name == name) {
+            return Err(AppError::new(ErrorKind::Conflict, "未能在云端确认新建播放集，请刷新列表"));
+        }
+        Ok(id)
+    }
+
     pub fn members(&self, playset_id: i32) -> AppResult<Vec<CloudMod>> {
         self.call(
             Action::Members,
@@ -215,10 +228,10 @@ impl Sdk<'_> {
         let game = catalog_game_id(self.game_id)
             .ok_or_else(|| AppError::unsupported("此游戏没有 Paradox Mods 目录"))?;
         let legal = matches!(action, Action::Legal | Action::Acknowledge);
-        if !legal && !matches!(action, Action::List) && target.playset_id <= 1 {
+        if !legal && !matches!(action, Action::List | Action::CreatePlayset) && target.playset_id <= 0 {
             return Err(AppError::new(ErrorKind::InvalidData, "必须指定云端播放集"));
         }
-        let root = if legal || matches!(action, Action::List | Action::Members) {
+        let root = if legal || matches!(action, Action::List | Action::Members | Action::CreatePlayset) {
             let root = super::host::probe_directory(self.data_root)?;
             root.join("state")
         } else {
@@ -235,7 +248,7 @@ impl Sdk<'_> {
     }
 
     pub fn staging_root(&self, game: &str, playset: i32) -> AppResult<PathBuf> {
-        if !self.data_root.is_absolute() || catalog_game_id(game) != Some(game) || playset <= 1 {
+        if !self.data_root.is_absolute() || catalog_game_id(game) != Some(game) || playset <= 0 {
             return Err(AppError::new(
                 ErrorKind::InvalidData,
                 "SDK 下载目录目标无效",
@@ -375,6 +388,9 @@ fn run<T: DeserializeOwned>(
         }
         Some("forbidden") => AppError::new(ErrorKind::Permission, "Paradox SDK 拒绝访问"),
         Some("not_found") => AppError::new(ErrorKind::NotFound, "SDK 未找到目标播放集、Mod 或版本"),
+        Some("cloud_list_unavailable") => AppError::new(ErrorKind::Network, "无法读取云端播放集，请刷新重试"),
+        Some("playset_creation_unconfirmed") => AppError::new(ErrorKind::Conflict, "未能确认云端播放集已创建，请先刷新列表"),
+        Some("installed_content_unconfirmed") => AppError::new(ErrorKind::NotFound, "SDK 未确认 Mod 文件和版本"),
         Some("playset_changed") => {
             AppError::new(ErrorKind::Conflict, "云端播放集已改变，请重新读取")
         }

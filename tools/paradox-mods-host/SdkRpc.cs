@@ -16,7 +16,7 @@ internal static class SdkRpc
 
     private sealed record Request(string Action, string AccountId, string SessionToken, int PlaysetId,
         int ModId, string? Version, bool? Enabled, int[]? Order, string? DocumentKey,
-        Receipt[]? Receipts);
+        Receipt[]? Receipts, string? PlaysetName);
     private sealed record Receipt(string Title, string Kind, string Key);
     private sealed record Member(int Id, bool Enabled, string? Version, int Order, string Name);
 
@@ -147,8 +147,19 @@ internal static class SdkRpc
             case "list":
                 var lists = await mods.ListAllPlaysets(includeOnline: true);
                 Require(lists);
-                return lists.AllPlaysets.Where(set => set.PlaysetId > 1).Select(set =>
+                if (lists.Error is not null)
+                    throw new RpcFailure(CloudListError(lists.Error));
+                return lists.AllPlaysets.Where(set => set.PlaysetId > 0).Select(set =>
                     new { id = set.PlaysetId, name = set.Name, count = set.ModsCount }).ToArray();
+            case "create_playset":
+                if (request.PlaysetName is not { Length: > 0 and <= 100 } name
+                    || string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl))
+                    throw new RpcFailure("invalid_request");
+                var created = await mods.CreatePlayset(name);
+                Require(created);
+                if (created.PlaysetId <= 0 || created.Name != name)
+                    throw new RpcFailure("playset_creation_unconfirmed");
+                return created.PlaysetId;
             case "members":
                 CheckPlayset(request);
                 return await ReadMembers(context, request.PlaysetId, online: true);
@@ -241,7 +252,7 @@ internal static class SdkRpc
 
     private static void CheckPlayset(Request request)
     {
-        if (request.PlaysetId <= 1)
+        if (request.PlaysetId <= 0)
             throw new RpcFailure("invalid_playset");
     }
 
@@ -255,6 +266,33 @@ internal static class SdkRpc
 
     private static bool ValidGame(string game) =>
         game.Length is > 0 and <= 64 && game.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_');
+
+    private static string CloudListError(Error error)
+    {
+        // ListAllPlaysets wraps upstream errors as Mods.UnableToComplete.
+        // Preserve only the known error category and never expose the raw response.
+        if (!string.IsNullOrEmpty(error.Raw))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(error.Raw);
+                var body = document.RootElement;
+                if (body.ValueKind == JsonValueKind.Object
+                    && body.TryGetProperty("result", out var result)
+                    && result.ValueKind == JsonValueKind.Object)
+                    body = result;
+                if (body.ValueKind == JsonValueKind.Object
+                    && body.TryGetProperty("error", out var upstream)
+                    && upstream.ValueKind == JsonValueKind.Object
+                    && upstream.TryGetProperty("category", out var category)
+                    && category.ValueKind == JsonValueKind.String
+                    && category.GetString() == "forbidden")
+                    return "forbidden";
+            }
+            catch (JsonException) { }
+        }
+        return "cloud_list_unavailable";
+    }
 
     private static void Require(Result? result)
     {

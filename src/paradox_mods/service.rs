@@ -205,7 +205,7 @@ pub fn endpoint(items: &[CloudMod]) -> AppResult<Endpoint> {
 
 pub fn target_set(value: &str) -> AppResult<Target<'static>> {
     let playset_id = numeric_id(value)?;
-    if playset_id <= 1 {
+    if playset_id <= 0 {
         return Err(AppError::new(
             ErrorKind::InvalidData,
             "必须选择明确的云端播放集",
