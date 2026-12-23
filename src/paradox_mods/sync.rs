@@ -468,7 +468,45 @@ pub fn plan_sync(
                     })
                     .collect::<Vec<_>>()
             };
-            let merged_local = apply_with_slots(local, &merge_entries(local_order));
+            let original_order: Vec<_> = local_entries
+                .iter()
+                .filter(|entry| {
+                    entry.platform == Platform::Paradox
+                        && base_set.contains(entry.id.as_str())
+                        && known_states.contains_key(&entry.id)
+                })
+                .map(|entry| entry.id.clone())
+                .collect();
+            let local_entries_merged = if local_order == original_order {
+                let original_ids: BTreeSet<_> = local_entries
+                    .iter()
+                    .filter(|entry| entry.platform == Platform::Paradox)
+                    .map(|entry| &entry.id)
+                    .collect();
+                let mut entries: Vec<_> = local_entries
+                    .iter()
+                    .filter(|entry| entry.platform == Platform::Paradox)
+                    .filter_map(|entry| {
+                        resolved
+                            .get(&entry.id)
+                            .copied()
+                            .flatten()
+                            .map(|enabled| PlaysetEntry {
+                                enabled,
+                                ..entry.clone()
+                            })
+                    })
+                    .collect();
+                entries.extend(
+                    merge_entries(local_order)
+                        .into_iter()
+                        .filter(|entry| !original_ids.contains(&entry.id)),
+                );
+                entries
+            } else {
+                merge_entries(local_order)
+            };
+            let merged_local = apply_with_slots(local, &local_entries_merged);
             let merged_cloud = PlaysetSnapshot {
                 entries: merge_entries(cloud_order),
             };

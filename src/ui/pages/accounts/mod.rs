@@ -29,6 +29,8 @@ use crate::ui::theme;
 
 use super::settings::SettingsSection;
 
+mod paradox;
+
 /// Width of the label column of a form row.
 const LABEL_COLUMN: f32 = 200.0;
 /// Distance between the label column and the control column.
@@ -219,6 +221,7 @@ impl AppView {
             .flex_col()
             .gap_6()
             .child(steam_group)
+            .child(self.render_paradox_account(window, cx))
             .child(session_group);
         if let Some(failure) = failure {
             let (message, tone) = failure.feedback(lang);

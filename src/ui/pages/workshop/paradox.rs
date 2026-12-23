@@ -488,6 +488,14 @@ impl AppView {
                 this.workshop_ui.paradox.close_detail();
                 cx.notify();
             }));
+        let manage = self
+            .selected_playset()
+            .filter(|set| set.game_id == "cities_skylines_2")
+            .and_then(|set| {
+                crate::paradox_mods::downloads::ModKey::paradox(&item.id)
+                    .ok()
+                    .map(|key| (set.id.clone(), key))
+            });
         let mut detail = div()
             .id("paradox-detail")
             .flex_1()
@@ -567,7 +575,23 @@ impl AppView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(div().flex().child(back))
+                .child(div().flex().gap_2().child(back).when_some(
+                    manage,
+                    |actions, (set_id, key)| {
+                        actions.child(
+                            kit_button("paradox-detail-manage", ButtonKind::Secondary)
+                                .label(pick(lang, "订阅与下载", "Subscriptions and downloads"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_paradox_controls(
+                                        &set_id,
+                                        Some(key.clone()),
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                    },
+                ))
                 .children(ui.detail_cache_ms.map(|stamp| cache_caption(stamp, lang)))
                 .child(detail)
                 .into_any_element(),

@@ -46,8 +46,8 @@ impl AppView {
                     .child(div().text_lg().child(name.clone()))
                     .child(format!("{} {count}", pick(lang, "已启用但缺少文件", "Enabled and missing files")))
                     .child(muted(pick(lang,
-                        "Paradox 账号接入暂不可用。当前可以查看缺失项。",
-                        "Paradox account access is currently unavailable. You can review the missing mods.",
+                        "先在「云端播放集」绑定目标，再核对订阅状态。",
+                        "Link a cloud playset to check subscription status.",
                     )))
                     .child(div().id("paradox-missing-rows").flex_1().min_h_0().overflow_y_scroll()
                         .children(rows.iter().map(|(name, id)| {

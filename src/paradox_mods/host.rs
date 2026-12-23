@@ -110,7 +110,7 @@ pub fn probe(host: &Path, game: &str, data_root: &Path) -> AppResult<Report> {
     Ok(report)
 }
 
-fn probe_directory(root: &Path) -> AppResult<PathBuf> {
+pub(super) fn probe_directory(root: &Path) -> AppResult<PathBuf> {
     if !root.is_absolute() {
         return Err(AppError::new(
             ErrorKind::InvalidData,

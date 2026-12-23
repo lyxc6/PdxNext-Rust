@@ -6,6 +6,12 @@ using PDX.SDK.Contracts.Enums;
 using PDX.SDK.Contracts.Service.Mods.Enums;
 using PDX.SDK.Contracts.Service.Mods.Models;
 
+if (args is ["--rpc", var rpcGame, var rpcRoot])
+    return await SdkRpc.Run(rpcGame, rpcRoot);
+
+if (args is ["--self-test-io", var ioRoot] && Path.IsPathFullyQualified(ioRoot))
+    return SdkRpc.CheckPrivateIo(ioRoot);
+
 if (args.Length != 2 ||
     args[0].Length == 0 || args[0].Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch != '_') ||
     !Path.IsPathFullyQualified(args[1]))

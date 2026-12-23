@@ -878,6 +878,16 @@ impl AppView {
                         false,
                     )),
             );
+        if crate::paradox_mods::catalog_game_id(&set.game_id).is_some() {
+            let set_id = set.id.clone();
+            strip = strip.child(playset_text_button(
+                "playset-paradox-cloud",
+                pick(lang, "云端播放集", "Cloud playset"),
+                pick(lang, "绑定并核对 Paradox Mods 云端播放集", "Link and review a Paradox Mods cloud playset"),
+                PlaysetButtonTone::Secondary,
+                cx.listener(move |this, _, window, cx| this.open_paradox_sync(&set_id, window, cx)),
+            ));
+        }
         if !missing_paradox_members(&self.mods, set).is_empty() {
             let set_id = set.id.clone();
             strip = strip.child(playset_text_button(

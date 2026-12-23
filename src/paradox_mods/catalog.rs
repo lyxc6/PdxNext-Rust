@@ -112,6 +112,17 @@ pub fn detail(root: &Path, game: &str, id: &str) -> AppResult<Snapshot<Item>> {
     })
 }
 
+pub fn cached_detail(root: &Path, game: &str, id: &str) -> Option<Item> {
+    let game = catalog_game_id(game)?;
+    if !valid_id(id) {
+        return None;
+    }
+    let path = cache_path(root, game, &format!("detail:{id}"));
+    let bytes = fs::read(path).ok()?;
+    let entry: Snapshot<Item> = serde_json::from_slice(&bytes).ok()?;
+    (entry.value.id == id).then_some(entry.value)
+}
+
 pub fn cached_names(root: &Path, game: &str) -> std::collections::HashMap<String, String> {
     let Some(game) = catalog_game_id(game) else {
         return Default::default();
@@ -192,8 +203,7 @@ fn cached<T: Serialize + DeserializeOwned>(
     key: &str,
     fetch: impl FnOnce() -> AppResult<T>,
 ) -> AppResult<Snapshot<T>> {
-    let file = format!("{:x}.json", Sha256::digest(key.as_bytes()));
-    let path = root.join("paradox-catalog").join(game).join(file);
+    let path = cache_path(root, game, key);
     match fetch() {
         Ok(value) => {
             let entry = Snapshot {
@@ -216,6 +226,11 @@ fn cached<T: Serialize + DeserializeOwned>(
         }
         Err(error) => Err(error),
     }
+}
+
+fn cache_path(root: &Path, game: &str, key: &str) -> std::path::PathBuf {
+    let file = format!("{:x}.json", Sha256::digest(key.as_bytes()));
+    root.join("paradox-catalog").join(game).join(file)
 }
 
 fn parse_item(row: &Value, game: &str) -> Option<Item> {
