@@ -112,6 +112,28 @@ impl Review {
     }
 }
 
+// The sheet must render at most one status banner, including after the last confirmation.
+fn review_notice(lang: Lang, confirmed: bool, pending: bool) -> Option<&'static str> {
+    match (confirmed, pending) {
+        (true, false) => Some(pick(
+            lang,
+            "确认已保存，所有文件均已确认。可以重新打开云端播放集。",
+            "Confirmation saved. All documents are complete. You can reopen cloud playsets.",
+        )),
+        (true, true) => Some(pick(
+            lang,
+            "确认已保存，请继续查看下一份文件。",
+            "Confirmation saved. Please review the next document.",
+        )),
+        (false, false) => Some(pick(
+            lang,
+            "当前没有待确认的文件。请重新打开云端播放集。",
+            "No pending documents. Reopen cloud playsets.",
+        )),
+        (false, true) => None,
+    }
+}
+
 impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
@@ -137,25 +159,12 @@ impl Render for Review {
                     .on_click(cx.listener(|this, _, _, cx| this.load(None, cx))),
             );
         }
-        if self.confirming {
-            body = body.child(info_banner(
-                pick(
-                    lang,
-                    "已确认这份文件，记录已保存到本机。",
-                    "Document confirmed and saved on this device.",
-                ),
-                Tone::Green,
-            ));
+        let next = self.documents.first();
+        if let Some(message) = review_notice(lang, self.confirming, next.is_some()) {
+            body = body.child(info_banner(message, Tone::Green));
         }
-        let Some(doc) = self.documents.first() else {
-            return body.child(info_banner(
-                pick(
-                    lang,
-                    "当前没有待确认的文件。请重新打开云端播放集。",
-                    "No pending documents. Reopen cloud playsets.",
-                ),
-                Tone::Green,
-            ));
+        let Some(doc) = next else {
+            return body;
         };
         let key = doc.key.clone();
         let url = doc.url.clone();
