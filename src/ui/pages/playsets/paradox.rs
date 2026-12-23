@@ -18,6 +18,7 @@ use std::collections::HashSet;
 
 struct Panel {
     set: PlaySet,
+    skyve_items: Vec<(String, String)>,
     only_mod: Option<ModKey>,
     fill_missing: bool,
     confirm_create: bool,
@@ -81,8 +82,25 @@ impl AppView {
         let Some(set) = self.playsets.iter().find(|set| set.id == id).cloned() else {
             return;
         };
+        let skyve_items = if fill_missing && set.game_id == "cities_skylines_2" {
+            super::layout::missing_paradox_members(&self.mods, &set)
+                .into_iter()
+                .filter_map(|(member, entry)| {
+                    let id = crate::paradox_mods::source_id(&member.mod_id)?;
+                    let id = crate::paradox_mods::service::numeric_id(id).ok()?.to_string();
+                    let name = super::layout::cached_paradox_name(
+                        entry, &member.mod_id, &self.playset_page.paradox_names,
+                    ).map(str::to_owned).or_else(|| entry.map(|entry| entry.name.clone()))
+                        .unwrap_or_else(|| format!("Paradox Mod #{id}"));
+                    Some((id, name))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let panel = cx.new(|_| Panel {
             set,
+            skyve_items,
             only_mod,
             fill_missing,
             confirm_create: false,
@@ -422,6 +440,23 @@ impl AppView {
     }
 }
 
+fn skyve_document(name: &str, items: &[(String, String)]) -> serde_json::Value {
+    let mods = items.iter().enumerate().map(|(order, (id, name))| {
+        (id.clone(), serde_json::json!({
+            "Id": id,
+            "Name": name,
+            "IsEnabled": true,
+            "LoadOrder": order,
+            "IsVersionLocked": false,
+        }))
+    }).collect::<serde_json::Map<_, _>>();
+    serde_json::json!({
+        "ContractFormatVersion": -1,
+        "GeneralData": { "Name": format!("{name} (PdxNext missing mods)") },
+        "SubscribedMods": mods,
+    })
+}
+
 fn cloud_name(set: &PlaySet) -> String {
     set.name.chars().filter(|ch| !ch.is_control()).take(40).collect::<String>() + " (PdxNext)"
 }
@@ -446,6 +481,34 @@ fn render_panel(
         .flex_col()
         .gap_3()
         .when(state.download.is_none(), |body| body.child(div().text_lg().child(state.set.name.clone())));
+    if !state.busy && state.download.is_none() && !state.skyve_items.is_empty() {
+        let panel = panel.clone();
+        let view = view.clone();
+        body = body.child(div().flex().flex_col().gap_2()
+            .child(muted(pick(lang,
+                "可将已启用的缺失项导出为 Skyve 播放集。导入时由 Skyve 账户确认订阅。",
+                "Export the enabled missing mods as a Skyve playset. Review subscriptions in Skyve when importing.",
+            )))
+            .child(div().flex().child(kit_button("paradox-export-skyve", ButtonKind::Secondary)
+                .label(format!("{} ({})", pick(lang, "导出到 Skyve", "Export for Skyve"), state.skyve_items.len()))
+                .on_click(move |_, _, app| {
+                    let state = panel.read(app);
+                    let document = skyve_document(&state.set.name, &state.skyve_items);
+                    let _ = view.update(app, |this, cx| {
+                        let path = this.data_root.join("exports").join(format!("skyve-missing-{}-{}.json", crate::store::now_ms(), std::process::id()));
+                        let result = serde_json::to_vec_pretty(&document)
+                            .map_err(|error| AppError::io("Skyve playset", error))
+                            .and_then(|bytes| crate::settings::atomic_write(&path, &bytes));
+                        match result {
+                            Ok(()) => {
+                                cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
+                                this.notify_toast(pick(lang, "已导出并复制路径。在 Skyve 的播放集页面导入此文件。", "Exported and copied the path. Import this file from Skyve Playsets."), Tone::Green, cx);
+                            }
+                            Err(error) => this.notify_toast(error.message, Tone::Red, cx),
+                        }
+                    });
+                }))));
+    }
     if !sdk::host_available() {
         return body
             .child(info_banner(
