@@ -67,11 +67,10 @@ pub struct UiPrefs {
     pub reduced_motion: bool,
 }
 
-/// One painted Home artwork frame, kept so the shell can crossfade from the
-/// previous game's artwork to the new one without moving the layout.
+/// Retain decoded pixels until the successor for the same game is drawable.
 #[derive(Clone, Debug)]
 pub(crate) struct HomeBackdropFrame {
-    pub(super) path: Option<PathBuf>,
+    pub(super) image: std::sync::Arc<gpui::RenderImage>,
     pub(super) fit: crate::settings::BackgroundFit,
     pub(super) offset: Option<(f32, f32)>,
     pub(super) size: Option<(f32, f32)>,
@@ -134,8 +133,6 @@ pub struct AppView {
     pub(crate) prefs: UiPrefs,
     pub(crate) games: Vec<GameInstallation>,
     pub(crate) active_game_id: Option<String>,
-    /// Whether the Home page's "more" menu is open.
-    pub(crate) home_more_open: bool,
     pub(crate) loaded_once: bool,
     pub(crate) product_read_only: bool,
     pub(crate) product_revision: Option<String>,
@@ -241,8 +238,15 @@ pub struct AppView {
 
     /// Identity of the artwork currently fading in.
     pub(super) home_backdrop_key: String,
-    /// Generation of the running artwork crossfade.
-    pub(super) home_backdrop_epoch: u64,
+    pub(super) home_fade_start: Option<std::time::Instant>,
+    pub(super) home_owner: Option<(String, PathBuf)>,
+    pub(super) home_saved: String,
+    pub(super) home_write: Option<gpui::Task<()>>,
+    pub(crate) home_restoring: bool,
+    pub(crate) home_playset_pending: bool,
+    pub(crate) home_playset_name: Option<String>,
+    pub(crate) home_preview_game: Option<GameInstallation>,
+    pub(crate) home_preview_logo: Option<std::sync::Arc<gpui::RenderImage>>,
     /// Artwork that is fading out.
     pub(super) home_backdrop_prev: Option<HomeBackdropFrame>,
     /// Artwork that is fading in (or already shown).

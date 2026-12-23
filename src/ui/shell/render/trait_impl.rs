@@ -139,7 +139,7 @@ impl Render for AppView {
         // NotificationList component.
         self.flush_toast_notification(window, cx);
         let home_backdrop = if home {
-            Some(self.render_home_backdrop(available_width, available_height, cx))
+            Some(self.render_home_backdrop(available_width, available_height, window, cx))
         } else {
             None
         };
@@ -165,12 +165,7 @@ impl Render for AppView {
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    if this.home_more_open {
-                        this.home_more_open = false;
-                        cx.notify();
-                    } else if this.confirm.is_some() || this.toast.is_some() {
-                        // A modal confirmation or toast is above the Home
-                        // popovers, so it consumes Esc first.
+                    if this.confirm.is_some() || this.toast.is_some() {
                         this.confirm = None;
                         this.pending_confirm_action = None;
                         this.clear_notifications(window, cx);

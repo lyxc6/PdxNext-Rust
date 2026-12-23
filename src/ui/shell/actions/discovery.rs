@@ -12,6 +12,10 @@ impl AppView {
     }
 
 
+    pub(crate) fn home_display_game(&self) -> Option<GameInstallation> {
+        self.active_game().or_else(|| self.home_preview_game.clone())
+    }
+
     pub(crate) fn active_game(&self) -> Option<GameInstallation> {
         if let Some(options) = self.effective.as_ref() {
             return Some(data::game_installation(options, self.snapshot.as_ref()));
@@ -19,7 +23,6 @@ impl AppView {
         let id = self.active_game_id.as_ref()?;
         self.games.iter().find(|game| &game.id == id).cloned()
     }
-
 
     pub(crate) fn config_read_only(&self) -> bool {
         if self.effective.is_some() {
@@ -70,6 +73,8 @@ impl AppView {
                 .spawn(async move { crate::games::discover_games() })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.home_restoring = false;
+                this.home_preview_game = None;
                 match result {
                     Ok(games) => {
                         if this.settings.startup_logging && this.diagnostics_view.startup_ms.is_none() {
@@ -86,6 +91,7 @@ impl AppView {
                             .filter(|id| this.games.iter().any(|game| &game.id == id))
                             .or_else(|| this.games.first().map(|game| game.id.clone()));
                         this.active_game_id = active;
+                        this.home_playset_pending = this.active_game().is_some_and(|game| game.capabilities.playsets);
                         this.sync_global_accent();
                         if this
                             .library_selected_id
@@ -110,6 +116,7 @@ impl AppView {
                         }
                     }
                     Err(error) => {
+                        this.home_playset_pending = false;
                         this.games.clear();
                         this.active_game_id = None;
                         this.sync_global_accent();
@@ -130,6 +137,8 @@ impl AppView {
             return;
         }
         self.active_game_id = Some(game_id.clone());
+        self.home_playset_pending = false;
+        self.home_playset_name = None;
         self.sync_global_accent();
         self.library_selected_id = self.active_game_id.clone();
         match self

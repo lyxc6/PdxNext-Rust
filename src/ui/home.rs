@@ -844,7 +844,16 @@ fn cached_theme(key: &str) -> Option<HomeTheme> {
 /// Cheap theme built only from data already in memory. It stands in for one
 /// or two frames while the real theme resolves on the background executor.
 fn fallback_theme(game: &GameInstallation) -> HomeTheme {
-    local_default_theme(game)
+    local_theme_cache().lock().ok()
+        .and_then(|cache| cache.get(&theme_key(game)).cloned())
+        .unwrap_or_else(|| HomeTheme {
+            button_text: 0xF2F3F7FF,
+            button_text_hover: 0xFFFFFFFF,
+            accent: 0xE8B86BFF,
+            crop: crop_for(&game.id),
+            light_backdrop: prefers_light_backdrop(&game.id),
+            ..HomeTheme::default()
+        })
 }
 
 /// Render-safe theme for the active game.
@@ -917,7 +926,7 @@ pub(crate) fn request_home_theme_load(game: &GameInstallation) -> Option<HomeThe
             theme_generation().fetch_add(1, Ordering::SeqCst);
         }
     }
-    if cached_theme(&key).is_some() {
+    if cached_theme(&key).is_some_and(|theme| theme.background.is_some()) {
         return None;
     }
     if let Ok(retry) = theme_retry_after().lock() {
@@ -957,13 +966,19 @@ pub(crate) fn finish_home_theme_load(mut load: HomeThemeLoad, theme: HomeTheme) 
     if theme_generation().load(Ordering::SeqCst) != load.generation {
         return false;
     }
-    if theme.background.is_none() && theme.logo.is_none() {
-        // Nothing usable resolved (missing drive or assets); retry later
+    if theme.background.is_none() && theme.logo.is_some() {
+        // Keep a usable wordmark while backing off a missing background.
+        if let Ok(mut cache) = theme_cache().lock() {
+            cache.insert(load.key.clone(), theme.clone());
+        }
+    }
+    if theme.background.is_none() {
+        // No background resolved (missing drive or assets); retry later
         // instead of pinning the fallback forever.
         if let Ok(mut retry) = theme_retry_after().lock() {
             retry.insert(load.key.clone(), Instant::now() + THEME_RETRY_BACKOFF);
         }
-        return false;
+        return theme.logo.is_some();
     }
     match theme_cache().lock() {
         Ok(mut cache) => {
@@ -987,7 +1002,7 @@ fn local_theme_cache() -> &'static Mutex<HashMap<String, HomeTheme>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn local_default_theme(game: &GameInstallation) -> HomeTheme {
+pub(crate) fn local_default_theme(game: &GameInstallation) -> HomeTheme {
     let key = theme_key(game);
     if let Some(theme) = local_theme_cache().lock().ok().and_then(|cache| cache.get(&key).cloned()) {
         return theme;

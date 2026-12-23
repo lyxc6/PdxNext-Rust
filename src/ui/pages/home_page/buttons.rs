@@ -11,6 +11,8 @@ impl AppView {
         &self,
         id: &'static str,
         label: &'static str,
+        enabled: bool,
+        tooltip: &'static str,
         width: f32,
         height: f32,
         app: &gpui::App,
@@ -49,7 +51,13 @@ impl AppView {
                     .w(px(width))
                     .h(px(height))
                     .rounded(px(8.0))
-                    .on_click(on_click);
+                    .tooltip(tooltip)
+                    .disabled(!enabled);
+                if enabled {
+                    button = button.on_click(on_click);
+                } else {
+                    button = button.opacity(0.72);
+                }
                 if let Some(font) = theme.button_font.clone() {
                     button = button.font_family(font);
                 }
@@ -68,7 +76,7 @@ impl AppView {
         }
         // The official Kit button centres the label itself; no decorative icon or
         // fake spacer may shift the text axis.
-        KitButton::new(id)
+        let mut button = KitButton::new(id)
             .custom(
                 ButtonCustomVariant::new(app)
                     .foreground(gpui::rgb(home_painted(ink.action_fg)).into())
@@ -100,8 +108,14 @@ impl AppView {
             .bg(gpui::rgb(crate::ui::theme::HOME_PRIMARY_BG()))
             .text_color(gpui::rgb(home_painted(ink.action_fg)))
             .font_family(self.typography.font_family.clone())
-            .on_click(on_click)
-            .into_any_element()
+            .tooltip(tooltip)
+            .disabled(!enabled);
+        if enabled {
+            button = button.on_click(on_click);
+        } else {
+            button = button.opacity(0.72);
+        }
+        button.into_any_element()
     }
 
     /// Restrained secondary action for Continue: a translucent dark glass
@@ -169,42 +183,4 @@ impl AppView {
         button.into_any_element()
     }
 
-    /// Compact ellipsis trigger with the overflow menu anchored below it.
-    pub(super) fn home_more_button(
-        &mut self,
-        lang: Lang,
-        game: &crate::contracts::GameInstallation,
-        size: f32,
-        height: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .relative()
-            .h(px(height))
-            .flex()
-            .items_center()
-            .child(
-                KitButton::new("home-more")
-                    .custom(
-                        ButtonCustomVariant::new(cx)
-                            .foreground(gpui::rgb(theme::MUTED()).into())
-                            .hover(gpui::rgba(crate::ui::theme::OVERLAY_HOVER()).into())
-                            .active(gpui::rgba(crate::ui::theme::OVERLAY_ACTIVE()).into()),
-                    )
-                    .accessibility_id("home.more")
-                    .icon(IconName::Ellipsis)
-                    .tooltip(pick(lang, "更多操作", "More actions"))
-                    .w(px(size))
-                    .h(px(size))
-                    .rounded(px(8.0))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.home_more_open = !this.home_more_open;
-                        cx.notify();
-                    })),
-            )
-            .when(self.home_more_open, |this| {
-                this.child(self.home_more_menu(game, lang, cx))
-            })
-            .into_any_element()
-    }
 }

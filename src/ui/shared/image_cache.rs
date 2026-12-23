@@ -106,6 +106,7 @@ struct CacheEntry {
     bytes: usize,
     last_used: u64,
     last_frame: u64,
+    retry_after: Option<std::time::Instant>,
 }
 
 /// LRU [`ImageCache`] that follows performance settings, downsamples large
@@ -117,6 +118,7 @@ pub struct BoundedImageCache {
     frame: u64,
     budget: ImageBudget,
     evictions: u64,
+    backdrop_key: Option<u64>,
     notify_pending: bool,
     notify_task: Option<Task<()>>,
     window_active: bool,
@@ -153,6 +155,7 @@ impl BoundedImageCache {
             frame: 0,
             budget,
             evictions: 0,
+            backdrop_key: None,
             notify_pending: false,
             notify_task: None,
             window_active: true,
@@ -257,6 +260,7 @@ impl BoundedImageCache {
         &self,
         key: u64,
         resource: &Resource,
+        backdrop: Option<u32>,
         cx: &mut App,
     ) -> Option<EntryState> {
         let Resource::Path(path) = resource else {
@@ -267,7 +271,7 @@ impl BoundedImageCache {
         }
         let weak = self.self_handle.clone()?;
         let path_buf = path.as_ref().to_path_buf();
-        let max_edge = max_edge_for_path(&path_buf, self.budget);
+        let max_edge = backdrop.unwrap_or_else(|| max_edge_for_path(&path_buf, self.budget));
         let bg = cx.background_executor().clone();
         let task = cx.spawn(async move |cx| {
             let decoded = bg
@@ -284,6 +288,9 @@ impl BoundedImageCache {
                         cache.total_bytes = cache.total_bytes.saturating_add(bytes);
                     }
                 }
+                if decoded.is_err() && backdrop.is_some() {
+                    entry.retry_after = Some(std::time::Instant::now() + Duration::from_secs(10));
+                }
                 entry.state = EntryState::Ready(decoded);
                 cache.schedule_notify(cx);
             });
@@ -299,14 +306,57 @@ impl ImageCache for BoundedImageCache {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
-        let key = hash(resource);
+        self.load_keyed(hash(resource), resource, None, window, cx)
+    }
+}
+
+impl BoundedImageCache {
+    /// A superseded background can be large and will never be requested by
+    /// its old revision again. Retire both the decoded entry and GPU texture.
+    pub(crate) fn retire_backdrop(&mut self, image: Arc<RenderImage>, window: &mut Window, cx: &mut App) {
+        let key = self.entries.iter().find_map(|(&key, entry)| match &entry.state {
+            EntryState::Ready(Ok(cached)) if Arc::ptr_eq(cached, &image) => Some(key),
+            _ => None,
+        });
+        if let Some(entry) = key.and_then(|key| self.entries.remove(&key)) {
+            self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
+        }
+        cx.drop_image(image, Some(window));
+    }
+
+    pub(crate) fn backdrop(
+        &mut self, path: &Path, revision: u64, viewport_edge: f32, window: &mut Window, cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let resource = Resource::Path(Arc::from(path));
+        // Quantize physical pixels so resize events do not start a job per DIP.
+        let edge = ((viewport_edge * window.scale_factor()) as u32)
+            .max(640).next_multiple_of(256).min(self.budget.backdrop_edge);
+        let key = hash(&("home", &resource, revision, edge));
+        if let Some(old) = self.backdrop_key.replace(key) {
+            if old != key && self.entries.get(&old).is_some_and(|e| e.state.is_loading()) {
+                // Dropping the task cancels queued work and its completion callback.
+                self.entries.remove(&old);
+            }
+        }
+        if self.entries.get(&key).is_some_and(|entry| {
+            entry.retry_after.is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        }) {
+            self.entries.remove(&key);
+        }
+        self.load_keyed(key, &resource, Some(edge), window, cx)?.ok()
+    }
+
+    fn load_keyed(
+        &mut self, key: u64, resource: &Resource, backdrop: Option<u32>,
+        window: &mut Window, cx: &mut App,
+    ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         let frame = self.frame;
 
         if !self.entries.contains_key(&key) {
             let state = self
-                .spawn_static_load(key, resource, cx)
+                .spawn_static_load(key, resource, backdrop, cx)
                 .unwrap_or_else(|| EntryState::Native(ImageCacheItem::new(resource, cx)));
             self.entries.insert(
                 key,
@@ -315,6 +365,7 @@ impl ImageCache for BoundedImageCache {
                     bytes: 0,
                     last_used: tick,
                     last_frame: frame,
+                    retry_after: None,
                 },
             );
         }

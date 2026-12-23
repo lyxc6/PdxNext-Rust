@@ -20,10 +20,13 @@ impl AppView {
     ) -> AnyElement {
         let font = self.typography.font_family.clone();
         let helper = (self.typography.helper() + 1.0).min(self.typography.button());
+        let waiting = self.home_restoring || self.home_playset_pending;
         let mut options = Vec::with_capacity(self.playsets.len() + 2);
         options.push(SelectOption::new(
             NO_PLAYSET_VALUE,
-            pick(lang, "无播放集", "No playset"),
+            self.home_playset_name.as_deref()
+                .filter(|_| waiting && self.home_owner_matches(game))
+                .unwrap_or_else(|| pick(lang, "无播放集", "No playset")).to_owned(),
         ));
         let mut active_id: Option<String> = None;
         for set in self.playsets.iter().filter(|set| set.game_id == game.id) {
@@ -37,6 +40,7 @@ impl AppView {
             pick(lang, "管理播放集…", "Manage playsets…"),
         ));
         let selected = Some(active_id.clone().unwrap_or_else(|| NO_PLAYSET_VALUE.to_string()));
+        let interactions_enabled = !waiting;
         let registry = self.selects.clone();
         let select = kit_select(
             &registry,
@@ -46,6 +50,9 @@ impl AppView {
             window,
             cx,
             move |value, this, window, cx| {
+                if this.home_restoring || this.home_playset_pending {
+                    return;
+                }
                 if value == MANAGE_PLAYSETS_VALUE {
                     this.goto(Route::Playsets, window, cx);
                     return;
@@ -84,6 +91,7 @@ impl AppView {
         .appearance(false)
         .min_w(px(160.0))
         .menu_width(px(240.0))
+        .disabled(!interactions_enabled)
         .placeholder(pick(lang, "无播放集", "No playset"))
         .accessibility_label(pick(lang, "切换播放集", "Switch playset"));
 

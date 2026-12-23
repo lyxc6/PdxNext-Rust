@@ -29,6 +29,8 @@ impl AppView {
                 if this.epoch != epoch || this.active_game().is_none_or(|game| game.id != game_id) {
                     return;
                 }
+                this.home_playset_pending = false;
+                this.home_playset_name = None;
                 match result {
                     Ok(playsets) => {
                         this.playsets = playsets;

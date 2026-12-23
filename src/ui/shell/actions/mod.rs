@@ -10,4 +10,3 @@ mod playsets;
 mod saves;
 mod settings;
 mod toast;
-mod updates;

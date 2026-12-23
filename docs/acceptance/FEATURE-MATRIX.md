@@ -27,7 +27,8 @@
 | LIB-02 | 解析 `launcher-settings.json` 三处位置、别名、能力、版本与缺失路径 | `games::probe_game_path`, `games::known_support` | PASS | `tests/games_playsets.rs` 覆盖三处、别名、CS1 launch-only、CS2 完整能力。 |
 | LIB-03 | 游戏库封面网格 + 选中详情、支持等级、能力详情与空态 | `Route::Library`, `page_library` | PASS | `evidence/screenshots/ui-polish/baseline-library.png`、`after-library.png`、窄窗改后图；真实封面、键盘选择与能力门控。 |
 | LIB-04 | 游戏库单击预览、双击/右键/键盘切换当前游戏并持久化 | `set_active_game`, `settings.selected_game_id`, `page_library` | NOT_RUN | 规范改为切换只在游戏库：单击预览不切、双击设当前并回首页、右键启动/设当前/打开目录、键盘可达。旧实测用顶栏切换器，已不符合新规范，需按新交互重测；持久化仍走 `selected_game_id`。 |
-| HOME-01 | 主页背景先读磁盘缓存，再后台刷新 | `cached_home_background`, `HomeThemeLoad::publish_preview` | PARTIAL | `cargo test --lib ui::home:: -- --test-threads=1` 13/13 通过，覆盖缓存命中、缺失回退、刷新失败和切换游戏。冷启动及弱网显示时序未实测。 |
+| HOME-01 | 主页首屏预览、后台校验和换图 | `home_preview`, `render_home_backdrop`, `BoundedImageCache` | PARTIAL | 2026-12-23，主页、图片缓存和更新状态 60 项测试通过。Windows 隔离目录热启动首张采样已有背景与字标，损坏新图时旧图保留。连续换图 30 次均成功，210 个采样无底色。弱网、全部缩放与性能档、真实存档变更未穷尽。见 `evidence/qa/home-startup.md`。 |
+| HOME-02 | 首页启动区移除更多菜单 | `page_home`, `home_action_layout` | PASS | 2026-12-23，宽窗点击旧按钮位置无菜单，缩到最小窗口仍居中。100% 与 200% 文字缩放布局测试通过。截图见 `evidence/screenshots/home-verified/`。 |
 | LAUNCH-01 | 构建启动计划、官方/用户参数与失败提示 | `launch::build_plan`, `launch::launch` | PARTIAL | `tests/games_playsets.rs` 验证计划与无害 helper 进程；真实游戏 exe 未启动。 |
 | LAUNCH-02 | 继续存档、启动前对齐活动播放集、替代 exe 与参数编辑 | `launch_active_with`, `launch::checked::run` | PARTIAL | 隔离目录和替代进程实测首页、游戏库跨游戏启动 CK3，补建 4 份注册文件后 17 项顺序一致。模拟缺两项，取消保留原配置，确认仅写 15 项，播放集仍启用 17 项。games_playsets 24 项通过，覆盖继续参数、全禁用及 Victoria 3 启动失败恢复。CK3 实机结果见 LAUNCH-03。继续按钮和参数编辑界面未测。 |
 | LAUNCH-03 | 真实游戏进程交接与游戏内验证 | `launch::launch` | PARTIAL | 2026-12-23 修复版首页启动 CK3 1.21.2，播放集 1.21 的 17 项全部在游戏 debug.log 中标记 Enabled，Mounted Data 顺序逐项匹配（本地 4、工坊 13）。5 项有 supported_version 格式警告。未验证存档内效果及其他游戏。 |

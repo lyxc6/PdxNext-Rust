@@ -5,7 +5,6 @@ impl AppView {
     pub(super) fn home_news_row(
         &mut self,
         lang: Lang,
-        version_label: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let visible: Vec<home_news::NewsSlot> = NEWS_SLOTS
@@ -40,8 +39,6 @@ impl AppView {
             .iter()
             .map(|slot| news_card_width(*slot, narrow).min(available.max(1.0)))
             .collect();
-        let row_width = card_widths.iter().sum::<f32>()
-            + gap * (card_widths.len().saturating_sub(1) as f32);
         let mut row = div()
             .id("home-news-row")
             .w_full()
@@ -285,7 +282,7 @@ impl AppView {
             }
             let news_motion = motion::MotionSpec::preset(motion::MotionPreset::Quick)
                 .resolve(motion_resolution);
-            if news_motion.is_static() || !self.settings.performance.skeleton_motion {
+            if self.home_restoring || news_motion.is_static() || !self.settings.performance.skeleton_motion {
                 row = row.child(slot_div);
             } else {
                 row = row.child(slot_div.with_animation(
@@ -298,37 +295,12 @@ impl AppView {
                 ));
             }
         }
-        let version_ink = home_ink_for(false);
         div()
             .w_full()
             .pb(px(48.0))
             .flex()
             .flex_col()
             .items_center()
-            .when_some(version_label, |this, text| {
-                this.child(
-                    div()
-                        .w(px(row_width))
-                        .mb(px(8.0))
-                        .flex()
-                        .justify_end()
-                        .child(
-                            div()
-                                .px(px(8.0))
-                                .py(px(2.0))
-                                .rounded(px(4.0))
-                                .bg(gpui::rgba(crate::ui::theme::SCRIM_MEDIUM()))
-                                .child(
-                                    Label::new(text.to_string())
-                                        .id("home-news-version")
-                                        .font_family(self.typography.font_family.clone())
-                                        .text_color(gpui::rgb(home_painted(version_ink.primary)))
-                                        .text_size(px(self.typography.helper()))
-                                        .font_semibold(),
-                                ),
-                        ),
-                )
-            })
             .child(row)
             .into_any_element()
     }

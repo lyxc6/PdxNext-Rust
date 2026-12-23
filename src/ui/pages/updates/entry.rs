@@ -2,51 +2,10 @@
 
 use super::prelude::*;
 use super::state::*;
-use super::download::*;
 use super::lifecycle::*;
 use super::widgets::*;
 use super::status::*;
 use super::sections::*;
-
-/// A check/download started from the home menu uses the same shared Store as
-/// the page. Adopt its verified package, and consume any install result left
-/// by a helper, so the page never starts with stale memory state.
-pub(crate) fn shell_check_finished(
-    app: &mut AppView,
-    cx: &mut Context<AppView>,
-    channel: &UpdateChannel,
-    ready: Option<PathBuf>,
-) {
-    let Some(repo) = app.app_data.as_ref().map(|data| data.repos().updates.clone()) else {
-        return;
-    };
-    if cx.try_global::<UpdatesPage>().is_none() {
-        cx.set_global(UpdatesPage::default());
-    }
-    let state = cx.global_mut::<UpdatesPage>();
-    state.repo = Some(repo.clone());
-    if !state.initial_load_started {
-        // The first page render still owns initial load, installation mode
-        // detection and result consumption.
-        return;
-    }
-    if let Ok(Some(result)) = updates::consume_install_result(&repo) {
-        state.last_result = Some(result);
-    }
-    if let Some(package) = ready {
-        state.phase = Phase::Ready;
-        state.package = Some(package);
-        state.package_sha256 = channel.sha256.clone();
-    } else {
-        if let Some(previous) = state.package.take() {
-            remove_download_async(previous, app.data_root.clone());
-        }
-        state.phase = Phase::Idle;
-        state.package_sha256 = None;
-    }
-    state.error = None;
-    state.local_failure = None;
-}
 
 pub(in crate::ui::pages) fn render(
     app: &mut AppView,

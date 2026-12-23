@@ -461,7 +461,6 @@ pub(super) const NEWS_CARD_HEIGHT: f32 = 230.0;
 pub(super) const HOME_ACTION_WIDTH: f32 = 200.0;
 const HOME_ACTION_MIN_WIDTH: f32 = 160.0;
 const HOME_ACTION_GAP: f32 = 12.0;
-const HOME_MORE_SIZE: f32 = 36.0;
 const HOME_NARROW_WIDTH: f32 = 1040.0;
 
 /// True when the area actually left of the sidebar is narrow. The shell's
@@ -476,13 +475,12 @@ pub(super) fn home_is_narrow(viewport_width: f32, fallback: bool) -> bool {
 }
 
 /// Equal launch-button geometry from the width left after page padding.
-/// The ellipsis control sits to the right of the primary action and reserves
-/// its own slot. Both buttons keep one width: they shrink together down to
+/// Both buttons keep one width. They shrink together down to
 /// the readable minimum, then wrap in the original order with larger text.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct HomeActionLayout {
     pub(super) button_width: f32,
-    pub(super) more_size: f32,
+    pub(super) scale: f32,
     pub(super) gap: f32,
     pub(super) wrap: bool,
 }
@@ -490,23 +488,21 @@ pub(super) struct HomeActionLayout {
 pub(super) fn home_action_layout(available_width: f32, scale_percent: u32) -> HomeActionLayout {
     let scale = (scale_percent as f32 / 100.0).clamp(1.0, 2.0);
     let gap = HOME_ACTION_GAP * scale;
-    let more_size = HOME_MORE_SIZE * scale;
-    let reserve = more_size * 2.0;
     let available = available_width.max(0.0);
     let min_width = HOME_ACTION_MIN_WIDTH * scale;
     let preferred = HOME_ACTION_WIDTH * scale;
-    let shared = ((available - reserve - gap * 3.0) / 2.0).max(0.0);
+    let shared = ((available - gap) / 2.0).max(0.0);
     if shared >= min_width {
         HomeActionLayout {
             button_width: shared.min(preferred),
-            more_size,
+            scale,
             gap,
             wrap: false,
         }
     } else {
         HomeActionLayout {
-            button_width: (available - more_size - gap).max(1.0).min(preferred),
-            more_size,
+            button_width: available.max(1.0).min(preferred),
+            scale,
             gap,
             wrap: true,
         }
@@ -532,12 +528,19 @@ mod home_responsive_tests {
     }
 
     #[test]
-    fn launch_buttons_share_width_and_wrap_inside_560_with_192_sidebar() {
+    fn launch_buttons_share_width_until_the_readable_minimum() {
         // 560 window, 192 sidebar, 16 DIP page inset each side.
         let layout = home_action_layout(336.0, 100);
-        assert!(layout.wrap);
-        assert_eq!(layout.button_width, 200.0);
-        assert!(layout.button_width + layout.gap + layout.more_size <= 336.0);
+        assert!(!layout.wrap);
+        assert_eq!(layout.button_width, 162.0);
+        assert_eq!(layout.button_width * 2.0 + layout.gap, 336.0);
+        let limit = home_action_layout(332.0, 100);
+        assert!(!limit.wrap);
+        assert_eq!(limit.button_width, 160.0);
+        let wrapped = home_action_layout(331.0, 100);
+        assert!(wrapped.wrap);
+        assert_eq!(wrapped.button_width, 200.0);
+        assert_eq!(home_action_layout(144.0, 100).button_width, 144.0);
     }
 
     #[test]
@@ -545,7 +548,7 @@ mod home_responsive_tests {
         // 560 window, 56 sidebar -> 504 content, 472 after page insets.
         let layout = home_action_layout(472.0, 100);
         assert!(!layout.wrap);
-        assert_eq!(layout.button_width, 182.0);
+        assert_eq!(layout.button_width, 200.0);
         // 1100 window, 192 sidebar -> 908 content, 876 after narrow insets.
         let roomy = home_action_layout(876.0, 100);
         assert!(!roomy.wrap);
@@ -553,25 +556,27 @@ mod home_responsive_tests {
         // A tighter row takes the available share (both buttons use it).
         let shared = home_action_layout(456.0, 100);
         assert!(!shared.wrap);
-        assert_eq!(shared.button_width, 174.0);
-        assert!(2.0 * shared.button_width + 3.0 * shared.gap + 2.0 * shared.more_size <= 456.0);
+        assert_eq!(shared.button_width, 200.0);
+        assert!(2.0 * shared.button_width + shared.gap <= 456.0);
+        assert_eq!(home_action_layout(360.0, 100).button_width, 174.0);
     }
 
     #[test]
     fn large_text_wraps_and_scales_controls_without_overflowing() {
         for (available, expected_width, expected_wrap) in [
-            (336.0_f32, 240.0_f32, true),
+            (336.0_f32, 336.0_f32, true),
             (496.0, 400.0, true),
-            (876.0, 330.0, false),
+            (684.0, 330.0, false),
+            (876.0, 400.0, false),
         ] {
             let layout = home_action_layout(available, 200);
             assert_eq!(layout.wrap, expected_wrap);
             assert!((layout.button_width - expected_width).abs() < 0.01);
-            assert!(layout.gap == 24.0 && layout.more_size == 72.0);
+            assert!(layout.gap == 24.0 && layout.scale == 2.0);
             let width = if layout.wrap {
-                layout.button_width + layout.gap + layout.more_size
+                layout.button_width
             } else {
-                2.0 * layout.button_width + 3.0 * layout.gap + 2.0 * layout.more_size
+                2.0 * layout.button_width + layout.gap
             };
             assert!(width <= available + 0.001);
         }
@@ -708,24 +713,6 @@ pub(super) fn use_native_button_art() -> bool {
     std::env::var_os("PDXNEXT_HOME_NATIVE_BUTTON").is_some()
 }
 
-/// One row of the Home page overflow menu.
-#[derive(Clone, Copy)]
-pub(super) enum HomeMenuEntry {
-    Route(Route, &'static str),
-    Folder(&'static str),
-    Updates(&'static str),
-}
-
-impl HomeMenuEntry {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            HomeMenuEntry::Route(_, label)
-            | HomeMenuEntry::Folder(label)
-            | HomeMenuEntry::Updates(label) => label,
-        }
-    }
-}
-
 /// Open an absolute http(s) URL with the registered Windows handler.
 pub(super) fn open_news_link(url: &str) -> std::io::Result<()> {
     if !is_http_url(url) {
@@ -734,14 +721,6 @@ pub(super) fn open_news_link(url: &str) -> std::io::Result<()> {
     std::process::Command::new("rundll32.exe")
         .arg("url.dll,FileProtocolHandler")
         .arg(url)
-        .spawn()
-        .map(|_| ())
-}
-
-/// Reveal the game's install folder in Explorer.
-pub(super) fn open_install_folder(root: &Path) -> std::io::Result<()> {
-    std::process::Command::new("explorer.exe")
-        .arg(root)
         .spawn()
         .map(|_| ())
 }

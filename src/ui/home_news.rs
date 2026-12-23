@@ -33,7 +33,7 @@ const IMAGE_RETRY_BACKOFF: Duration = Duration::from_secs(5 * 60);
 const FETCH_TIMEOUT_SECS: u64 = 12;
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Hash)]
 pub(crate) enum NewsSlot {
     Main,
     Secondary1,
@@ -72,7 +72,7 @@ impl Default for NewsSource {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Hash)]
 pub(crate) struct HomeNewsItem {
     pub slot: NewsSlot,
     pub title: String,

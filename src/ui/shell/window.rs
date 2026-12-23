@@ -67,6 +67,14 @@ fn ensure_native_double_click() {
 
 
 pub(crate) fn open_product_window(options: Option<LaunchOptions>) {
+    // Overlap local preview verification with GPUI and renderer initialization.
+    let (send, preview) = std::sync::mpsc::sync_channel(1);
+    if options.is_none() {
+        let root = data::app_data_root(&options);
+        let _ = std::thread::Builder::new().name("home-preview".into()).spawn(move || {
+            let _ = send.send(super::home_preview::read(&root));
+        });
+    }
     application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
@@ -76,6 +84,9 @@ pub(crate) fn open_product_window(options: Option<LaunchOptions>) {
         crate::ui::palette::apply_kit_theme(cx);
         open_window(
             WindowOptions {
+                // GPUI builds the first scene inside open_window. Let it do so
+                // before Windows exposes the otherwise empty swap chain.
+                show: !cfg!(target_os = "windows"),
                 window_bounds: Some(WindowBounds::centered(
                     None,
                     size(px(1280.0), px(840.0)),
@@ -92,7 +103,11 @@ pub(crate) fn open_product_window(options: Option<LaunchOptions>) {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| AppView::new(options.clone(), window, cx)),
+            |window, cx| {
+                #[cfg(target_os = "windows")]
+                window.defer(cx, |window, _| window.activate_window());
+                cx.new(|cx| AppView::new(options.clone(), &preview, window, cx))
+            },
         )
         .expect("failed to open PdxNext window");
         #[cfg(target_os = "windows")]

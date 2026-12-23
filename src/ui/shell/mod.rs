@@ -2,6 +2,7 @@
 
 mod actions;
 mod home;
+mod home_preview;
 mod init;
 mod render;
 mod routes;

@@ -9,7 +9,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.lang;
-        let Some(game) = self.active_game() else {
+        let Some(game) = self.home_display_game() else {
             return if matches!(self.load_state, LoadState::Loading) {
                 div()
                     .w_full()
@@ -57,7 +57,9 @@ impl AppView {
             };
         };
 
-        self.refresh_home_news_if_needed(&game, cx);
+        if !self.home_restoring {
+            self.refresh_home_news_if_needed(&game, cx);
+        }
 
         let theme = crate::ui::home::home_theme(&game);
         let content_width = self.home_news.viewport_width;
@@ -69,13 +71,14 @@ impl AppView {
         let logo = home_logo_geometry(&game, &theme, content_width, narrow);
         let action_font = self.typography.font_family.clone();
         let ink = home_ink_for(theme.light_backdrop);
-        let action_height = ((if narrow { 42.0 } else { 44.0 }) * action_layout.more_size / 36.0)
-            .max(action_layout.more_size);
-        let has_continue = game.capabilities.saves && self.saves_page.can_continue();
+        let action_height = (if narrow { 42.0 } else { 44.0 }) * action_layout.scale;
+        let ready = !self.home_restoring && !self.home_playset_pending;
+        let checking = pick(lang, "正在校验游戏", "Checking game");
+        let has_continue = ready && game.capabilities.saves && self.saves_page.can_continue();
         let has_saves = game.capabilities.saves;
         let show_continue = has_saves || has_continue;
 
-        let continue_tip = if has_continue {
+        let continue_tip = if !ready { checking } else if has_continue {
             pick(lang, "继续最近的存档", "Continue the latest save")
         } else {
             pick(lang, "暂无可继续的存档", "No save available to continue")
@@ -97,6 +100,8 @@ impl AppView {
         let launch_button = self.home_primary_button(
             "home-launch",
             pick(lang, "开始游戏", "Start Game"),
+            ready,
+            if ready { pick(lang, "开始游戏", "Start Game") } else { checking },
             action_layout.button_width,
             action_height,
             cx,
@@ -104,15 +109,6 @@ impl AppView {
             ink,
             launch_listener,
         );
-        let more_button = self.home_more_button(lang, &game, action_layout.more_size, action_height, cx);
-
-        // The launch group is the only thing on the wordmark axis. Keep the
-        // action row and the nearby ellipsis in normal flow so they share the
-        // measured content width and cannot collide with the playset control
-        // or the news row when the window is short.
-        // The launch actions keep the wordmark axis. The ellipsis sits in a
-        // symmetric slot only when the row is wide enough; in narrow/wrapped
-        // layouts it moves to its own row so it never shifts the primary pair.
         let launch_row = div()
             .w_full()
             .relative()
@@ -123,31 +119,10 @@ impl AppView {
             .gap(px(action_layout.gap))
             .when_some(continue_button, |this, button| this.child(button))
             .child(launch_button);
-        let launch_row = if action_layout.wrap {
+        let launch_group = if action_layout.wrap {
             launch_row.flex_col()
         } else {
-            launch_row.flex_row().px(px(action_layout.more_size + action_layout.gap))
-        };
-        let launch_group = if action_layout.wrap {
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
-                .child(launch_row)
-                .child(more_button)
-        } else {
-            div().w_full().relative().child(launch_row).child(
-                div()
-                    .absolute()
-                    .right(px(0.0))
-                    .top_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .child(more_button),
-            )
+            launch_row.flex_row()
         };
 
         let version_text = crate::ui::home::home_version_line(lang, &game);
@@ -166,7 +141,7 @@ impl AppView {
             .child(
                 div()
                     .w(px(logo.width))
-                    .h(px(logo.height))
+                    .h(px(if narrow { 126.0 } else { 164.0 }))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -176,32 +151,6 @@ impl AppView {
             .when(game.capabilities.playsets, |this| {
                 this.child(self.home_playset_switcher(lang, &game, window, cx))
             });
-        let motion_resolution = motion::resolution(
-            &self.settings.ui_motion,
-            self.prefs.reduced_motion || cx.reduce_motion(),
-        );
-        // Match the shell's background crossfade (Standard, 160 ms,
-        // ease-in-out) with opacity only: a slide on top of the backdrop fade
-        // would stack two motions on the same switch. Reduced/off motion is
-        // resolved once through the shared motion module.
-        let hero_motion = motion::MotionSpec::preset(motion::MotionPreset::Standard)
-            .easing(motion::Easing::EaseInOut)
-            .resolve(motion_resolution);
-        let hero: AnyElement =
-            if hero_motion.is_static() || !self.settings.performance.image_motion {
-                hero.into_any_element()
-            } else {
-                hero.with_animation(
-                    format!("home-hero-in-{}", game.id),
-                    motion::timed_animation(hero_motion.total(), true),
-                    move |this, raw| {
-                        this.opacity(hero_motion.opacity(raw))
-                            .mt(px(hero_motion.offset_y(raw)))
-                    },
-                )
-                .into_any_element()
-            };
-
         let has_news = self.home_news.feed.for_slot(home_news::NewsSlot::Main).len()
             + self.home_news.feed.for_slot(home_news::NewsSlot::Secondary1).len()
             + self.home_news.feed.for_slot(home_news::NewsSlot::Secondary2).len()
@@ -209,9 +158,7 @@ impl AppView {
 
         // The shell reports the real window size, so the stage fills the area
         // under the title row instead of collapsing to its minimum height.
-        // No news keeps the whole area for the centred hero. With news, the
-        // hero centres in the remaining space and the row takes only the
-        // height its real cards need.
+        let news_height = NEWS_CARD_HEIGHT + 48.0;
         let viewport_height = self.home_news.viewport_height;
         let stage_height = if viewport_height > 200.0 {
             (viewport_height - 36.0).max(320.0)
@@ -243,18 +190,24 @@ impl AppView {
                     .pr(px(page_inset))
                     .child(hero),
             )
+            // Keep the launch controls anchored as cached or online cards arrive.
+            .when(!has_news && self.settings.online_images_enabled, |this| {
+                this.child(div().w_full().h(px(news_height)).flex_shrink_0())
+            })
             .when(has_news, |this| {
                 this.child(
                     div()
                         .w_full()
+                        .h(px(news_height))
+                        .flex_shrink_0()
                         .pl(px(page_inset))
                         .pr(px(page_inset))
                         .flex()
                         .justify_center()
-                        .child(self.home_news_row(lang, Some(version_corner.as_str()), cx)),
+                        .child(self.home_news_row(lang, cx)),
                 )
             })
-            .when(!has_news, |this| {
+            .map(|this| {
                 let version_ink = home_ink_for(false);
                 this.child(
                     div()
@@ -331,7 +284,9 @@ impl AppView {
             return;
         }
         self.home_news.game_id = Some(game_id.clone());
-        self.home_news.feed = home_news::HomeNewsFeed::default();
+        if !self.home_owner_matches(game) || self.home_news.generation != 0 {
+            self.home_news.feed = home_news::HomeNewsFeed::default();
+        }
         self.home_news.indices = [0; 3];
         self.home_news.hovered = [false; 3];
 

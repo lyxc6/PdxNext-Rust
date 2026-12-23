@@ -4,8 +4,9 @@ use super::prelude::*;
 
 impl AppView {
 
-    pub fn new(
+    pub(super) fn new(
         options: Option<LaunchOptions>,
+        preview: &std::sync::mpsc::Receiver<Option<super::home_preview::Preview>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -285,7 +286,6 @@ impl AppView {
             prefs: UiPrefs::default(),
             games: Vec::new(),
             active_game_id: None,
-            home_more_open: false,
             loaded_once: false,
             product_read_only: false,
             product_revision: None,
@@ -362,7 +362,15 @@ impl AppView {
 
 
             home_backdrop_key: String::new(),
-            home_backdrop_epoch: 0,
+            home_fade_start: None,
+            home_owner: None,
+            home_saved: String::new(),
+            home_write: None,
+            home_restoring: false,
+            home_playset_pending: false,
+            home_playset_name: None,
+            home_preview_game: None,
+            home_preview_logo: None,
             home_backdrop_prev: None,
             home_backdrop_current: None,
             settings_category: crate::ui::pages::settings::SettingsSection::General,
@@ -381,6 +389,11 @@ impl AppView {
             view.active_game_id = Some("hoi4".to_string());
             view.start_load(cx);
         } else {
+            if initial_route == Route::Home {
+                if let Ok(Some(frame)) = preview.recv_timeout(Duration::from_millis(8)) {
+                    view.restore_home_preview(frame);
+                }
+            }
             view.start_discovery(cx);
         }
         view.root_focus.focus(window, cx);

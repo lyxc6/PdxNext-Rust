@@ -85,6 +85,18 @@ impl AppView {
         if self.launch_busy {
             return;
         }
+        if self.home_restoring || self.home_playset_pending {
+            self.notify_toast(
+                pick(
+                    self.lang,
+                    "正在校验当前游戏，请稍候再启动",
+                    "Verifying the current game. Please wait before launching",
+                ),
+                Tone::Gold,
+                cx,
+            );
+            return;
+        }
         let Some(mut game) = self.active_game() else {
             self.notify_toast(
                 pick(
