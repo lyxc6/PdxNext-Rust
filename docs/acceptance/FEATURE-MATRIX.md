@@ -29,8 +29,8 @@
 | LIB-04 | 游戏库单击预览、双击/右键/键盘切换当前游戏并持久化 | `set_active_game`, `settings.selected_game_id`, `page_library` | NOT_RUN | 规范改为切换只在游戏库：单击预览不切、双击设当前并回首页、右键启动/设当前/打开目录、键盘可达。旧实测用顶栏切换器，已不符合新规范，需按新交互重测；持久化仍走 `selected_game_id`。 |
 | HOME-01 | 主页背景先读磁盘缓存，再后台刷新 | `cached_home_background`, `HomeThemeLoad::publish_preview` | PARTIAL | `cargo test --lib ui::home:: -- --test-threads=1` 13/13 通过，覆盖缓存命中、缺失回退、刷新失败和切换游戏。冷启动及弱网显示时序未实测。 |
 | LAUNCH-01 | 构建启动计划、官方/用户参数与失败提示 | `launch::build_plan`, `launch::launch` | PARTIAL | `tests/games_playsets.rs` 验证计划与无害 helper 进程；真实游戏 exe 未启动。 |
-| LAUNCH-02 | 继续存档、启动前对齐活动播放集、替代 exe 与参数编辑 | `launch_active_with`, `launch::checked::run` | PARTIAL | 隔离目录和替代进程实测首页、游戏库跨游戏启动 CK3，补建 4 份注册文件后 17 项顺序一致。模拟缺两项，取消保留原配置，确认仅写 15 项，播放集仍启用 17 项。games_playsets 24 项通过，覆盖继续参数、全禁用及 Victoria 3 启动失败恢复。真实游戏、继续按钮和参数编辑界面未测。 |
-| LAUNCH-03 | 真实游戏进程交接与游戏内验证 | `launch::launch` | NOT_RUN | 本轮未启动真实游戏，无游戏内验证证据。 |
+| LAUNCH-02 | 继续存档、启动前对齐活动播放集、替代 exe 与参数编辑 | `launch_active_with`, `launch::checked::run` | PARTIAL | 隔离目录和替代进程实测首页、游戏库跨游戏启动 CK3，补建 4 份注册文件后 17 项顺序一致。模拟缺两项，取消保留原配置，确认仅写 15 项，播放集仍启用 17 项。games_playsets 24 项通过，覆盖继续参数、全禁用及 Victoria 3 启动失败恢复。CK3 实机结果见 LAUNCH-03。继续按钮和参数编辑界面未测。 |
+| LAUNCH-03 | 真实游戏进程交接与游戏内验证 | `launch::launch` | PARTIAL | 2026-12-23 修复版首页启动 CK3 1.21.2，播放集 1.21 的 17 项全部在游戏 debug.log 中标记 Enabled，Mounted Data 顺序逐项匹配（本地 4、工坊 13）。5 项有 supported_version 格式警告。未验证存档内效果及其他游戏。 |
 | PS-01 | 播放集创建、重命名、删除与复制 | `PlaySetService::{create,rename,delete,duplicate}` | PASS | `tests/games_playsets.rs`、`tests/ui_three_pages.rs`；删除活动集有确认与唯一活动集保护。 |
 | PS-02 | 激活播放集并写 v0、v1、v1.1、CS2、EU5 加载文件 | `activate`, `games::loadfile::apply_playset` | PASS | 真实副本 6/6 读写重开；`evidence/qa/real-copy-write.json`；`tests/ui_three_pages.rs`；sentinel 保留。 |
 | PS-03 | 添加/移除 Mod、启停、批量启停、搜索与多选 | `PlaySetService`, `page_playsets`（启停/排序）, `page_mod_library`（仅加入目标集） | PASS | 三页 P0 修复后批量条、勾选、搜索、键盘焦点均已接；`tests/ui_three_pages.rs` 7/7；截图 `after-playsets.png`、`after-modlibrary*.png`。方案 B 将启停收口到播放集，Mod 库加入目标集见 MOD-03。 |
