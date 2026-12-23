@@ -48,6 +48,11 @@
 | WS-01 | 工坊浏览、搜索、筛选、排序、详情与依赖 | `workshop::online::{browse,detail,comments,changelog}`, `src/ui/pages/workshop/**` | PASS | 本地扫描、缓存、六档排序、依赖树与详情；`tests/workshop_studio_ui.rs` 7/7。联机浏览、搜索、详情、依赖、评论与更新日志由 `tests/workshop_live.rs` 独立 smoke 实测通过（CS1 与 V3 在线 + 断网缓存回落）。 |
 | WS-02 | 缓存封面与元数据、离线回落 | `workshop::load_cached_workshop_items`, `refresh_workshop_page` | PASS | 真实缓存扫描与合并；`tests/steam_workshop.rs` 13/13；curl 手动代理已接并脱敏。 |
 | WS-03 | Steamworks 订阅、取消订阅与下载状态回流 | `workshop::subscription::{status,subscribe,unsubscribe}`, `--steam-host workshop_*` | PARTIAL | 短命宿主已接通 Steamworks：CS1（app 255710）实机读回 `stateBits=5`（已订阅+已安装）。真实订阅/取消订阅写入与下载状态回流**未执行**（会改用户账号状态）；V3 取接口路径已修但未复测。旧的 `workshop-actions.json` 本地队列已从代码中移除，页面直接调用 Steamworks 宿主并按读回状态显示订阅、安装、等待与下载。 |
+| PDX-01 | Paradox Mods 匿名目录、详情、来源切换与缓存 | 创意工坊 | PARTIAL | 都市 II 实测单来源目录和详情，CK3 实测双来源切换、Paradox 搜索与分页、Steam 默认目录和已安装列表。缓存回落和时间单测通过，桌面断网未测。逐款目录证据见 [能力核查](PARADOX-MODS-CAPABILITIES.md)。 |
+| PDX-02 | 隔离 SDK 启动、搜索、关闭与重启 | `--probe-paradox-sdk` | FAIL | Windows 本机宿主两次启动并关闭成功，SDK 对 CS2 匿名目录查询两次返回 `Forbidden`。同游戏公开 HTTP 目录可读。SDK DLL 未打包。 |
+| PDX-03 | 播放集缺失项预览、批量下载与重试 | 播放集、`paradox_mods::downloads` | PARTIAL | CS2 副本 53 项中 47 项启用，8 项有文件，39 项启用且缺失，另有 6 项禁用且缺失。最终桌面构建打开预览并显示 39 项，缓存名称保留缺失状态。队列逻辑测试通过，订阅读回、下载及故障恢复的产品执行链未实现。 |
+| PDX-04 | 混合播放集双向同步、冲突暂停和保留选择 | `paradox_mods::sync` | PARTIAL | 三方比较和混排逻辑可独立验证。账号绑定、云端读写、成功快照落盘及冲突 UI 未实现。 |
+| PDX-05 | 逐款完成订阅、下载、排序并验证游戏内加载 | 游戏库 → 创意工坊 → 播放集 | NOT_RUN | 缺授权测试账号与播放集，SDK 匿名目录验证受阻。真实账号、订阅及游戏配置保持只读。 |
 | STUDIO-01 | 按游戏创建本地 Mod 草稿与描述符 | `mod_studio::create_draft`, `page_mod_studio_real` | PASS | 真实创建 legacy 与 metadata 草稿；`tests/workshop_studio_ui.rs`、`tests/dlc_studio.rs`。 |
 | STUDIO-02 | 编辑草稿、标签、可见性、描述与 YouTube | `save_draft`, `StudioUi` 表单 | PARTIAL | 名称、版本、支持版本、标签、描述、YouTube、可见性保存回读可用；多语言、附件和截图完整编辑未实现。 |
 | STUDIO-03 | 绑定工坊条目与发布字段预览 | `bind_workshop_id`, `preview_publish` | PASS | 本地 sidecar 绑定与发布载荷预览可用；`tests/workshop_studio_ui.rs`。 |
