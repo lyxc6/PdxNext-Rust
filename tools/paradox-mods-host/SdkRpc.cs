@@ -15,7 +15,9 @@ internal static class SdkRpc
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private sealed record Request(string Action, string AccountId, string SessionToken, int PlaysetId,
-        int ModId, string? Version, bool? Enabled, int[]? Order, string? DocumentKey);
+        int ModId, string? Version, bool? Enabled, int[]? Order, string? DocumentKey,
+        Receipt[]? Receipts);
+    private sealed record Receipt(string Title, string Kind, string Key);
     private sealed record Member(int Id, bool Enabled, string? Version, int Order, string Name);
 
     public static async Task<int> Run(string game, string suppliedRoot)
@@ -37,13 +39,14 @@ internal static class SdkRpc
             Directory.CreateDirectory(root);
             using var disk = new PrivateDiskIo(root);
             _ = disk.PathExists(root);
-            // SDK Startup validates the token with Paradox and obtains the
-            // server's trust and legal status. Do not preauthorize the cache.
+            // The official SDK tracks per-install notices by title in its machine cache.
+            // Restore only previous explicit confirmations, never the session database.
+            var receipts = request.Receipts ?? [];
             disk.SeedSession(JsonSerializer.SerializeToUtf8Bytes(new
             {
                 SessionToken = request.SessionToken,
                 Namespace = game,
-                ViewedDocuments = Array.Empty<object>()
+                ViewedDocuments = receipts.Select(r => r.Title).ToArray()
             }));
             var config = new Config
             {
@@ -64,7 +67,19 @@ internal static class SdkRpc
                 var startup = await context.Account.Startup().WaitAsync(TimeSpan.FromSeconds(20));
                 if (startup?.IsLoggedIn != true || startup.UserId != request.AccountId)
                     throw new RpcFailure("account_unverified");
-                var pending = startup.LegalDocuments;
+                var pending = startup.LegalDocuments ?? [];
+                // A title can stay the same across revisions. Recheck the actual
+                // document before relying on a title-only SDK cache entry.
+                foreach (var receipt in receipts)
+                {
+                    if (pending.Any(d => d.Title == receipt.Title)) continue;
+                    var current = await context.Legal.DownloadDocument(receipt.Title, receipt.Kind);
+                    Require(current);
+                    if (current.Document == null || current.Document.Title != receipt.Title)
+                        throw new RpcFailure("document_changed");
+                    if (DocumentKey(current.Document) != receipt.Key)
+                        pending.Add(current.Document);
+                }
                 if (request.Action == "legal")
                 {
                     var documents = pending?.Select(d => new {
@@ -77,7 +92,7 @@ internal static class SdkRpc
                 {
                     var document = ReviewedDocument(pending, request.DocumentKey);
                     Require(await context.Legal.MarkAsViewed(document));
-                    reply = new { ok = true, data = true };
+                    reply = new { ok = true, data = new Receipt(document.Title, document.Type, DocumentKey(document)) };
                 }
                 else
                 {

@@ -66,8 +66,17 @@ struct Request<'a> {
     action: Action,
     account_id: &'a str,
     session_token: &'a str,
+    receipts: Vec<Receipt>,
     #[serde(flatten)]
     target: Target<'a>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    title: String,
+    kind: String,
+    key: String,
 }
 
 #[derive(Default, Serialize)]
@@ -109,18 +118,76 @@ pub struct LegalDocument {
 }
 
 impl Sdk<'_> {
+    fn receipt_path(&self, game: &str) -> PathBuf {
+        let account = format!("{:x}", Sha256::digest(self.account_id.as_bytes()));
+        self.data_root
+            .join("paradox-legal")
+            .join(account)
+            .join(format!("{game}.json"))
+    }
+
+    fn receipts(&self, game: &str) -> AppResult<Vec<Receipt>> {
+        let path = self.receipt_path(game);
+        match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+                AppError::new(ErrorKind::InvalidData, "无法读取本机法律文件确认记录。")
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(AppError::path(&path, e)),
+        }
+    }
+
+    fn record_confirmation(&self, key: &str, receipt: Receipt) -> AppResult<()> {
+        let game =
+            catalog_game_id(self.game_id).ok_or_else(|| AppError::unsupported("无效游戏"))?;
+        if key.is_empty()
+            || receipt.key != key
+            || receipt.title.trim().is_empty()
+            || receipt.kind.trim().is_empty()
+        {
+            return Err(AppError::new(
+                ErrorKind::Conflict,
+                "SDK 返回的文件与已阅读的版本不一致。",
+            ));
+        }
+        let mut saved = self.receipts(game)?;
+        saved.retain(|old| old.title != receipt.title);
+        saved.push(receipt);
+        let bytes = serde_json::to_vec(&saved)
+            .map_err(|_| AppError::new(ErrorKind::InvalidData, "无法生成确认记录。"))?;
+        crate::settings::atomic_write(&self.receipt_path(game), &bytes)
+    }
+
     pub fn legal_documents(&self, confirm: Option<&str>) -> AppResult<Vec<LegalDocument>> {
         if let Some(key) = confirm {
-            let _: bool = self.call(
+            let receipt: Receipt = self.call(
                 Action::Acknowledge,
                 Target {
                     document_key: Some(key),
                     ..Default::default()
                 },
             )?;
+            self.record_confirmation(key, receipt).map_err(|e| {
+                AppError::new(
+                    e.kind,
+                    format!("SDK 已返回确认结果，但本机保存失败。{}", e.message),
+                )
+            })?;
         }
-        // A new SDK process verifies the server state without the local viewed cache.
-        let docs: Vec<LegalDocument> = self.call(Action::Legal, Target::default())?;
+        let docs: Vec<LegalDocument> =
+            self.call(Action::Legal, Target::default()).map_err(|e| {
+                if confirm.is_some() {
+                    AppError::new(
+                        e.kind,
+                        format!(
+                            "已保存确认记录，重新查询失败。请点击「重新查询」，无需再次提交。{}",
+                            e.message
+                        ),
+                    )
+                } else {
+                    e
+                }
+            })?;
         if docs.iter().any(|d| Some(d.key.as_str()) == confirm) {
             return Err(AppError::new(
                 ErrorKind::Conflict,
@@ -158,6 +225,7 @@ impl Sdk<'_> {
             self.staging_root(game, target.playset_id)?
         };
         let request = Request {
+            receipts: self.receipts(game)?,
             action,
             account_id: self.account_id,
             session_token: self.session_token,
@@ -314,4 +382,49 @@ fn run<T: DeserializeOwned>(
         Some("timeout") => AppError::new(ErrorKind::Network, "SDK 请求超时，请重新核对状态"),
         _ => AppError::new(ErrorKind::Io, "SDK 未确认操作结果，请重新核对状态"),
     })
+}
+
+#[cfg(test)]
+mod legal_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_receipts_survive_restart_and_are_scoped_to_game_and_account() {
+        let root = std::env::temp_dir().join(format!(
+            "pdx-legal-{}-{}",
+            std::process::id(),
+            crate::store::now_ms()
+        ));
+        let sdk = Sdk {
+            data_root: &root,
+            game_id: "cities_skylines_2",
+            account_id: "example-user",
+            session_token: "never-persist-this",
+        };
+        let receipt = |key: &str| Receipt {
+            title: "eula".into(),
+            kind: "eula".into(),
+            key: key.into(),
+        };
+        assert!(sdk.record_confirmation("old", receipt("changed")).is_err());
+        assert!(!root.exists());
+        sdk.record_confirmation("old", receipt("old")).unwrap();
+        let restarted = Sdk { ..sdk };
+        assert_eq!(restarted.receipts(sdk.game_id).unwrap()[0].key, "old");
+        assert!(restarted.receipts("ck3").unwrap().is_empty());
+        let other = Sdk {
+            account_id: "other",
+            ..sdk
+        };
+        assert!(other.receipts(sdk.game_id).unwrap().is_empty());
+        restarted
+            .record_confirmation("new", receipt("new"))
+            .unwrap();
+        let saved = restarted.receipts(sdk.game_id).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].key, "new");
+        let raw = fs::read_to_string(sdk.receipt_path(sdk.game_id)).unwrap();
+        assert!(!raw.contains(sdk.session_token) && !raw.contains(sdk.account_id));
+        fs::remove_dir_all(root).unwrap();
+    }
 }

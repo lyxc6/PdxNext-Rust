@@ -15,6 +15,7 @@ struct Review {
     game: String,
     lang: Lang,
     busy: bool,
+    confirming: bool,
     documents: Vec<LegalDocument>,
     error: Option<String>,
 }
@@ -36,6 +37,7 @@ impl AppView {
                 lang,
                 root: self.data_root.clone(),
                 busy: false,
+                confirming: false,
                 documents: vec![],
                 error: None,
             };
@@ -81,6 +83,7 @@ impl Review {
             return;
         }
         self.busy = true;
+        self.confirming = key.is_some();
         self.error = None;
         self.documents.clear();
         let (service, game, root) = (self.service.clone(), self.game.clone(), self.root.clone());
@@ -114,6 +117,13 @@ impl Render for Review {
         let lang = self.lang;
         let mut body = div().size_full().min_h_0().flex().flex_col().gap_3();
         if self.busy {
+            if self.confirming {
+                return body.child(muted(pick(
+                    lang,
+                    "正在提交确认并重新核对，请勿重复点击…",
+                    "Submitting and verifying your confirmation…",
+                )));
+            }
             return body.child(muted(pick(
                 lang,
                 "正在向 Paradox 核对文件…",
@@ -126,6 +136,16 @@ impl Render for Review {
                     .label(pick(lang, "重新查询", "Refresh"))
                     .on_click(cx.listener(|this, _, _, cx| this.load(None, cx))),
             );
+        }
+        if self.confirming {
+            body = body.child(info_banner(
+                pick(
+                    lang,
+                    "已确认这份文件，记录已保存到本机。",
+                    "Document confirmed and saved on this device.",
+                ),
+                Tone::Green,
+            ));
         }
         let Some(doc) = self.documents.first() else {
             return body.child(info_banner(
