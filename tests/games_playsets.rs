@@ -1160,3 +1160,85 @@ fn external_rewrite_after_exit_is_not_overwritten_by_launch_session() {
     ));
     assert_eq!(fs::read(&config).unwrap(), external.as_slice());
 }
+
+#[cfg(windows)]
+#[test]
+fn checked_launch_reviews_missing_without_writing_and_preserves_playset() {
+    use launch::checked::{run, ResultState};
+    let temp = TempDir::new("checked-launch");
+    let exe = PathBuf::from(std::env::var_os("COMSPEC").unwrap());
+    let game = fixture_game(temp.path(), "ck3", "0", &exe);
+    let root = temp.path().join("data");
+    let store = Store::open(&root).unwrap();
+    let service = PlaySetService::from_store(root, store.clone());
+    let set = service.create("ck3", "1.21").unwrap();
+    for id in ["z", "missing", "a"] {
+        service.add_mod(&set.id, &format!("mod/{id}.mod")).unwrap();
+        if id != "missing" {
+            write(game.mod_path.join(format!("{id}.mod")), format!("name=\"{id}\"\npath=\"mod/{id}\"\n"));
+            write(game.mod_path.join(id).join("common/test.txt"), b"fixture");
+        }
+    }
+    service.activate(&set.id, &game, &[]).unwrap();
+    let original = service.get_active_for_game("ck3").unwrap().unwrap();
+    let config = loadfile::load_file_path(&game);
+    let before = r#"{"enabled_mods":["mod/old.mod"],"disabled_dlcs":[],"custom":1}"#;
+    write(&config, before);
+    let args = vec!["/C".into(), "exit".into(), "0".into()];
+    let repo = store.repos().documents;
+    let last = br#"{"enabled_mods":["mod/previous.mod"],"disabled_dlcs":[]}"#;
+    session::begin(&game, service.data_root(), &repo, last, ApplyMode::Manual).unwrap();
+    let ResultState::Review(review) = run(&game, &service, &args, false, None).unwrap() else {
+        panic!("missing mod must require explicit consent")
+    };
+    assert_eq!(review.available, ["mod/z.mod", "mod/a.mod"]);
+    assert_eq!(review.missing.len(), 1);
+    assert_eq!(fs::read(&config).unwrap(), last);
+    assert!(session::pending(&repo, "ck3").unwrap().unwrap().pid.is_none());
+    let ResultState::Started(outcome, summary) = run(&game, &service, &args, true, Some(&review)).unwrap() else {
+        panic!("confirmed subset did not start")
+    };
+    assert!(outcome.args.contains(&launch::CONTINUE_LAST_SAVE_ARG.to_string()));
+    assert_eq!(summary, Some(("1.21".into(), 2)));
+    let actual = loadfile::read_load_file(&config).unwrap();
+    assert_eq!(actual.enabled_mods, review.available);
+    assert_eq!(actual.raw["custom"], 1);
+    assert_eq!(service.get_active_for_game("ck3").unwrap(), Some(original));
+    let repo = store.repos().documents;
+    let current = session::pending(&repo, "ck3").unwrap().unwrap();
+    session::complete(&repo, current, |_| false).unwrap();
+    assert_eq!(fs::read_to_string(&config).unwrap(), before);
+    service.set_all_enabled(&set.id, false).unwrap();
+    assert!(matches!(run(&game, &service, &args, false, None).unwrap(),
+        ResultState::Started(_, Some((_, 0)))));
+    assert!(loadfile::read_load_file(&config).unwrap().enabled_mods.is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn checked_launch_rescans_victoria_and_restores_on_spawn_failure() {
+    use launch::checked::{run, ResultState};
+    let temp = TempDir::new("checked-victoria");
+    let exe = PathBuf::from(std::env::var_os("COMSPEC").unwrap());
+    let mut game = fixture_game(temp.path(), "victoria3", "1.1", &exe);
+    let root = temp.path().join("data");
+    let store = Store::open(&root).unwrap();
+    let service = PlaySetService::from_store(root, store);
+    let set = service.create(&game.id, "v3").unwrap();
+    write(game.mod_path.join("a.mod"), "name=\"A\"\npath=\"mod/a\"\n");
+    write(game.mod_path.join("a/common/test.txt"), "fixture");
+    service.add_mod(&set.id, "mod/a.mod").unwrap();
+    service.activate(&set.id, &game, &[]).unwrap();
+    let file = loadfile::load_file_path(&game);
+    let before = fs::read(&file).unwrap();
+    game.exe_path = temp.path().join("bad.exe");
+    write(&game.exe_path, b"invalid executable");
+    assert!(run(&game, &service, &[], false, None).is_err());
+    assert_eq!(fs::read(&file).unwrap(), before);
+    game.exe_path = exe;
+    let args = vec!["/C".into(), "exit".into(), "0".into()];
+    assert!(matches!(run(&game, &service, &args, false, None).unwrap(),
+        ResultState::Started(_, Some((_, 1)))));
+    let loaded = loadfile::read_load_file(&file).unwrap();
+    assert_eq!(loaded.enabled_mods, [game.mod_path.join("a").to_string_lossy()]);
+}

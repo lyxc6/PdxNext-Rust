@@ -719,7 +719,7 @@ fn collect_cs2_cache_drafts(game_id: &str, pdx_root: &Path, drafts: &mut Vec<Mod
     }
 }
 
-fn merge_drafts(drafts: Vec<ModDraft>, game: &GameInstallation) -> Vec<ModEntry> {
+fn merge_drafts(drafts: Vec<ModDraft>, game: &GameInstallation, measure: bool) -> Vec<ModEntry> {
     let mut merged: Vec<ModDraft> = Vec::new();
     for draft in drafts {
         let mut match_index = None;
@@ -773,7 +773,7 @@ fn merge_drafts(drafts: Vec<ModDraft>, game: &GameInstallation) -> Vec<ModEntry>
         .into_iter()
         .map(|draft| {
             let size_source = draft.archive_path.as_ref().or(draft.path.as_ref());
-            let size_bytes = size_source
+            let size_bytes = size_source.filter(|_| measure)
                 .map(|path| fs_util::size_of_path(path))
                 .unwrap_or(0);
             let mut warning = draft.warning;
@@ -1002,6 +1002,15 @@ fn add_playlist_enabled_state(
 
 /// Scan all local mods for `game`, merging extra roots when supplied.
 pub fn scan_mods(game: &GameInstallation, extra_paths: &[PathBuf]) -> AppResult<Vec<ModEntry>> {
+    scan(game, extra_paths, true)
+}
+
+/// Launch checks need fresh descriptors, but not recursive directory sizes.
+pub(crate) fn scan_for_launch(game: &GameInstallation) -> AppResult<Vec<ModEntry>> {
+    scan(game, &[], false)
+}
+
+fn scan(game: &GameInstallation, extra_paths: &[PathBuf], measure: bool) -> AppResult<Vec<ModEntry>> {
     if cities1::is_cities1(game) {
         return cities1::scan_mods(game, extra_paths);
     }
@@ -1014,7 +1023,7 @@ pub fn scan_mods(game: &GameInstallation, extra_paths: &[PathBuf]) -> AppResult<
     for extra in extra_paths {
         scan_root(extra, game, &mut drafts)?;
     }
-    let mut rows = merge_drafts(drafts, game);
+    let mut rows = merge_drafts(drafts, game, measure);
 
     let path = loadfile::load_file_path(game);
     let document = loadfile::read_load_file(&path)?;

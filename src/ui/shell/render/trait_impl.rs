@@ -239,6 +239,9 @@ impl Render for AppView {
                                         }
                                     }
                                 }
+                                Some(PendingConfirmAction::Launch(review, resume)) => {
+                                    this.launch_checked(resume, Some(*review), cx);
+                                }
                                 Some(PendingConfirmAction::Save(operation)) => {
                                     this.perform_save_operation(operation, cx);
                                 }

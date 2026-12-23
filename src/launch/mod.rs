@@ -1,6 +1,7 @@
 //! Game launch planning and detached process startup.
 
 pub mod session;
+pub mod checked;
 
 use crate::contracts::{
     AppError, AppResult, ErrorKind, GameInstallation, LaunchOutcome, LaunchPlan, ModEntry,

@@ -589,7 +589,10 @@ where
                 .occlude()
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(styled_text(state.title.clone(), TextKind::H2, theme::TEXT(), true).id("confirm-title"))
-                .child(muted(state.body.clone()).id("confirm-body"))
+                .child(
+                    div().id("confirm-body-scroll").max_h(px(240.)).overflow_y_scroll()
+                        .child(muted(state.body.clone()).id("confirm-body"))
+                )
                 .child(
                     div()
                         .flex()

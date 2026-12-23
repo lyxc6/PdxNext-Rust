@@ -275,6 +275,7 @@ impl AppView {
             root_focus,
             scroll_handle: UniformListScrollHandle::new(),
             epoch: 0,
+            launch_busy: false,
             confirm: None,
             pending_confirm_action: None,
             toast: None,

@@ -467,12 +467,35 @@ fn apply_standard_load_file(
 ) -> AppResult<LoadFileWriteReport> {
     let path = load_file_path(game);
     let existing = read_load_file(&path)?;
+    let (raw, warnings, skipped) = standard_contents(game, playset, mods, &existing, kind)?;
+    let changed = !existing.exists || existing.raw != raw;
+    let preview = if changed {
+        write_value(&path, &raw, existing.revision.as_deref(), kind)?
+    } else {
+        preview_from_document(&existing)
+    };
+    Ok(LoadFileWriteReport {
+        preview,
+        warnings,
+        skipped_mods: skipped,
+    })
+}
+
+/// Compute the exact ordered file before touching the user's configuration.
+pub(crate) fn standard_contents(
+    game: &GameInstallation,
+    playset: &PlaySet,
+    mods: &[ModEntry],
+    existing: &LoadFileContent,
+    kind: LoadFileKind,
+) -> AppResult<(Value, Vec<String>, Vec<String>)> {
+    let path = &existing.path;
     let mut raw = if existing.exists {
         existing.raw.clone()
     } else {
         Value::Object(Map::new())
     };
-    let object = ensure_object(&mut raw, &path)?;
+    let object = ensure_object(&mut raw, path)?;
 
     let by_id: std::collections::HashMap<&str, &ModEntry> = mods
         .iter()
@@ -610,17 +633,7 @@ fn apply_standard_load_file(
         _ => {}
     }
 
-    let changed = !existing.exists || existing.raw != raw;
-    let preview = if changed {
-        write_value(&path, &raw, existing.revision.as_deref(), kind)?
-    } else {
-        preview_from_document(&existing)
-    };
-    Ok(LoadFileWriteReport {
-        preview,
-        warnings,
-        skipped_mods: skipped,
-    })
+    Ok((raw, warnings, skipped))
 }
 
 fn normalize_eu5_path(path: &Path) -> String {

@@ -208,6 +208,23 @@ pub fn confirm(
     Ok(session)
 }
 
+/// Only commit a plan built from the exact revision we archived.
+pub(super) fn apply_checked(
+    repo: &DocumentRepo,
+    pending: PendingSession,
+    source: Option<&str>,
+    content: &[u8],
+) -> AppResult<LaunchSession> {
+    if pending.revision_before != source.unwrap_or("missing") {
+        discard(pending);
+        return Err(AppError::new(ErrorKind::Conflict, "启动配置已变化，请重试"));
+    }
+    let expected = fs_util::atomic_write(
+        &pending.load_file, content, Some(&pending.revision_before), true,
+    )?;
+    confirm(repo, pending, &expected)
+}
+
 /// Drop a prepared-but-unused backup.
 pub fn discard(pending: PendingSession) {
     if let Some(backup) = pending.backup {

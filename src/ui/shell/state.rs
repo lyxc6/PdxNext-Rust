@@ -43,6 +43,7 @@ pub enum PlaysetAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingConfirmAction {
+    Launch(Box<crate::launch::checked::Review>, bool),
     DeletePlayset(String),
     Save(crate::ui::pages::saves::Operation),
 }
@@ -118,6 +119,7 @@ pub struct AppView {
     pub(crate) root_focus: FocusHandle,
     pub(crate) scroll_handle: UniformListScrollHandle,
     pub(crate) epoch: u64,
+    pub(crate) launch_busy: bool,
     pub(crate) confirm: Option<ConfirmState>,
     pub(crate) pending_confirm_action: Option<PendingConfirmAction>,
     pub(crate) toast: Option<ToastState>,

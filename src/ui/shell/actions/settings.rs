@@ -71,6 +71,20 @@ impl AppView {
 
 
     pub(crate) fn launch_active_with(&mut self, continue_save: bool, cx: &mut Context<Self>) {
+        self.launch_checked(continue_save, None, cx);
+    }
+
+    pub(crate) fn launch_checked(
+        &mut self,
+        continue_save: bool,
+        accepted: Option<crate::launch::checked::Review>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::launch::checked::{self, ResultState};
+        use super::super::state::PendingConfirmAction;
+        if self.launch_busy {
+            return;
+        }
         let Some(mut game) = self.active_game() else {
             self.notify_toast(
                 pick(
@@ -101,7 +115,11 @@ impl AppView {
                 return;
             }
         };
-        let mods = self.mods.clone();
+        if accepted.as_ref().is_some_and(|r| r.playset.game_id != game.id) {
+            self.notify_toast("游戏已切换，请重新启动", Tone::Red, cx);
+            return;
+        }
+        self.launch_busy = true;
         let data_root = self.data_root.clone();
         let lang = self.lang;
         let launched_game_id = game.id.clone();
@@ -114,13 +132,37 @@ impl AppView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let service = crate::playsets::PlaySetService::new(data_root);
-                    crate::launch::align_and_launch(&game, &service, &mods, &extra, continue_save)
+                    let store = crate::app_data::shared_store(&data_root)?;
+                    let service = crate::playsets::PlaySetService::from_store(data_root, store);
+                    checked::run(&game, &service, &extra, continue_save, accepted.as_ref())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.launch_busy = false;
                 match result {
-                    Ok(outcome) => {
+                    Ok(ResultState::Review(review)) => {
+                        this.toast = None;
+                        let n = review.available.len();
+                        let total = n + review.missing.len();
+                        let name = &review.playset.name;
+                        let missing = review.missing.join("\n");
+                        let (title, body, confirm_label) = match lang {
+                            Lang::Zh => (
+                                "部分 MOD 无法加载",
+                                format!("「{name}」可用 {n}/{total}。继续可能影响存档兼容性。\n{missing}"),
+                                if n == 0 { "本次不加载 MOD 启动".to_string() } else { format!("仅本次加载 {n} 个 MOD 启动") },
+                            ),
+                            Lang::En => (
+                                "Unavailable mods",
+                                format!("{name} · {n}/{total} available. Continuing may affect saves.\n{missing}"),
+                                format!("Launch once with {n} mods"),
+                            ),
+                        };
+                        this.open_confirm_action(ConfirmState {
+                            title: title.to_string(), body, confirm_label, success_toast: String::new(),
+                        }, PendingConfirmAction::Launch(Box::new(review), continue_save), cx);
+                    }
+                    Ok(ResultState::Started(outcome, summary)) => {
                         this.watch_achievement_refresh_after_exit(
                             launched_game_id.clone(),
                             outcome.pid,
@@ -128,10 +170,9 @@ impl AppView {
                         );
                         this.mark_game_launched(outcome.pid, cx);
                         this.toast = Some(ToastState {
-                            message: match lang {
-                                Lang::Zh => format!("游戏已启动· PID {}", outcome.pid),
-                                Lang::En => format!("Game launched · PID {}", outcome.pid),
-                            },
+                            message: format!("{} · {}", pick(lang, "游戏已启动", "Game launched"),
+                                summary.map(|(name, n)| format!("{name} · {n} MOD"))
+                                    .unwrap_or_else(|| format!("PID {}", outcome.pid))),
                             tone: Tone::Green,
                         });
                     }
