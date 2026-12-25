@@ -164,7 +164,10 @@ fn game_without_achievement_support_is_reported_as_not_supported() {
 fn missing_install_reports_missing_resources() {
     let temp = std::env::temp_dir().join("pdxnext-achievements-missing");
     std::fs::create_dir_all(&temp).expect("temp data root");
-    let mut game = installed_game("ck3").expect("ck3 installed");
+    let Some(mut game) = installed_game("ck3") else {
+        eprintln!("ck3 not installed, skipped");
+        return;
+    };
     game.install_root = PathBuf::from("Z:\\not-installed");
     let state = load_achievements_state(&game, &temp).expect("achievement state");
     // The Steam client cache is independent of the install directory, so the
