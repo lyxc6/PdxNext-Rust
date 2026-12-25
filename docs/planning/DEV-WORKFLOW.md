@@ -65,6 +65,29 @@ cargo xtask run -- --data-root local-artifacts/qa/smoke
 - `PdxNext: 清理检查 (重清 --all dry-run)`
 - `PdxNext: 清理执行 (重清 --all --apply)`
 
-## 4. 为什么 `target/debug/build/pdxnext-rust` 会膨胀
+## 4. 分支与发版规范（硬性红线）
+
+### 分支职责
+
+- **`dev`**：唯一日常开发分支，允许分批提交未完成或待验收的功能。
+- **`main`**：只接收完整验收后的稳定版本，**所有正式 Release 必须从 `main` 发出**。
+
+### 标准发版顺序（缺一不可）
+
+1. **在 `dev` 完成准备**：功能验证通过、更新 `Cargo.toml` / `Cargo.lock` / `README.md` / `docs/releases/vX.Y.Z.md`，按明确路径提交。
+2. **合并到 `main`**：获用户授权后，将 `dev` 合并到 `main`（优先 `git merge --ff-only dev`）并推送 `origin/main`。
+3. **在 `main` 上打 tag**：`git tag vX.Y.Z` 并推送 `origin vX.Y.Z`。
+4. **打包与校验**：使用受控正式 SDK 输入打包，必须通过 `.github\scripts\Verify-ReleaseArtifacts.ps1 -Version X.Y.Z`（校验安装包、便携 ZIP、`update.json`、`SHA256SUMS.txt` 与运行时元数据）。
+5. **先草稿、再正式发布**：先创建 Draft Release 核对资产与说明；只有获用户明确授权后，才取消草稿并标记为 `latest` 正式版。
+6. **切回 `dev`**：继续日常开发。
+
+### 明确禁止
+
+- 禁止直接在 `dev` 分支上打正式发布 tag 或发布正式 GitHub Release。
+- 禁止绕过 `Verify-ReleaseArtifacts.ps1` 将开发来源包（`development: true`）标记为正式 Release / `latest`。
+- 禁止未获授权就推送远端分支、发布正式版、修改仓库可见性或强推（`--force`）。
+- 仓库公开前必须先核查历史标签、敏感信息与第三方 SDK 分发边界。
+
+## 5. 为什么 `target/debug/build/pdxnext-rust` 会膨胀
 
 每次修改集成测试或主包构建配置后，Cargo 会在 `target/debug/build/pdxnext-rust/` 下生成新的哈希目录并保留 `.pdb`（单个约 200～400 MB）。定期执行 `cargo xtask clean --deep --apply` 即可回收几十 GB，且保留 `gpui`、`windows` 等第三方依赖的编译缓存。
