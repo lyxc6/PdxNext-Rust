@@ -4,7 +4,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::empty::{
+    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
 
 use crate::contracts::*;
@@ -32,22 +36,36 @@ impl AppView {
             .into_any_element()
     }
     pub(crate) fn no_game_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        empty_state(
-            "⌕",
-            pick(self.lang, "尚未发现已安装游戏", "No installed games detected"),
-            pick(
-                self.lang,
-                "PdxNext 会扫描 Steam 库与官方独立安装目录。请检查游戏安装位置，或前往游戏库查看接入状态。",
-                "PdxNext scans Steam libraries and standalone game installs. Check the installation path or review adapter status in Game Library.",
-            ),
-            Some(action_button(
+        Empty::new()
+            .rounded_md()
+            .border_1()
+            .border_color(gpui::rgb(theme::BORDER_SOFT()))
+            .bg(gpui::rgb(theme::SURFACE()))
+            .header(
+                EmptyHeader::new()
+                    .media(
+                        EmptyMedia::new()
+                            .with_variant(EmptyMediaVariant::Icon)
+                            .child(Icon::new(IconName::Search)),
+                    )
+                    .title(EmptyTitle::new().child(pick(
+                        self.lang,
+                        "尚未发现已安装游戏",
+                        "No installed games detected",
+                    )))
+                    .description(EmptyDescription::new().child(pick(
+                        self.lang,
+                        "PdxNext 会扫描 Steam 库与官方独立安装目录。请检查游戏安装位置，或前往游戏库查看接入状态。",
+                        "PdxNext scans Steam libraries and standalone game installs. Check the installation path or review adapter status in Game Library.",
+                    ))),
+            )
+            .content(EmptyContent::new().child(action_button(
                 "empty-go-library",
                 pick(self.lang, "打开游戏库", "Open Game Library"),
                 ButtonKind::Primary,
                 cx.listener(|this, _, window, cx| this.goto(Route::Library, window, cx)),
-            )),
-        )
-        .into_any_element()
+            )))
+            .into_any_element()
     }
 }
 

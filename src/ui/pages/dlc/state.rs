@@ -214,4 +214,13 @@ impl DlcPage {
                     .get(&entry.id)
                     .is_some_and(|text| text.to_lowercase().contains(query)))
     }
+
+    pub(crate) fn set_preview_loading(&mut self, loading: bool, game: Option<GameInstallation>) {
+        self.loading = loading;
+        self.checking_account = false;
+        self.entries.clear();
+        self.selected = None;
+        self.error = None;
+        self.game = game;
+    }
 }

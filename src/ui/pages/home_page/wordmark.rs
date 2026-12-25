@@ -15,7 +15,7 @@ impl AppView {
         // The wordmark sits on game artwork, not on a themed surface. A
         // custom palette can set `text` to a pure blue token, so use the
         // neutral Home ink chosen for the actual backdrop instead.
-        let ink = home_ink_for(theme.light_backdrop);
+        let ink = home_ink_for(self.home_backdrop_light(theme.light_backdrop));
         let text_color = home_painted(ink.wordmark);
         if self.home_owner_matches(game) {
             if let Some(image) = &self.home_preview_logo {

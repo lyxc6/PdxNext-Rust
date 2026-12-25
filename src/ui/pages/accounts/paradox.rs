@@ -1,6 +1,7 @@
 use super::*;
 use crate::paradox_mods::account::{AccountErrorKind, AccountService, AccountStatus};
 use crate::ui::shared::{kit_button, ButtonKind};
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::input::{Input, InputContentType, InputState};
 
 struct ParadoxAccountService(AccountService);
@@ -177,7 +178,7 @@ impl AppView {
             .feedback
             .or_else(|| state.status.restore_error.as_ref().map(|error| error.kind))
         {
-            section = section.child(info_banner(feedback(error, lang), Tone::Red));
+            section = section.child(Alert::error("accounts-paradox-error", feedback(error, lang)).w_full());
         }
         section.into_any_element()
     }

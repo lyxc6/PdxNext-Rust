@@ -8,6 +8,9 @@ use crate::ui::pages::shared_page::ellipsize;
 use crate::ui::shared::*;
 use crate::ui::shell::AppView;
 use crate::ui::shell::PlaysetAction;
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -198,7 +201,7 @@ impl AppView {
         let game = self.active_game();
         let game_id = game.as_ref().map(|g| g.id.clone()).unwrap_or_default();
         let workshop_app_id = game.as_ref().and_then(|g| g.app_id);
-        let workshop_thumbnails: Vec<(String, std::path::PathBuf)> = workshop_app_id
+        let workshop_thumbnails = workshop_app_id
             .map(|app_id| mod_library::load_cached_workshop_thumbnails(&self.data_root, app_id))
             .unwrap_or_default();
         let translations = mod_library::translated_mod_names();
@@ -486,40 +489,36 @@ impl AppView {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(badge(
-                    source_label,
+                .child(
                     if missing {
-                        BadgeTone::Gold
+                        Tag::warning()
                     } else {
-                        BadgeTone::Blue
-                    },
-                ))
-                .child(badge(
+                        Tag::info()
+                    }
+                    .small()
+                    .child(source_label),
+                )
+                .child(
                     if enabled_in_set {
+                        Tag::success()
+                    } else {
+                        Tag::secondary()
+                    }
+                    .small()
+                    .child(if enabled_in_set {
                         pick(lang, "已启用", "Enabled")
                     } else {
                         pick(lang, "已停用", "Disabled")
-                    },
-                    if enabled_in_set {
-                        BadgeTone::Green
-                    } else {
-                        BadgeTone::Neutral
-                    },
-                ));
+                    }),
+                );
             if missing {
-                badges_row = badges_row.child(badge(pick(lang, "缺失", "Missing"), BadgeTone::Gold));
+                badges_row = badges_row.child(Tag::warning().small().child(pick(lang, "缺失", "Missing")));
             }
             if total > 0 {
-                badges_row = badges_row.child(badge(
-                    format!("#{:02} / {}", pos + 1, total),
-                    BadgeTone::Neutral,
-                ));
+                badges_row = badges_row.child(Tag::secondary().small().child(format!("#{:02} / {}", pos + 1, total)));
             }
             if version_mismatch {
-                badges_row = badges_row.child(badge(
-                    pick(lang, "版本不匹配", "Version mismatch"),
-                    BadgeTone::Gold,
-                ));
+                badges_row = badges_row.child(Tag::warning().small().child(pick(lang, "版本不匹配", "Version mismatch")));
             }
             let mut header_meta = div().w_full().flex().flex_col().gap_2();
             if let Some(sub) = subtitle {
@@ -631,7 +630,7 @@ impl AppView {
                                 false,
                             ))
                             .when(dep_missing, |row| {
-                                row.child(badge(pick(lang, "未安装", "Missing"), BadgeTone::Gold))
+                                row.child(Tag::warning().small().child(pick(lang, "未安装", "Missing")))
                             }),
                     );
                 }
@@ -648,7 +647,7 @@ impl AppView {
                     .items_center()
                     .gap_1();
                 for tag in tags.into_iter().take(12) {
-                    tag_row = tag_row.child(badge(tag, BadgeTone::Neutral));
+                    tag_row = tag_row.child(Tag::secondary().small().child(tag));
                 }
                 body = body.child(
                     div()
@@ -708,7 +707,7 @@ impl AppView {
             body = body.child(desc_section);
 
             if let Some(warning) = warning_text {
-                body = body.child(info_banner(warning, Tone::Gold));
+                body = body.child(Alert::warning("playset-detail-warning", warning).w_full());
             }
 
             // Local path section.

@@ -21,13 +21,13 @@ struct Inner<K, V> {
     order: BTreeMap<u64, K>,
     tick: u64,
     weight: u64,
+    max_entries: usize,
+    max_weight: u64,
 }
 
 /// Thread-safe LRU cache bounded by entry count and total weight.
 pub struct BoundedCache<K, V> {
     inner: Mutex<Inner<K, V>>,
-    max_entries: usize,
-    max_weight: u64,
     hits: AtomicU64,
     misses: AtomicU64,
     evictions: AtomicU64,
@@ -48,9 +48,9 @@ where
                 order: BTreeMap::new(),
                 tick: 0,
                 weight: 0,
+                max_entries: max_entries.max(1),
+                max_weight,
             }),
-            max_entries: max_entries.max(1),
-            max_weight,
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             evictions: AtomicU64::new(0),
@@ -118,9 +118,25 @@ where
     /// Drop every entry.
     pub fn clear(&self) {
         let mut inner = self.inner.lock();
-        inner.map.clear();
+        inner.map = HashMap::new();
         inner.order.clear();
         inner.weight = 0;
+    }
+
+    /// Update the limits and remove the least recently used entries immediately.
+    pub fn resize(&self, max_entries: usize, max_weight: u64) {
+        let mut inner = self.inner.lock();
+        let max_entries = max_entries.max(1);
+        if inner.max_entries == max_entries && inner.max_weight == max_weight {
+            return;
+        }
+        inner.max_entries = max_entries;
+        inner.max_weight = max_weight;
+        self.evict_locked(&mut inner);
+        let len = inner.map.len();
+        if inner.map.capacity() > len.saturating_mul(4).max(64) {
+            inner.map.shrink_to_fit();
+        }
     }
 
     /// Current number of entries.
@@ -148,8 +164,8 @@ where
     }
 
     fn evict_locked(&self, inner: &mut Inner<K, V>) {
-        while inner.map.len() > self.max_entries
-            || (self.max_weight > 0 && inner.weight > self.max_weight)
+        while inner.map.len() > inner.max_entries
+            || (inner.max_weight > 0 && inner.weight > inner.max_weight)
         {
             let Some((_, oldest)) = inner.order.pop_first() else {
                 break;
@@ -193,5 +209,19 @@ mod tests {
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.get(&"a"), None);
         assert_eq!(cache.weight(), 6);
+    }
+
+    #[test]
+    fn reducing_limits_evicts_existing_entries_in_lru_order() {
+        let cache = BoundedCache::new(4, 24);
+        cache.insert("first", 1, 8);
+        cache.insert("second", 2, 8);
+        cache.insert("third", 3, 8);
+        assert_eq!(cache.get(&"first"), Some(1));
+        cache.resize(2, 8);
+        assert_eq!(cache.weight(), 8);
+        assert_eq!(cache.get(&"first"), Some(1));
+        assert_eq!(cache.get(&"second"), None);
+        assert_eq!(cache.get(&"third"), None);
     }
 }

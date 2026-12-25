@@ -1,3 +1,4 @@
+use crate::ui::shared::kit_select;
 use super::prelude::*;
 use super::model::*;
 use gpui_kit::component::sidebar::{Sidebar, SidebarCollapsible, SidebarMenu, SidebarMenuItem};
@@ -80,7 +81,7 @@ pub(super) fn settings_category_picker(
         .iter()
         .position(|section| is_category_active(*section, active, route))
         .map(|index| index.to_string());
-    kit_select(
+    kit_select(&kit_select_state(
         registry,
         "settings-category-picker",
         items,
@@ -94,7 +95,7 @@ pub(super) fn settings_category_picker(
                 }
             }
         },
-    )
+    )).id("settings-category-picker")
     .w_full()
     .accessibility_label(pick(lang, "设置分类", "Settings category"))
     .into_any_element()

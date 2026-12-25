@@ -1,8 +1,8 @@
 //! Saves inventory table row rendering using GPUI Kit Table components.
 
-use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_kit::component::table::{TableCell, TableHead, TableRow};
-use gpui_kit::component::{Icon, IconName, Sizable as _};
+use gpui_kit::component::{ChildElement, Icon, IconName, Sizable, Size};
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::*;
 
@@ -23,6 +23,40 @@ pub(super) const COLUMN_ACTIONS_COMPACT: f32 = 84.0;
 const DETAIL_DOCK: f32 = 392.0;
 /// Width assumed before the shell reports a real content width.
 const ASSUMED_WIDTH: f32 = 1200.0;
+
+/// Give the full table row an interactive surface while keeping Kit's row and cell layout.
+#[derive(IntoElement)]
+struct SaveTableRow {
+    row: TableRow,
+    id: String,
+    menu: Box<RowMenu>,
+}
+
+type RowMenu = dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu;
+
+impl Sizable for SaveTableRow {
+    fn with_size(mut self, size: impl Into<Size>) -> Self {
+        self.row = self.row.with_size(size);
+        self
+    }
+}
+
+impl ChildElement for SaveTableRow {
+    fn with_ix(mut self, ix: usize) -> Self {
+        self.row = self.row.with_ix(ix);
+        self
+    }
+}
+
+impl RenderOnce for SaveTableRow {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        div()
+            .id(SharedString::from(format!("saves-row-context-{}", self.id)))
+            .w_full()
+            .child(self.row)
+            .context_menu(self.menu)
+    }
+}
 
 /// The header row of the inventory table.
 pub(super) fn header_row(section: Section, columns: Columns, lang: Lang, row_height: f32) -> TableRow {
@@ -120,7 +154,7 @@ pub(super) fn body_row(
     lang: Lang,
     row_height: f32,
     cx: &mut Context<AppView>,
-) -> TableRow {
+) -> impl ChildElement + 'static {
     let name = truncate(
         row.name.trim(),
         if columns.compact_actions {
@@ -166,7 +200,6 @@ pub(super) fn body_row(
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_save_preview(&open_id, cx)
                     }))
-                    .context_menu(menu_builder)
                     .child(
                         Icon::new(row_icon)
                             .xsmall()
@@ -283,7 +316,7 @@ pub(super) fn body_row(
     );
 
     let table_row = TableRow::new()
-        .id(("saves-row", index))
+        .id("saves-row")
         .w_full()
         .h(px(row_height))
         .px_2()
@@ -291,13 +324,18 @@ pub(super) fn body_row(
         .border_color(gpui::rgb(theme::BORDER_SOFT()))
         .hover(|this| this.bg(gpui::rgb(theme::SURFACE_HI())))
         .children(cells);
-    if selected {
+    let table_row = if selected {
         table_row
             .bg(gpui::rgb(theme::SURFACE_ACTIVE()))
             .border_l_2()
             .border_color(gpui::rgb(theme::ACCENT()))
     } else {
         table_row
+    };
+    SaveTableRow {
+        row: table_row,
+        id: row.id.clone(),
+        menu: Box::new(menu_builder),
     }
 }
 

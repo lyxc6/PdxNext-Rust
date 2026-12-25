@@ -9,13 +9,14 @@
 //! label below 520 DIP. The single page title lives in the shell's window bar.
 //!
 //! Every interactive element comes from GPUI Kit / gpui-component: the shared
-//! category tabs are the component `TabBar` with the underline variant, and
-//! both actions are the component `Button`. Only the flat group/row layout is
-//! local, which UI-SPEC allows for layout containers.
+//! category navigation uses `tab_bar` / `TabSwap`, and both actions are the
+//! component `Button`. Only the flat group/row layout is local, which UI-SPEC
+//! allows for layout containers.
 
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::Disableable as _;
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::Button;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -23,7 +24,7 @@ use gpui_kit::*;
 use crate::accounts::{AccountStatus, LocalSession, SteamStatus};
 use crate::store::Store;
 use crate::ui::motion::{self, MotionSlot};
-use crate::ui::shared::{dot, info_banner, muted, pick, styled_text, Lang, TextKind, Tone};
+use crate::ui::shared::{dot, muted, pick, styled_text, Lang, TextKind, Tone};
 use crate::ui::shell::AppView;
 use crate::ui::theme;
 
@@ -230,10 +231,17 @@ impl AppView {
                 .global_mut::<AccountsPage>()
                 .feedback_motion
                 .advance(MotionSlot::key("accounts-feedback", failure), 1.0);
+            let alert = match tone {
+                Tone::Red => Alert::error("accounts-feedback", message),
+                Tone::Gold => Alert::warning("accounts-feedback", message),
+                Tone::Green => Alert::success("accounts-feedback", message),
+                Tone::Blue | Tone::Neutral | Tone::Accent => Alert::info("accounts-feedback", message),
+            }
+            .w_full();
             body = body.child(feedback_run.animate(
                 motion::MotionSpec::fade_slide(REVEAL_OFFSET),
                 motion_resolution,
-                info_banner(message, tone),
+                div().w_full().child(alert),
                 move |this, value| reveal_style(this, value, motion_resolution, REVEAL_OFFSET),
             ));
         }

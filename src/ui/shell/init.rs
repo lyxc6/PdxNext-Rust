@@ -6,6 +6,7 @@ impl AppView {
 
     pub(super) fn new(
         options: Option<LaunchOptions>,
+        unloaded_preview: Option<super::unloaded_preview::UnloadedPreviewConfig>,
         preview: &std::sync::mpsc::Receiver<Option<super::home_preview::Preview>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -54,7 +55,24 @@ impl AppView {
         }
         crate::ui::palette::apply_kit_theme(cx);
         let settings_store = SettingsStore::new(data_root.clone());
-        let settings = settings_store.load();
+        let mut settings = settings_store.load();
+        let route_path = data_root.join("last-route");
+        if unloaded_preview.is_none() {
+            if let Ok(route) = std::fs::read_to_string(&route_path) {
+                if super::routes::route_key(super::routes::parse_restorable_route(&route)) == Some(route.as_str()) {
+                    settings.last_route = route;
+                }
+            }
+        }
+        let route_persistence = std::sync::Arc::new(RoutePersistence::default());
+        if unloaded_preview.is_none() {
+            let persistence = route_persistence.clone();
+            App::on_app_quit(cx, move |cx| {
+                let persistence = persistence.clone();
+                let route_path = route_path.clone();
+                cx.background_executor().spawn(async move { persistence.flush(&route_path) })
+            }).detach();
+        }
         if !settings.follow_system_theme
             && crate::ui::palette::appearance() == crate::ui::palette::Appearance::System
             && !settings.ui_appearance.is_empty()
@@ -70,7 +88,9 @@ impl AppView {
             crate::ui::palette::appearance(),
         ));
         crate::ui::palette::apply_kit_theme(cx);
-        let initial_route = super::routes::parse_restorable_route(&settings.last_route);
+        let initial_route = unloaded_preview
+            .map(|config| config.initial_route)
+            .unwrap_or_else(|| super::routes::parse_restorable_route(&settings.last_route));
         let lang = if settings.is_english() {
             Lang::En
         } else {
@@ -262,9 +282,12 @@ impl AppView {
             typography,
             options,
             effective,
+            unloaded_preview,
             load_state,
             snapshot: None,
             mods: Vec::new(),
+            mod_inventory_revision: 0,
+            mod_library_cache: Default::default(),
             action_error: None,
             saving: false,
             search,
@@ -292,6 +315,8 @@ impl AppView {
             product_revision: None,
             product_warnings: Vec::new(),
             settings_store,
+            last_restorable_route: initial_route,
+            route_persistence,
             settings,
             window_topmost_applied: None,
             window_topmost_attempts: 0,
@@ -342,6 +367,8 @@ impl AppView {
             library_draft: String::new(),
             library_filter: LibraryFilter::All,
             library_selected_id: None,
+            library_home_pending: None,
+            library_home_prepare: None,
             library_list_focus: cx.focus_handle(),
             library_scroll: UniformListScrollHandle::new(),
             library_art: crate::ui::pages::library::GameArtCache::default(),
@@ -375,6 +402,9 @@ impl AppView {
             home_backdrop_prev: None,
             home_backdrop_current: None,
             settings_category: crate::ui::pages::settings::SettingsSection::General,
+            recording_shortcut: None,
+            shortcut_error: None,
+            modlib_refresh_feedback_count: None,
             diagnostics_tab: DiagnosticsTab::Performance,
             studio_ui,
             selects: crate::ui::shared::SelectRegistry::new(),
@@ -387,7 +417,9 @@ impl AppView {
             let _ = crate::diagnostics::write_startup_marker(&view.data_root);
         }
         view.update_channel.manifest_url = view.settings.update_manifest_url.clone();
-        if view.effective.is_some() {
+        if let Some(config) = view.unloaded_preview {
+            view.apply_unloaded_preview_state(config.state);
+        } else if view.effective.is_some() {
             view.active_game_id = Some("hoi4".to_string());
             view.start_load(cx);
         } else {
@@ -398,7 +430,9 @@ impl AppView {
             }
             view.start_discovery(cx);
         }
-        view.ensure_workshop_download_poller(cx);
+        if view.unloaded_preview.is_none() {
+            view.ensure_workshop_download_poller(cx);
+        }
         view.root_focus.focus(window, cx);
         // Follow Windows light/dark changes while the app runs. Only the
         // `system` appearance reacts; an explicit light/dark/custom choice

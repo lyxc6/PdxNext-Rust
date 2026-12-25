@@ -159,5 +159,7 @@ pub fn update_channel() -> UpdateChannel {
         notes: "自动更新清单服务接入后显示发布说明。".to_string(),
         download_url: None,
         sha256: None,
+        portable_download_url: None,
+        portable_sha256: None,
     }
 }

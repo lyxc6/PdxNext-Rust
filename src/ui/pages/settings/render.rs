@@ -417,6 +417,16 @@ impl AppView {
                 typography.into_any_element()
             }
             SettingsSection::Performance => {
+                let (image_used, image_limit) = self.image_cache.read(cx).memory_usage();
+                let (translation_used, translation_limit) = crate::settings::translation_cache_memory_usage();
+                let (page_used, page_limit) = self.workshop_ui.page_cache_memory_usage(&settings.performance);
+                let used = (image_used as u64 + translation_used + page_used) as f64 / 1_048_576.0;
+                let limit = (image_limit as u64 + translation_limit + page_limit) / 1_048_576;
+                let cache_usage = format!(
+                    "{} {used:.1} / {limit} MiB. {}",
+                    locale("受管缓存", "Managed caches"),
+                    locale("降档会回收可淘汰的内容。", "Lower tiers evict unused content."),
+                );
                 let performance = group(locale("性能与渲染", "Performance & rendering"))
                     .child(row(
                         locale("性能预设", "Performance preset"),
@@ -439,11 +449,8 @@ impl AppView {
                         form_narrow,
                     ))
                     .child(row(
-                        locale("内存预算", "Memory budget"),
-                        locale(
-                            "共享缓存上限；选择后进入自定义预设。",
-                            "Shared cache bound; choosing a value switches to the custom preset.",
-                        ),
+                        locale("缓存预算", "Cache budget"),
+                        cache_usage,
                         self.settings_dropdown(
                             "setting-performance-memory",
                             Choice::PerformanceMemory,
@@ -607,6 +614,7 @@ impl AppView {
                     .child(self.translation_group(form_narrow, window, cx));
                 language.into_any_element()
             }
+            SettingsSection::Shortcuts => self.shortcuts_page(form_narrow, cx),
             SettingsSection::Accounts | SettingsSection::Mcp | SettingsSection::Updates => {
                 div().into_any_element()
             }

@@ -1,6 +1,7 @@
+use crate::ui::shared::kit_select;
 use super::model::*;
 use super::prelude::*;
-use crate::ui::shared::{kit_select, SelectOption};
+use crate::ui::shared::{kit_select_state, SelectOption};
 
 const NO_PLAYSET_VALUE: &str = "";
 const MANAGE_PLAYSETS_VALUE: &str = "__manage_playsets__";
@@ -42,7 +43,7 @@ impl AppView {
         let selected = Some(active_id.clone().unwrap_or_else(|| NO_PLAYSET_VALUE.to_string()));
         let interactions_enabled = !waiting;
         let registry = self.selects.clone();
-        let select = kit_select(
+        let select = kit_select(&kit_select_state(
             &registry,
             "home-playset",
             options,
@@ -87,7 +88,7 @@ impl AppView {
                     "Playset activated",
                 );
             },
-        )
+        )).id("home-playset")
         .appearance(false)
         .min_w(px(160.0))
         .menu_width(px(240.0))
@@ -103,7 +104,7 @@ impl AppView {
             .justify_center()
             .child(
                 div()
-                    .h(px(34.0))
+                    .h(px(self.typography.control_height() + 2.0))
                     .pl_3()
                     .pr_1()
                     .flex()

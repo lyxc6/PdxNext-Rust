@@ -4,7 +4,8 @@
 //! never calls `sync_active`, `apply_playset*`, `reconcile_active_mods` or
 //! `start_load_active`, and it never writes a playset JSON directly.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::*;
 
@@ -16,89 +17,35 @@ use super::super::shared_page::*;
 use super::plan::*;
 
 impl AppView {
-    fn modlib_game_sets(&self, game_id: &str) -> Vec<PlaySet> {
-        self.playsets
-            .iter()
-            .filter(|set| set.game_id.eq_ignore_ascii_case(game_id))
-            .cloned()
-            .collect()
-    }
-
-    /// Keep the page state's copy of the local playsets in sync. Read-only:
-    /// it never activates, enables or removes anything. Updates state in place
-    /// so callers in `render()` do not trigger a redundant full-page repaint.
-    pub(crate) fn modlib_sync_playsets(&mut self, game: &GameInstallation, _cx: &mut Context<Self>) {
-        let sets = self.modlib_game_sets(&game.id);
-        let sig = sets
-            .iter()
-            .map(|set| {
-                format!(
-                    "{}:{}:{}:{}:{}",
-                    set.id,
-                    set.name,
-                    set.active,
-                    set.mods.len(),
-                    set.updated_at
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("|");
+    pub(crate) fn modlib_playsets_for(&self, game: &GameInstallation) -> Rc<Vec<Rc<IndexedPlayset>>> {
+        let game_sets = || self.playsets.iter().filter(|set| set.game_id.eq_ignore_ascii_case(&game.id));
         with_page_state(|state| {
-            if state.last_sync_sig != sig {
-                state.last_sync_sig = sig;
-                state.playsets = sets;
+            // Compare content so enabled changes are visible even when the count
+            // and storage timestamp happen to match.
+            if !game_sets().eq(state.playsets.iter().map(|set| &set.set)) {
+                state.playsets = Rc::new(game_sets().map(|set| {
+                    Rc::new(IndexedPlayset::new(set.clone()))
+                }).collect());
             }
-        });
-    }
-
-    pub(crate) fn modlib_playsets_for(&self, game: &GameInstallation) -> Vec<PlaySet> {
-        let snap = page_state_snapshot();
-        if snap.playsets.iter().any(|set| set.game_id.eq_ignore_ascii_case(&game.id))
-            || snap.context_key.starts_with(&format!("{}|", game.id))
-        {
-            snap.playsets
-        } else {
-            let live = self.modlib_game_sets(&game.id);
-            with_page_state(|state| state.playsets = live.clone());
-            live
-        }
+            state.playsets.clone()
+        })
     }
 
     pub(crate) fn modlib_set_target(&mut self, target: Option<String>, cx: &mut Context<Self>) {
-        with_page_state(|state| {
+        let changed = with_page_state(|state| {
+            if state.target_playset_id == target {
+                return false;
+            }
             state.target_playset_id = target;
+            true
         });
-        cx.notify();
+        if changed {
+            cx.notify();
+        }
     }
 
-    pub(crate) fn modlib_workshop_id_set(&self) -> HashSet<String> {
-        self.mods
-            .iter()
-            .filter_map(|entry| entry.workshop_id.clone())
-            .collect()
-    }
-
-    fn modlib_derived_signature(&self, game: &GameInstallation) -> String {
-        format!(
-            "{}|{}|{}",
-            game.id,
-            game.version,
-            self.mods
-                .iter()
-                .map(|entry| format!(
-                    "{}:{}:{}:{}",
-                    mod_stable_key(entry),
-                    entry.version,
-                    entry.supported_version,
-                    entry
-                        .path
-                        .as_ref()
-                        .map(|path| path.display().to_string())
-                        .unwrap_or_default()
-                ))
-                .collect::<Vec<_>>()
-                .join("|")
-        )
+    fn modlib_derived_signature(&self, game: &GameInstallation) -> (u64, String, String) {
+        (self.mod_inventory_revision, game.id.clone(), game.version.clone())
     }
 
     /// Precompute descriptor dependencies, file modification times and derived
@@ -110,10 +57,10 @@ impl AppView {
         }
         let signature = self.modlib_derived_signature(game);
         let should_start = with_page_state(|state| {
-            if state.derived_sig == signature || state.derived_pending_sig == signature {
+            if state.derived_sig.as_ref() == Some(&signature) || state.derived_pending_sig.as_ref() == Some(&signature) {
                 return false;
             }
-            state.derived_pending_sig = signature.clone();
+            state.derived_pending_sig = Some(signature.clone());
             true
         });
         if !should_start {
@@ -123,26 +70,34 @@ impl AppView {
         let mods = self.mods.clone();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let (flags, dependencies) = executor
+            let (flags, dependencies, files) = executor
                 .spawn(async move {
                     let duplicates = duplicate_ids(&mods);
                     let mut dependencies = HashMap::new();
                     let mut modified = HashMap::new();
+                    let mut files = HashMap::new();
                     for entry in &mods {
                         let key = mod_stable_key(entry);
                         let deps = crate::mods::dependencies_for(&game, entry);
                         if !deps.is_empty() {
                             dependencies.insert(key.clone(), deps);
                         }
-                        let path = entry
+                        let metadata = entry
                             .path
                             .as_ref()
-                            .filter(|path| path.exists())
-                            .or_else(|| entry.archive_path.as_ref().filter(|path| path.exists()));
-                        if let Some(path) = path {
-                            let seconds = std::fs::metadata(path)
-                                .ok()
-                                .and_then(|meta| meta.modified().ok())
+                            .and_then(|path| std::fs::metadata(path).ok().map(|meta| (path, meta)))
+                            .or_else(|| entry.archive_path.as_ref().and_then(|path| {
+                                std::fs::metadata(path).ok().map(|meta| (path, meta))
+                            }));
+                        let has_directory = metadata.as_ref().is_some_and(|(path, meta)| {
+                            meta.is_dir() || path.parent().is_some()
+                        });
+                        let thumbnail = entry.thumbnail_path.as_ref().filter(|path| path.is_file())
+                            .cloned()
+                            .or_else(|| super::helpers::mod_local_thumbnail(entry.path.as_deref()));
+                        files.insert(entry.id.clone(), ModFiles { has_directory, thumbnail });
+                        if let Some((_, metadata)) = metadata {
+                            let seconds = metadata.modified().ok()
                                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                                 .map(|duration| duration.as_secs());
                             if let Some(seconds) = seconds {
@@ -168,18 +123,20 @@ impl AppView {
                             recently_updated,
                         },
                         dependencies,
+                        files,
                     )
                 })
                 .await;
 
             let applied = with_page_state(|state| {
-                if state.derived_pending_sig != signature {
+                if state.derived_pending_sig.as_ref() != Some(&signature) {
                     return false;
                 }
-                state.derived = flags;
+                state.derived = Rc::new(flags);
                 state.dependencies = dependencies;
-                state.derived_sig = signature;
-                state.derived_pending_sig.clear();
+                state.files = Rc::new(files);
+                state.derived_sig = Some(signature);
+                state.derived_pending_sig = None;
                 true
             });
             if applied {
@@ -199,37 +156,33 @@ impl AppView {
     /// Evidence-backed flags for the derived filters. Pure memory read: if the
     /// background scan has not finished yet, returns empty flags rather than
     /// stalling the render thread on disk I/O.
-    pub(crate) fn modlib_derived_flags(&self, game: &GameInstallation) -> DerivedFlags {
+    pub(crate) fn modlib_derived_flags(&self, game: &GameInstallation) -> Rc<DerivedFlags> {
         let signature = self.modlib_derived_signature(game);
         with_page_state(|state| {
-            if state.derived_sig == signature {
+            if state.derived_sig.as_ref() == Some(&signature) {
                 state.derived.clone()
             } else {
-                DerivedFlags::default()
+                Rc::default()
             }
         })
     }
 
+    pub(super) fn modlib_files(&self, game: &GameInstallation) -> Option<Rc<HashMap<String, ModFiles>>> {
+        let signature = self.modlib_derived_signature(game);
+        with_page_state(|state| {
+            (state.derived_sig.as_ref() == Some(&signature)).then(|| state.files.clone())
+        })
+    }
+
     /// The rows the page currently shows (search + page filter + target).
-    pub(crate) fn modlib_b_visible_rows(&self) -> Vec<ModEntry> {
+    fn modlib_b_visible_rows(&self) -> Rc<Vec<ModEntry>> {
         let Some(game) = self.active_game() else {
-            return Vec::new();
+            return Rc::default();
         };
-        let state = page_state_snapshot();
+        let (target_id, filter) = with_page_state(|state| (state.target_playset_id.clone(), state.filter));
         let sets = self.modlib_playsets_for(&game);
-        let target = state
-            .target_playset_id
-            .as_ref()
-            .and_then(|id| sets.iter().find(|set| &set.id == id))
-            .cloned();
-        let flags = self.modlib_derived_flags(&game);
-        filter_rows(
-            &self.mod_library_rows(),
-            state.filter,
-            target.as_ref(),
-            &flags,
-            &game.version,
-        )
+        let target = target_id.as_ref().and_then(|id| sets.iter().find(|set| &set.set.id == id));
+        self.modlib_rows(&game, filter, target, &self.modlib_derived_flags(&game))
     }
 
     /// Add one Mod to the given local playset. Never activates the set, never
@@ -251,7 +204,7 @@ impl AppView {
         let Some(game) = self.active_game() else {
             return;
         };
-        let target_id = target_id.or_else(|| page_state_snapshot().target_playset_id.clone());
+        let target_id = target_id.or_else(|| with_page_state(|state| state.target_playset_id.clone()));
         let Some(target_id) = target_id else {
             self.notify_toast(
                 pick(self.lang, "请先选择目标播放集", "Choose a target playset first"),
@@ -278,7 +231,6 @@ impl AppView {
         match result {
             Ok((name, added)) => {
                 let _ = self.reload_playsets_sync();
-                with_page_state(|state| state.last_sync_sig.clear());
                 let message = if added > 0 {
                     format!(
                         "{}「{}」",

@@ -1,3 +1,4 @@
+use crate::ui::shared::kit_select;
 use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use super::*;
 use super::header::HeaderData;
@@ -82,7 +83,7 @@ pub(super) fn achievement_controls(
         .iter()
         .position(|value| *value == data.sort)
         .map(|index| index.to_string());
-    let sort_button = crate::ui::shared::kit_select(
+    let sort_button = kit_select(&kit_select_state(
         &app.selects,
         "achievement-sort",
         sort_items,
@@ -99,7 +100,7 @@ pub(super) fn achievement_controls(
                 }
             }
         },
-    )
+    )).id("achievement-sort")
     .min_w(px(132.0))
     .accessibility_label(pick(lang, "成就排序", "Achievement sort"));
 
@@ -129,7 +130,7 @@ pub(super) fn achievement_controls(
         .iter()
         .position(|value| *value == data.rarity)
         .map(|index| index.to_string());
-    let rarity_button = crate::ui::shared::kit_select(
+    let rarity_button = kit_select(&kit_select_state(
         &app.selects,
         "achievement-rarity",
         rarity_items,
@@ -146,7 +147,7 @@ pub(super) fn achievement_controls(
                 }
             }
         },
-    )
+    )).id("achievement-rarity")
     .min_w(px(112.0))
     .accessibility_label(pick(lang, "成就稀有度", "Achievement rarity"));
 
@@ -293,9 +294,7 @@ pub(super) fn achievement_controls(
         .content(move |_, _, _| {
             use gpui_kit::component::checkbox::Checkbox;
             use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
-            use gpui_kit::component::select::Select;
-            use gpui_kit::component::Sizable as _;
-            let mut filter_group = GroupBox::new()
+                    let mut filter_group = GroupBox::new()
                 .outline()
                 .title(pick(lang, "筛选与排序", "Filter & sort"))
                 .child(
@@ -310,9 +309,8 @@ pub(super) fn achievement_controls(
                             false,
                         ))
                         .child(
-                            Select::new(&overflow_rarity_state)
+                            kit_select(&overflow_rarity_state)
                                 .id("achievement-overflow-rarity-select")
-                                .small()
                                 .w_full()
                                 .accessibility_label(pick(lang, "稀有度", "Rarity")),
                         )
@@ -323,9 +321,8 @@ pub(super) fn achievement_controls(
                             false,
                         ))
                         .child(
-                            Select::new(&overflow_sort_state)
+                            kit_select(&overflow_sort_state)
                                 .id("achievement-overflow-sort-select")
-                                .small()
                                 .w_full()
                                 .accessibility_label(pick(lang, "排序", "Sort")),
                         ),
@@ -344,9 +341,8 @@ pub(super) fn achievement_controls(
                             false,
                         ))
                         .child(
-                            Select::new(&overflow_wall_state)
+                            kit_select(&overflow_wall_state)
                                 .id("achievement-overflow-wall-scope-select")
-                                .small()
                                 .w_full()
                                 .accessibility_label(pick(lang, "收藏墙范围", "Wall scope")),
                         ),
@@ -449,7 +445,7 @@ pub(super) fn achievement_controls(
                     Input::new(&app.achievement_input)
                         .list(&ach_suggest)
                         .w_full()
-                        .h(px(typography.control_height())),
+                        .min_h(px(typography.control_height())),
                 ),
         )
         .child(filter_group);

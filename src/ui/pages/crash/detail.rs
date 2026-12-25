@@ -1,4 +1,6 @@
 use super::prelude::*;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::Sizable as _;
 use super::model::*;
 use super::helpers::*;
 
@@ -135,10 +137,18 @@ impl AppView {
                                 .flex_wrap()
                                 .items_center()
                                 .gap_2()
-                                .child(badge(
-                                    severity_label(notice.severity, lang),
-                                    severity_tone(notice.severity),
-                                ))
+                                .child(
+                                    match severity_tone(notice.severity) {
+                                        BadgeTone::Green => Tag::success(),
+                                        BadgeTone::Gold => Tag::warning(),
+                                        BadgeTone::Red => Tag::danger(),
+                                        BadgeTone::Blue => Tag::info(),
+                                        BadgeTone::Accent => Tag::primary(),
+                                        BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                                    }
+                                    .small()
+                                    .child(severity_label(notice.severity, lang)),
+                                )
                                 .child(styled_text(
                                     notice.summary.clone(),
                                     TextKind::Small,
@@ -198,14 +208,27 @@ impl AppView {
                                 .flex_wrap()
                                 .items_center()
                                 .gap_2()
-                                .child(badge(
-                                    supplement_source_label(supplement.source, lang),
-                                    BadgeTone::Purple,
-                                ))
-                                .child(badge(
-                                    evidence_strength_label(supplement.strength, lang),
-                                    evidence_strength_tone(supplement.strength),
-                                ))
+                                .child(
+                                    Tag::custom(
+                                        gpui::rgb(theme::PURPLE_SOFT()).into(),
+                                        gpui::rgb(theme::PURPLE()).into(),
+                                        gpui::rgb(theme::PURPLE()).into(),
+                                    )
+                                    .small()
+                                    .child(supplement_source_label(supplement.source, lang)),
+                                )
+                                .child(
+                                    match evidence_strength_tone(supplement.strength) {
+                                        BadgeTone::Green => Tag::success(),
+                                        BadgeTone::Gold => Tag::warning(),
+                                        BadgeTone::Red => Tag::danger(),
+                                        BadgeTone::Blue => Tag::info(),
+                                        BadgeTone::Accent => Tag::primary(),
+                                        BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                                    }
+                                    .small()
+                                    .child(evidence_strength_label(supplement.strength, lang)),
+                                )
                                 .child(styled_text(
                                     supplement.title.clone(),
                                     TextKind::Small,
@@ -281,7 +304,7 @@ impl AppView {
                         .text_ellipsis(),
                 ),
             )
-            .child(div().flex_shrink_0().child(badge(format!("{count}"), BadgeTone::Neutral)))
+            .child(div().flex_shrink_0().child(Tag::secondary().small().child(format!("{count}"))))
             .into_any_element()
     }
 
@@ -317,10 +340,7 @@ impl AppView {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .child(badge(
-                verdict_label(report.verdict, lang),
-                BadgeTone::Neutral,
-            ))
+            .child(Tag::secondary().small().child(verdict_label(report.verdict, lang)))
             .child(tiny(parts.join(" · ")))
             .into_any_element()
     }
@@ -406,18 +426,42 @@ impl AppView {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(badge(
-                        evidence_strength_label(item.strength, lang),
-                        evidence_strength_tone(item.strength),
-                    ))
-                    .child(badge(
-                        severity_label(item.severity, lang),
-                        severity_tone(item.severity),
-                    ))
-                    .child(badge(
-                        evidence_label(item.kind, lang),
-                        evidence_tone(item.kind),
-                    ))
+                    .child(
+                        match evidence_strength_tone(item.strength) {
+                            BadgeTone::Green => Tag::success(),
+                            BadgeTone::Gold => Tag::warning(),
+                            BadgeTone::Red => Tag::danger(),
+                            BadgeTone::Blue => Tag::info(),
+                            BadgeTone::Accent => Tag::primary(),
+                            BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                        }
+                        .small()
+                        .child(evidence_strength_label(item.strength, lang)),
+                    )
+                    .child(
+                        match severity_tone(item.severity) {
+                            BadgeTone::Green => Tag::success(),
+                            BadgeTone::Gold => Tag::warning(),
+                            BadgeTone::Red => Tag::danger(),
+                            BadgeTone::Blue => Tag::info(),
+                            BadgeTone::Accent => Tag::primary(),
+                            BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                        }
+                        .small()
+                        .child(severity_label(item.severity, lang)),
+                    )
+                    .child(
+                        match evidence_tone(item.kind) {
+                            BadgeTone::Green => Tag::success(),
+                            BadgeTone::Gold => Tag::warning(),
+                            BadgeTone::Red => Tag::danger(),
+                            BadgeTone::Blue => Tag::info(),
+                            BadgeTone::Accent => Tag::primary(),
+                            BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                        }
+                        .small()
+                        .child(evidence_label(item.kind, lang)),
+                    )
                     .child(styled_text(title, TextKind::Body, theme::TEXT(), true)),
             );
         if !meta.is_empty() {
@@ -566,10 +610,18 @@ impl AppView {
                                     .flex_wrap()
                                     .items_center()
                                     .gap_2()
-                                    .child(badge(
-                                        mod_diff_state_label(entry.state, lang),
-                                        mod_diff_state_tone(entry.state),
-                                    ))
+                                    .child(
+                                        match mod_diff_state_tone(entry.state) {
+                                            BadgeTone::Green => Tag::success(),
+                                            BadgeTone::Gold => Tag::warning(),
+                                            BadgeTone::Red => Tag::danger(),
+                                            BadgeTone::Blue => Tag::info(),
+                                            BadgeTone::Accent => Tag::primary(),
+                                            BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                                        }
+                                        .small()
+                                        .child(mod_diff_state_label(entry.state, lang)),
+                                    )
                                     .child(styled_text(
                                         entry.display_name.clone(),
                                         TextKind::Small,
@@ -730,7 +782,7 @@ impl AppView {
                         .items_center()
                         .gap_2()
                         .child(section_label(lang, "运行历史", "Run history"))
-                        .child(badge(format!("{}", history.len()), BadgeTone::Neutral)),
+                        .child(Tag::secondary().small().child(format!("{}", history.len()))),
                 )
                 .when_some(history_error, |card, error| {
                     card.child(styled_text(error, TextKind::Tiny, theme::GOLD(), false))
@@ -880,13 +932,24 @@ impl AppView {
                                     "排障会话",
                                     "Troubleshooting session",
                                 ))
-                                .child(badge(session_status_label(session.status, lang),
-                                    session_status_tone(session.status)))
+                                .child(
+                                    match session_status_tone(session.status) {
+                                        BadgeTone::Green => Tag::success(),
+                                        BadgeTone::Gold => Tag::warning(),
+                                        BadgeTone::Red => Tag::danger(),
+                                        BadgeTone::Blue => Tag::info(),
+                                        BadgeTone::Accent => Tag::primary(),
+                                        BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                                    }
+                                    .small()
+                                    .child(session_status_label(session.status, lang)),
+                                )
                                 .when(session.has_independent_copy(), |row| {
-                                    row.child(badge(
-                                        pick(lang, "独立副本", "Independent copy"),
-                                        BadgeTone::Green,
-                                    ))
+                                    row.child(
+                                        Tag::success()
+                                            .small()
+                                            .child(pick(lang, "独立副本", "Independent copy")),
+                                    )
                                 }),
                         )
                         .when(lang == Lang::Zh, |card| {
@@ -981,7 +1044,7 @@ impl AppView {
                     .flex_wrap()
                     .gap_2()
                     .children(suspects.iter().take(4).map(|suspect| {
-                        badge(suspect.entry.name.clone(), BadgeTone::Neutral)
+                        Tag::secondary().small().child(suspect.entry.name.clone())
                     })),
             ));
         }
@@ -1069,7 +1132,7 @@ impl AppView {
                 .items_center()
                 .gap_2()
                 .child(section_label(lang, "记录文件", "Record files"))
-                .child(badge(format!("{}", record.logs.len()), BadgeTone::Neutral))
+                .child(Tag::secondary().small().child(format!("{}", record.logs.len())))
                 .child(action_button(
                     "crash-copy-all-paths",
                     pick(lang, "复制全部路径", "Copy all paths"),

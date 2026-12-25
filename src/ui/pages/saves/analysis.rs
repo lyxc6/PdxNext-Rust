@@ -1,12 +1,14 @@
 //! Saves mod-list analysis panel using GPUI Kit components.
 
 use gpui_kit::base::Disableable as _;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::contracts::Route;
 use crate::saves::SaveAnalysis;
-use crate::ui::shared::{badge, pick, styled_text, BadgeTone, Lang, TextKind};
+use crate::ui::shared::{pick, styled_text, Lang, TextKind};
 use crate::ui::shell::AppView;
 use crate::ui::theme;
 
@@ -174,37 +176,25 @@ pub(super) fn save_analysis_panel(
                     .flex_wrap()
                     .items_center()
                     .gap_1p5()
-                    .child(badge(
-                        match lang {
-                            Lang::Zh => format!("共 {total} 个"),
-                            Lang::En => format!("{total} total"),
-                        },
-                        BadgeTone::Neutral,
-                    ))
-                    .child(badge(
-                        match lang {
-                            Lang::Zh => format!("匹配 {}", comparison.matched.len()),
-                            Lang::En => format!("{} matched", comparison.matched.len()),
-                        },
-                        BadgeTone::Green,
-                    ))
+                    .child(Tag::secondary().small().child(match lang {
+                        Lang::Zh => format!("共 {total} 个"),
+                        Lang::En => format!("{total} total"),
+                    }))
+                    .child(Tag::success().small().child(match lang {
+                        Lang::Zh => format!("匹配 {}", comparison.matched.len()),
+                        Lang::En => format!("{} matched", comparison.matched.len()),
+                    }))
                     .when(!comparison.missing.is_empty(), |this| {
-                        this.child(badge(
-                            match lang {
-                                Lang::Zh => format!("缺失 {}", comparison.missing.len()),
-                                Lang::En => format!("{} missing", comparison.missing.len()),
-                            },
-                            BadgeTone::Gold,
-                        ))
+                        this.child(Tag::warning().small().child(match lang {
+                            Lang::Zh => format!("缺失 {}", comparison.missing.len()),
+                            Lang::En => format!("{} missing", comparison.missing.len()),
+                        }))
                     })
                     .when(!comparison.extra.is_empty(), |this| {
-                        this.child(badge(
-                            match lang {
-                                Lang::Zh => format!("额外 {}", comparison.extra.len()),
-                                Lang::En => format!("{} extra", comparison.extra.len()),
-                            },
-                            BadgeTone::Neutral,
-                        ))
+                        this.child(Tag::secondary().small().child(match lang {
+                            Lang::Zh => format!("额外 {}", comparison.extra.len()),
+                            Lang::En => format!("{} extra", comparison.extra.len()),
+                        }))
                     })
                     .into_any_element(),
             );

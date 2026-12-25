@@ -2,6 +2,7 @@ use super::super::super::*;
 use super::super::state::*;
 use super::super::state::Scope;
 use crate::ui::theme;
+use crate::ui::shared::BoundedImageCache;
 use std::path::PathBuf;
 use super::browse::{gallery_text_height, workshop_control_height};
 use crate::workshop::online::RelatedItem;
@@ -13,7 +14,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
-pub(super) fn page_controls(
+pub(in crate::ui::pages::workshop) fn page_controls(
     id: &'static str,
     caption: String,
     prev: Option<u32>,
@@ -63,6 +64,7 @@ pub(super) fn workshop_tile(
     cover_height: f32,
     scope: Scope,
     lang: Lang,
+    image_cache: &Entity<BoundedImageCache>,
     cx: &mut Context<AppView>,
 ) -> Button {
     let typography = theme::typography();
@@ -115,7 +117,7 @@ pub(super) fn workshop_tile(
                 .min_w_0()
                 .gap_2()
                 .child(
-                    cover_frame_with_backdrop(path, backdrop, cover_height, ObjectFit::Contain, cover_loading).w_full(),
+                    cover_frame_with_backdrop(path, backdrop, cover_height, ObjectFit::Contain, cover_loading, image_cache, Some(cover_height)).w_full(),
                 )
                 .child(
                     div()
@@ -232,7 +234,7 @@ pub(super) fn item_title(item: &WorkshopItem) -> String {
 }
 
 /// Shorten a counter for the tile meta line.
-pub(super) fn compact_count(value: u64) -> String {
+pub(in crate::ui::pages::workshop) fn compact_count(value: u64) -> String {
     if value >= 1_000_000 {
         format!("{:.1}M", value as f64 / 1_000_000.0)
     } else if value >= 1_000 {
@@ -289,12 +291,14 @@ pub(super) fn sort_label(sort: WorkshopSort, lang: Lang) -> &'static str {
     }
 }
 
-pub(super) fn cover_frame_with_backdrop(
+pub(in crate::ui::pages::workshop) fn cover_frame_with_backdrop(
     path: Option<&PathBuf>,
     backdrop: Option<&PathBuf>,
     height: f32,
     fit: ObjectFit,
     loading: bool,
+    image_cache: &Entity<BoundedImageCache>,
+    thumbnail_edge: Option<f32>,
 ) -> Div {
     // A missing cover is a plain surface. The page keeps one icon set, and an
     // empty art well reads better than a second icon style.
@@ -304,6 +308,10 @@ pub(super) fn cover_frame_with_backdrop(
         } else {
             div().size_full().into_any_element()
         }
+    };
+    let image = |path: &PathBuf| match thumbnail_edge {
+        Some(edge) => BoundedImageCache::thumbnail_element(image_cache, path, edge),
+        None => img(path.clone()).image_cache(image_cache),
     };
     let mut stack = div()
         .h(px(height))
@@ -318,7 +326,7 @@ pub(super) fn cover_frame_with_backdrop(
                 .size_full()
                 .opacity(0.55)
                 .child(
-                    img(backdrop.clone())
+                    image(backdrop)
                         .size_full()
                         .object_fit(ObjectFit::Fill)
                         .into_any_element(),
@@ -330,7 +338,7 @@ pub(super) fn cover_frame_with_backdrop(
             .relative()
             .size_full()
             .child(
-                img(path.clone())
+                image(path)
                     .size_full()
                     .object_fit(fit)
                     .with_fallback(placeholder)
@@ -350,6 +358,7 @@ pub(super) fn workshop_list_row(
     state: Option<SubscriptionState>,
     scope: Scope,
     lang: Lang,
+    image_cache: &Entity<BoundedImageCache>,
     cx: &mut Context<AppView>,
 ) -> Button {
     let original_title = item_title(item);
@@ -390,7 +399,7 @@ pub(super) fn workshop_list_row(
                 .w_full()
                 .min_w_0()
                 .child(
-                    cover_frame_with_backdrop(path, backdrop, 56.0, ObjectFit::Contain, cover_loading)
+                    cover_frame_with_backdrop(path, backdrop, 56.0, ObjectFit::Contain, cover_loading, image_cache, Some(56.0))
                         .w(px(56.0))
                         .flex_shrink_0(),
                 )

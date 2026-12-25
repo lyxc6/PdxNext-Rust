@@ -119,14 +119,25 @@ pub fn load_workshop_backdrop(cache_root: &Path, url: &str) -> AppResult<PathBuf
 }
 
 fn build_workshop_backdrop(root: &Path, url: &str, source: &Path) -> AppResult<PathBuf> {
-    let digest = image_key(url, STEAM_IMAGE_HOSTS)
+    build_remote_backdrop(root, "workshop-backdrops", url, source, STEAM_IMAGE_HOSTS)
+}
+
+pub(crate) fn build_remote_backdrop(
+    root: &Path,
+    directory_name: &str,
+    url: &str,
+    source: &Path,
+    allowed_hosts: &[&str],
+) -> AppResult<PathBuf> {
+    let digest = image_key(url, allowed_hosts)
         .ok_or_else(|| AppError::new(ErrorKind::InvalidData, "Invalid image URL"))?;
-    let directory = root.join("workshop-backdrops");
+    let directory = root.join(directory_name);
     let target = directory.join(format!("{digest:x}.png"));
     if target.is_file() {
         return Ok(target);
     }
-    fs::create_dir_all(&directory).map_err(|error| AppError::io("Create workshop backdrop cache", error))?;
+    fs::create_dir_all(&directory)
+        .map_err(|error| AppError::io("Create backdrop cache", error))?;
     let lock = &IMAGE_LOCKS[(usize::from(digest[0]) + IMAGE_LOCKS.len() / 2) % IMAGE_LOCKS.len()];
     let _guard = lock.lock().unwrap_or_else(|error| error.into_inner());
     if target.is_file() {
@@ -144,6 +155,18 @@ fn build_workshop_backdrop(root: &Path, url: &str, source: &Path) -> AppResult<P
         .map_err(|error| AppError::new(ErrorKind::InvalidData, error.to_string()))?;
     atomic_write(&target, encoded.get_ref())?;
     Ok(target)
+}
+
+pub(crate) fn load_remote_cover(
+    cache_root: &Path,
+    image_dir: &str,
+    backdrop_dir: &str,
+    url: &str,
+    allowed_hosts: &[&str],
+) -> AppResult<(PathBuf, Option<PathBuf>)> {
+    let source = load_remote_image(cache_root, image_dir, url, allowed_hosts)?;
+    let backdrop = build_remote_backdrop(cache_root, backdrop_dir, url, &source, allowed_hosts).ok();
+    Ok((source, backdrop))
 }
 pub fn load_workshop_image(cache_root: &Path, url: &str) -> AppResult<PathBuf> {
     load_remote_image(

@@ -5,8 +5,7 @@
 //! Membership and technical details stay in the inventory and More menu.
 //! Compatibility and missing prerequisites alone surface as short hints.
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::HashMap;
 
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -122,15 +121,17 @@ fn cities1_warning_remainder(warning: &str) -> String {
 }
 
 impl AppView {
-    pub(crate) fn modlib_b_detail_panel(
+    pub(super) fn modlib_b_detail_panel(
         &self,
         cx: &mut Context<Self>,
         entry: Option<ModEntry>,
         game: &GameInstallation,
         translations: &HashMap<String, String>,
-        thumbnails: &[(String, PathBuf)],
+        thumbnails: &WorkshopThumbnails,
+        files: Option<&HashMap<String, ModFiles>>,
         workshop_app_id: Option<u32>,
-        _panel_width: f32,
+        target_playset: Option<&IndexedPlayset>,
+        has_playsets: bool,
     ) -> AnyElement {
         let lang = self.lang;
         let typography = theme::typography();
@@ -184,10 +185,10 @@ impl AppView {
         let mismatch = mod_supported_mismatch(&entry.supported_version, &game.version);
         let supported = entry.supported_version.trim().to_string();
         let dependencies = self.modlib_dependencies_for(&entry);
-        let installed_ids: HashSet<String> = self.mods.iter().map(mod_stable_key).collect();
+        let installed_ids = self.modlib_inventory_ids();
         let missing_deps: Vec<String> = dependencies
             .iter()
-            .filter(|dep| !installed_ids.contains(&dep.trim().to_ascii_lowercase()))
+            .filter(|dep| !installed_ids.stable.contains(&dep.trim().to_ascii_lowercase()))
             .cloned()
             .collect();
         let workshop_target = mod_library_workshop_target(
@@ -233,12 +234,7 @@ impl AppView {
         let description_pending =
             description_lookup_pending(&self.settings, &source_key, &source_text);
 
-        let local_source = mod_thumbnail_source(&entry, &game.id, thumbnails);
-        let cover_path = meta
-            .cover_path
-            .clone()
-            .filter(|path| path.is_file())
-            .or(local_source);
+        let cover_path = mod_thumbnail_source(&entry, files, thumbnails);
         let mut detail = card().min_h_full().p_4().gap_3();
         if let Some(path) = cover_path {
             let banner = div()
@@ -336,22 +332,15 @@ impl AppView {
             }
         }
 
-        detail = detail.child(self.modlib_detail_actions(cx, game, entry.clone(), workshop_target));
+        let has_directory = files.and_then(|files| files.get(&entry.id))
+            .map_or(entry.path.is_some() || entry.archive_path.is_some(), |files| files.has_directory);
+        detail = detail.child(self.modlib_detail_actions(cx, game, entry.clone(), workshop_target, target_playset, has_playsets, has_directory));
 
         // Structured metadata rows keep the inspector informative even when
         // the Workshop page has no prose description.
-        let target_playset = page_state_snapshot().target_playset_id.and_then(|id| {
-            self.modlib_playsets_for(game)
-                .into_iter()
-                .find(|set| set.id == id)
-        });
-        let joined = target_playset
-            .as_ref()
-            .is_some_and(|set| member_of(set, &entry));
-        let joined_disabled = target_playset
-            .as_ref()
-            .and_then(|set| member_enabled(set, &entry))
-            .is_some_and(|enabled| !enabled);
+        let membership = target_playset.and_then(|set| set.member_enabled(&entry));
+        let joined = membership.is_some();
+        let joined_disabled = membership == Some(false);
         let can_add = cities1.as_ref().map_or(true, |(package, _)| package.can_add());
         let mut meta_rows: Vec<(String, String, u32)> = Vec::new();
         meta_rows.push((
@@ -388,15 +377,15 @@ impl AppView {
                 theme::TEXT(),
             ));
         }
-        if let Some(target_set) = target_playset.as_ref() {
+        if let Some(target_set) = target_playset {
             let status = if !can_add {
                 pick(lang, "仅查看", "View only").to_string()
             } else if joined_disabled {
-                format!("{}（{}）", target_set.name.trim(), pick(lang, "已停用", "disabled"))
+                format!("{}（{}）", target_set.set.name.trim(), pick(lang, "已停用", "disabled"))
             } else if joined {
-                format!("{}（{}）", target_set.name.trim(), pick(lang, "已加入", "joined"))
+                format!("{}（{}）", target_set.set.name.trim(), pick(lang, "已加入", "joined"))
             } else {
-                format!("{}（{}）", target_set.name.trim(), pick(lang, "未加入", "not joined"))
+                format!("{}（{}）", target_set.set.name.trim(), pick(lang, "未加入", "not joined"))
             };
             meta_rows.push((
                 pick(lang, "目标播放集", "Target playset").to_string(),
@@ -586,24 +575,18 @@ impl AppView {
         game: &GameInstallation,
         entry: ModEntry,
         workshop_target: Option<(u32, u64)>,
+        target_playset: Option<&IndexedPlayset>,
+        has_playsets: bool,
+        has_directory: bool,
     ) -> AnyElement {
         let lang = self.lang;
         let typography = theme::typography();
         let ui_font = typography.font_family.clone();
         let helper = typography.helper();
         let cities1 = Cities1Package::from_entry(&entry, lang);
-        let target_playset = page_state_snapshot().target_playset_id.and_then(|id| {
-            self.modlib_playsets_for(game)
-                .into_iter()
-                .find(|set| set.id == id)
-        });
-        let joined = target_playset
-            .as_ref()
-            .is_some_and(|set| member_of(set, &entry));
-        let joined_disabled = target_playset
-            .as_ref()
-            .and_then(|set| member_enabled(set, &entry))
-            .is_some_and(|enabled| !enabled);
+        let membership = target_playset.and_then(|set| set.member_enabled(&entry));
+        let joined = membership.is_some();
+        let joined_disabled = membership == Some(false);
         let read_only = self.config_read_only();
         let can_add = cities1.as_ref().map_or(true, |(package, _)| package.can_add());
 
@@ -613,7 +596,7 @@ impl AppView {
         // overflow menu is omitted when it would contain no usable action.
         let mut action_stack = div().w_full().min_w_0().flex().flex_col().gap_2();
         if can_add && !joined && target_playset.is_none() {
-            let message = if self.modlib_playsets_for(game).is_empty() {
+            let message = if !has_playsets {
                 pick(lang, "请先在播放集页创建本地播放集。", "Create a local playset on the Playsets page first.")
             } else {
                 pick(lang, "请先在页头选择目标播放集。", "Choose a target playset above.")
@@ -707,14 +690,13 @@ impl AppView {
                     .into_any_element(),
             );
         }
-        let secondary_row = self.modlib_more_actions(secondary_row, entry, game, cx);
+        let secondary_row = self.modlib_more_actions(secondary_row, entry, game, has_directory, cx);
         action_stack = action_stack.child(secondary_row);
         action_stack.into_any_element()
     }
 
-    fn modlib_more_actions(&self, mut actions: Div, entry: ModEntry, game: &GameInstallation, cx: &mut Context<Self>) -> AnyElement {
+    fn modlib_more_actions(&self, mut actions: Div, entry: ModEntry, game: &GameInstallation, has_directory: bool, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.lang;
-        let has_directory = mod_working_directory(&entry).is_some();
         let cities1 = Cities1Package::from_entry(&entry, lang);
         let menu_game = game.clone();
         let item_link = entry.workshop_id.as_deref()

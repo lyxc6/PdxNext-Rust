@@ -431,7 +431,7 @@ impl AppView {
             .flex()
             .flex_col()
             .gap_1()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .children(filtered.iter().map(|draft| {
                 let folder = draft.folder_name.clone();
                 let path = draft.path.clone();
@@ -845,7 +845,6 @@ impl AppView {
                         let game_id = draft.game_id.clone();
                         row.child(
                             crate::ui::shared::kit_button("studio-open-workshop", crate::ui::shared::ButtonKind::Secondary)
-                                .small()
                                 .tab_stop(true)
                                 .icon(Icon::new(IconName::Globe))
                                 .label(pick(lang, "查看工坊", "Workshop"))

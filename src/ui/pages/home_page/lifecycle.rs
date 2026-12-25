@@ -70,7 +70,7 @@ impl AppView {
         let display_font = crate::ui::home::home_display_font(&game);
         let logo = home_logo_geometry(&game, &theme, content_width, narrow);
         let action_font = self.typography.font_family.clone();
-        let ink = home_ink_for(theme.light_backdrop);
+        let ink = home_ink_for(self.home_backdrop_light(theme.light_backdrop));
         let action_height = (if narrow { 42.0 } else { 44.0 }) * action_layout.scale;
         let ready = !self.home_restoring && !self.home_playset_pending;
         let checking = pick(lang, "正在校验游戏", "Checking game");

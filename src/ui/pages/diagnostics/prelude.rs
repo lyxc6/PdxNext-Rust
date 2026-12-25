@@ -27,6 +27,6 @@ pub(super) use crate::diagnostics::viewer::{LogFilter, LogTail};
 
 pub(super) use crate::ui::shell::{AppView, DiagnosticsTab};
 pub(super) use crate::ui::shared::{
-    action_button, badge, dot, empty_state, info_banner, loading_state, mono_text, mono_muted,
-    muted, pick, styled_text, BadgeTone, ButtonKind, Lang, TextKind, Tone,
+    action_button, dot, loading_state, mono_text, mono_muted,
+    muted, pick, styled_text, ButtonKind, Lang, TextKind,
 };

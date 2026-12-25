@@ -1,6 +1,7 @@
 //! Saves row preview panel using GPUI Kit DescriptionList & Button components.
 
 use gpui_kit::component::description_list::{DescriptionItem, DescriptionList};
+use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -8,7 +9,7 @@ use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::*;
 
 use crate::ui::motion;
-use crate::ui::shared::{badge, pick, styled_text, BadgeTone, Lang, TextKind};
+use crate::ui::shared::{pick, styled_text, Lang, TextKind};
 use crate::ui::shell::AppView;
 use crate::ui::theme;
 
@@ -69,7 +70,7 @@ pub(super) fn preview_header(
         run.animate(
             motion::MotionSpec::preset(motion::MotionPreset::Micro),
             resolution,
-            badge(label, BadgeTone::Blue),
+            Tag::info().small().child(label),
             |this, value| this.opacity(value),
         )
     });

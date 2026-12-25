@@ -11,6 +11,8 @@ use crate::workshop::catalog::FilterDraft;
 use crate::workshop::online::{FilterGroup, OnlineResult, WorkshopChange, WorkshopComments, WorkshopDetail};
 use crate::workshop::subscription::SubscriptionState;
 use crate::workshop::{WorkshopPage, WorkshopSort};
+use crate::settings::PerformanceSettings;
+use crate::store::BoundedCache;
 use crate::ui::motion::MotionSlot;
 
 use super::super::*;
@@ -92,9 +94,57 @@ impl BrowseRequest {
     }
 }
 
+impl WorkshopUi {
+    pub(crate) fn current_page(&self) -> u32 {
+        self.request.as_ref().map_or(1, |request| request.page)
+    }
+
+    pub(crate) fn resize_page_cache(&self, profile: &PerformanceSettings) {
+        let (pages, bytes) = page_cache_limits(profile);
+        self.pages.resize(pages, bytes);
+    }
+
+    pub(crate) fn page_cache_memory_usage(&self, profile: &PerformanceSettings) -> (u64, u64) {
+        (self.pages.weight(), page_cache_limits(profile).1)
+    }
+}
+
+fn page_cache_limits(profile: &PerformanceSettings) -> (usize, u64) {
+    match profile.memory_mb {
+        0..=128 => (2, 4 * 1024 * 1024),
+        129..=256 => (4, 8 * 1024 * 1024),
+        _ => (8, 16 * 1024 * 1024),
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct CachedBrowsePage {
+    pub(super) summary: WorkshopPage,
+    pub(super) rows: Arc<Vec<WorkshopItem>>,
+}
+
+impl CachedBrowsePage {
+    pub(super) fn memory_weight(&self) -> u64 {
+        let mut bytes = self.rows.capacity() * std::mem::size_of::<WorkshopItem>();
+        bytes += self.summary.source.capacity();
+        bytes += self.summary.warning.as_ref().map_or(0, String::capacity);
+        for row in self.rows.iter() {
+            bytes += row.id.capacity() + row.title.capacity() + row.creator.capacity()
+                + row.description.capacity() + row.preview_url.capacity() + row.source.capacity();
+            bytes += row.preview_path.as_ref().map_or(0, PathBuf::capacity);
+            bytes += row.local_path.as_ref().map_or(0, PathBuf::capacity);
+            for values in [&row.tags, &row.dependency_ids] {
+                bytes += values.capacity() * std::mem::size_of::<String>();
+                bytes += values.iter().map(String::capacity).sum::<usize>();
+            }
+        }
+        bytes as u64
+    }
+}
+
 pub(crate) struct WorkshopUi {
-    pub(super) paradox: super::paradox::ParadoxUi,
-    pub(super) search: Entity<InputState>,
+    pub(crate) paradox: super::paradox::ParadoxUi,
+    pub(crate) search: Entity<InputState>,
     pub(super) scope: Scope,
     pub(super) installed_filter: InstalledFilter,
     pub(super) per_page: u32,
@@ -119,7 +169,7 @@ pub(crate) struct WorkshopUi {
     pub(super) prefs_loaded: bool,
     pub(super) request: Option<BrowseRequest>,
     /// Last successful page per query so going back shows content at once.
-    pub(super) pages: HashMap<BrowseRequest, WorkshopPage>,
+    pub(super) pages: BoundedCache<BrowseRequest, CachedBrowsePage>,
     pub(super) browse_epoch: u64,
     pub(super) browse_task: Option<Task<()>>,
     pub(super) browse_motion: MotionSlot,
@@ -144,6 +194,7 @@ pub(crate) struct WorkshopUi {
     pub(super) media_index: usize,
     pub(super) media_source: MediaSource,
     pub(super) detail_epoch: Arc<AtomicU64>,
+    pub(super) translation_epoch: Arc<AtomicU64>,
     pub(super) detail_scroll: ScrollHandle,
     pub(super) detail_tab_swap: crate::ui::shared::TabSwap,
     pub(super) detail_motion: MotionSlot,
@@ -165,6 +216,7 @@ pub(super) struct ItemDetail {
     pub(super) account_error: Option<String>,
     pub(super) segment_translations: HashMap<String, String>,
     pub(super) segment_errors: HashMap<String, String>,
+    pub(super) translating_segments: HashSet<String>,
     pub(super) translation_busy: bool,
     pub(super) comments: Option<OnlineResult<WorkshopComments>>,
     pub(super) comments_start: u32,
@@ -172,6 +224,7 @@ pub(super) struct ItemDetail {
     pub(super) comments_error: Option<String>,
     pub(super) changelog: Option<OnlineResult<Vec<WorkshopChange>>>,
     pub(super) changelog_page: u32,
+    pub(super) changelog_result_page: u32,
     pub(super) changelog_loading: bool,
     pub(super) changelog_error: Option<String>,
     pub(super) gallery: HashMap<String, PathBuf>,
@@ -238,30 +291,45 @@ impl WorkshopUi {
                 .placeholder(pick(lang, "搜索创意工坊", "Search Workshop"))
                 .clean_on_escape()
         });
+        let paradox_search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(pick(lang, "搜索 Paradox Mods", "Search Paradox Mods"))
+                .clean_on_escape()
+        });
         let tags = cx.new(|cx| InputState::new(window, cx)
-            .placeholder(pick(lang, "标签（逗号分隔）", "Tags (comma-separated)"))
+            .placeholder(pick(lang, "标签（逗号分隔）", "Comma-separated tags"))
             .clean_on_escape());
-        for input in [&search, &tags] {
-            let is_search = input == &search;
-            cx.subscribe_in(input, window, move |this, state, event, _, cx| match event {
+        cx.subscribe_in(&search, window, |this, state, event, _, cx| {
+            if this.paradox_workshop_active() {
+                return;
+            }
+            match event {
                 InputEvent::Change => this.load_workshop_page(1, true, false, cx),
                 InputEvent::PressEnter { .. } => {
-                    if is_search {
-                        let query = state.read(cx).value().to_string();
-                        let repo = this
-                            .app_data
-                            .as_ref()
-                            .map(|d| d.repos().search_history.clone());
-                        this.search_suggests.record(repo, "workshop", &query);
-                    }
+                    let query = state.read(cx).value().to_string();
+                    let repo = this.app_data.as_ref().map(|d| d.repos().search_history.clone());
+                    this.search_suggests.record(repo, "workshop", &query);
                     this.load_workshop_page(1, false, true, cx);
                 }
                 _ => {}
+            }
+        })
+        .detach();
+        for input in [&paradox_search, &tags] {
+            cx.subscribe_in(input, window, |this, _, event, _, cx| {
+                if !this.paradox_workshop_active() {
+                    return;
+                }
+                match event {
+                    InputEvent::Change => this.load_paradox_catalog(1, true, false, cx),
+                    InputEvent::PressEnter { .. } => this.load_paradox_catalog(1, false, true, cx),
+                    _ => {}
+                }
             })
             .detach();
         }
         Self {
-            paradox: super::paradox::ParadoxUi::new(tags),
+            paradox: super::paradox::ParadoxUi::new(paradox_search, tags),
             search,
             scope: Scope::default(),
             installed_filter: InstalledFilter::default(),
@@ -285,7 +353,10 @@ impl WorkshopUi {
             view_mode: ViewMode::default(),
             prefs_loaded: false,
             request: None,
-            pages: HashMap::new(),
+            pages: {
+                let (pages, bytes) = page_cache_limits(&crate::settings::current_performance());
+                BoundedCache::new(pages, bytes)
+            },
             browse_epoch: 0,
             browse_task: None,
             browse_motion: MotionSlot::new("workshop-browse"),
@@ -308,6 +379,7 @@ impl WorkshopUi {
             media_index: 0,
             media_source: MediaSource::Gallery,
             detail_epoch: Arc::new(AtomicU64::new(0)),
+            translation_epoch: Arc::new(AtomicU64::new(0)),
             detail_scroll: ScrollHandle::new(),
             detail_tab_swap: crate::ui::shared::TabSwap::new(),
             detail_motion: MotionSlot::new("workshop-detail"),
@@ -337,5 +409,14 @@ impl WorkshopUi {
                 detail.account = Some(state);
             }
         }
+    }
+
+    pub(crate) fn set_preview_loading(&mut self, loading: bool) {
+        self.loading = loading;
+        self.error = None;
+        self.result = None;
+        self.rows = Arc::new(Vec::new());
+        self.detail = None;
+        self.detail_closing = false;
     }
 }

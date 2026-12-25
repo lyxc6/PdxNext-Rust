@@ -26,9 +26,16 @@ impl AppView {
         success_en: &'static str,
         cx: &mut Context<Self>,
     ) {
+        use crate::settings::TranslationPreferences;
+
         let lang = self.lang;
         match self.settings_store.update(mutator) {
             Ok(settings) => {
+                if TranslationPreferences::from_settings(&self.settings).target
+                    != TranslationPreferences::from_settings(&settings).target
+                {
+                    self.clear_workshop_translations();
+                }
                 self.settings = settings;
                 self.typography = crate::ui::theme::Typography::resolve_with_mono(
                     &self.settings.ui_density,

@@ -11,19 +11,28 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::component::label::Label;
-use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
+use gpui_kit::component::searchable_list::{SearchableListDelegate, SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::IndexPath;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::*;
 
 use crate::ui::shell::AppView;
 
-/// One option in a shared single-choice [`Select`].
+/// Keep the Kit's default option size and align the trigger with standard app controls.
+pub fn kit_select<D>(state: &Entity<SelectState<D>>) -> Select<D>
+where
+    D: SearchableListDelegate,
+    <D::Item as SearchableListItem>::Value: PartialEq + Clone,
+{
+    Select::new(state).h(px(crate::ui::theme::typography().control_height()))
+}
+
+/// One option in a shared single-choice [`Select`](gpui_kit::component::select::Select).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectOption {
     pub value: String,
     pub label: SharedString,
+    trigger_label: Option<SharedString>,
 }
 
 impl SelectOption {
@@ -31,7 +40,13 @@ impl SelectOption {
         Self {
             value: value.into(),
             label: label.into(),
+            trigger_label: None,
         }
+    }
+
+    pub fn trigger_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.trigger_label = Some(label.into());
+        self
     }
 }
 
@@ -44,6 +59,10 @@ impl SearchableListItem for SelectOption {
 
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
         Label::new(self.label.clone())
+    }
+
+    fn display_title(&self) -> Option<AnyElement> {
+        self.trigger_label.clone().map(IntoElement::into_any_element)
     }
 
     fn value(&self) -> &Self::Value {
@@ -79,9 +98,9 @@ impl SelectRegistry {
 
 /// Create or sync an official GPUI Kit `SelectState` entity bound to `id`.
 ///
-/// Use this when rendering a [`Select`] inside a reusable closure such as
+/// Use this when rendering a [`Select`](gpui_kit::component::select::Select) inside a reusable closure such as
 /// `Popover::content`, where the entity handle can be cloned and passed to
-/// `Select::new(&state)` without creating entities inside the closure.
+/// `kit_select(&state)` without creating entities inside the closure.
 pub fn kit_select_state(
     registry: &SelectRegistry,
     id: impl Into<String>,
@@ -171,23 +190,4 @@ pub fn kit_select_state(
         );
         state
     }
-}
-
-/// Create or sync an official GPUI Kit [`Select`] bound to `id`.
-///
-/// The returned `Select` defaults to `.small()` with `.id(id)` so callers can
-/// chain width, sizing, placeholder, accessibility label and disabled state.
-#[track_caller]
-pub fn kit_select(
-    registry: &SelectRegistry,
-    id: impl Into<String>,
-    options: Vec<SelectOption>,
-    selected: Option<String>,
-    window: &mut Window,
-    cx: &mut Context<AppView>,
-    on_select: impl Fn(String, &mut AppView, &mut Window, &mut Context<AppView>) + 'static,
-) -> Select<SearchableVec<SelectOption>> {
-    let key = id.into();
-    let state = kit_select_state(registry, key.clone(), options, selected, window, cx, on_select);
-    Select::new(&state).id(key).small()
 }

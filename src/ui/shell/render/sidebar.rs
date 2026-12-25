@@ -1,5 +1,6 @@
 use super::super::AppView;
 use super::super::prelude::*;
+use gpui_kit::component::scroll::ScrollableElement as _;
 
 #[cfg(test)]
 #[path = "sidebar_tests.rs"]
@@ -469,7 +470,7 @@ impl AppView {
                     .w_full()
                     .px(px(8.0))
                     .pb(px(12.0))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .child(main_nav),
             )
             .child(

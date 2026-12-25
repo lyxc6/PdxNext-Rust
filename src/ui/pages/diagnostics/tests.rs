@@ -331,6 +331,7 @@
         view.monitor_target = MonitorTarget::Launcher;
         let mut process = ProcessSample::default();
         process.working_set = Some(4096);
+        process.private_working_set = Some(3072);
         process.handles = Some(12);
         process.threads = Some(3);
         view.push_sample(
@@ -347,6 +348,7 @@
             }),
             None,
         );
+        assert_eq!(view.monitor[0].process_memory, Some(3072));
         view.drop_process_series();
         assert_eq!(view.monitor.len(), 1);
         assert_eq!(view.monitor[0].system.cpu_percent, Some(12.0));

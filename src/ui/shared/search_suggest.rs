@@ -61,9 +61,7 @@ pub type SuggestAcceptCallback = dyn Fn(String, &mut Window, &mut App) + 'static
 /// Cached state for one search box's suggestion popup.
 struct SuggestEntry {
     state: Entity<ListState<SuggestDelegate>>,
-    live_items: Vec<SuggestItem>,
     history_items: Vec<String>,
-    lang: Lang,
     repo: Option<SearchHistoryRepo>,
     on_accept: Rc<RefCell<Option<Rc<SuggestAcceptCallback>>>>,
 }
@@ -76,6 +74,10 @@ pub struct SearchSuggestRegistry(Rc<RefCell<HashMap<String, SuggestEntry>>>);
 impl SearchSuggestRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn remove(&self, scope: &str) {
+        self.0.borrow_mut().remove(scope);
     }
 
     /// Record a submitted query into SQLite and refresh the cached history list
@@ -330,11 +332,8 @@ pub fn search_suggest_state(
         let mut map = registry.0.borrow_mut();
         if let Some(entry) = map.get_mut(scope) {
             *entry.on_accept.borrow_mut() = on_accept.clone();
-            let live_changed = entry.live_items != live_items || entry.lang != lang;
-            if live_changed {
-                entry.live_items = live_items.clone();
-                entry.lang = lang;
-            }
+            let delegate = entry.state.read(cx).delegate();
+            let live_changed = delegate.live_items != live_items || delegate.lang != lang;
             if entry.repo.is_none() {
                 if let Some(ref repo) = repo {
                     entry.repo = Some(repo.clone());
@@ -375,7 +374,7 @@ pub fn search_suggest_state(
         repo: repo.clone(),
         registry: registry.clone(),
         history_items: history_items.clone(),
-        live_items: live_items.clone(),
+        live_items,
         filtered: Vec::new(),
         selected_ix: None,
         on_accept: on_accept_cell.clone(),
@@ -385,9 +384,7 @@ pub fn search_suggest_state(
         scope.to_string(),
         SuggestEntry {
             state: state.clone(),
-            live_items,
             history_items,
-            lang,
             repo,
             on_accept: on_accept_cell,
         },

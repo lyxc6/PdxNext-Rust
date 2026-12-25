@@ -1,6 +1,7 @@
 use super::super::AppView;
 use super::super::state::*;
 use super::super::prelude::*;
+use gpui_kit::component::scroll::ScrollableElement as _;
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -33,7 +34,13 @@ impl Render for AppView {
         let home = self.route == Route::Home;
         let (horizontal_pad, vertical_pad) = if home { (0.0, 0.0) } else { (24.0, 16.0) };
         let available_width = (viewport.width.as_f32() - painted_sidebar).max(0.0);
-        let available_height = (viewport.height.as_f32() - 36.0).max(0.0);
+        let preview_bar = self.render_unloaded_preview_bar(cx);
+        let preview_bar_height = if preview_bar.is_some() {
+            super::super::unloaded_preview::PREVIEW_BAR_HEIGHT
+        } else {
+            0.0
+        };
+        let available_height = (viewport.height.as_f32() - 36.0 - preview_bar_height).max(0.0);
         self.content_width = (available_width - 2.0 * horizontal_pad).max(0.0);
         self.content_height = (available_height - 2.0 * vertical_pad).max(0.0);
         // Home geometry is projected in the actual area right of the sidebar.
@@ -64,28 +71,26 @@ impl Render for AppView {
             cx,
         );
         let title_row = self.render_title_row(window, cx);
+        let home_backdrop = if home {
+            Some(self.render_home_backdrop(available_width, available_height, window, cx))
+        } else {
+            if self.route == Route::Library {
+                self.prepare_library_home(available_width.max(available_height), window, cx);
+            }
+            None
+        };
         let page = self.render_page(viewport, window, cx);
         let page = self.animate_page_change(page, cx);
+        let scroll_page = !(self.route == Route::Library && !self.narrow)
+            && self.route != Route::Saves
+            && self.route != Route::ModStudio
+            && self.route != Route::Achievements;
         let content = div()
             .id("pdx-page-scroll")
             .flex_1()
             .min_h_0()
             .w_full()
             .h_full()
-            .when(
-                !(self.route == Route::Library && !self.narrow)
-                    && self.route != Route::Saves
-                    && self.route != Route::ModStudio
-                    && self.route != Route::Achievements,
-                |this| this.overflow_y_scroll(),
-            )
-            .when(
-                (self.route == Route::Library && !self.narrow)
-                    || self.route == Route::Saves
-                    || self.route == Route::ModStudio
-                    || self.route == Route::Achievements,
-                |this| this.flex().flex_col(),
-            )
             .when(home, |this| this.bg(gpui::transparent_black()))
             .child(
                 div()
@@ -118,16 +123,16 @@ impl Render for AppView {
                     // auto height near the top of the window.
                     .child(page),
             );
+        let content = if scroll_page {
+            content.overflow_y_scrollbar().into_any_element()
+        } else {
+            content.flex().flex_col().into_any_element()
+        };
         let confirm = self.confirm.clone();
         // Flush any pending toast (including direct `self.toast = Some(...)`
         // assignments outside `notify_toast`) into the official gpui-kit
         // NotificationList component.
         self.flush_toast_notification(window, cx);
-        let home_backdrop = if home {
-            Some(self.render_home_backdrop(available_width, available_height, window, cx))
-        } else {
-            None
-        };
         let content_area = div()
             .relative()
             .flex()
@@ -149,6 +154,10 @@ impl Render for AppView {
             .font_family(self.typography.font_family.clone())
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.handle_shortcut_recording(event, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if event.keystroke.key == "escape" {
                     if this.confirm.is_some() || this.toast.is_some() {
                         this.confirm = None;
@@ -160,6 +169,10 @@ impl Render for AppView {
                         // overlay owns the key.
                         this.set_sidebar_collapsed(true, cx);
                     }
+                    return;
+                }
+                if this.confirm.is_none() && this.dispatch_global_shortcut(event, window, cx) {
+                    cx.stop_propagation();
                 }
             }))
             .child(
@@ -168,6 +181,7 @@ impl Render for AppView {
                     .flex_col()
                     .size_full()
                     .child(title_row)
+                    .when_some(preview_bar, |this, bar| this.child(bar))
                     .child(
                         div()
                             .flex()

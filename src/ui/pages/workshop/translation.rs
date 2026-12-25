@@ -5,12 +5,54 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 impl AppView {
+    pub(super) fn workshop_catalog_translations(
+        &self,
+        names: impl Iterator<Item = String>,
+        cx: &mut Context<Self>,
+    ) -> (bool, std::collections::HashMap<String, String>) {
+        use crate::ui::pages::mod_library::{
+            ensure_mod_names_translated, translated_mod_names, translation_wanted,
+        };
+
+        if !translation_wanted(&self.settings) {
+            return (false, Default::default());
+        }
+        let translations = translated_mod_names();
+        let names: Vec<_> = names.filter(|name| !name.is_empty()).collect();
+        if !names.is_empty() {
+            ensure_mod_names_translated(self.settings.clone(), self.data_root.clone(), names, cx);
+        }
+        (true, translations)
+    }
+
+    pub(crate) fn clear_workshop_translations(&mut self) {
+        let ui = &mut self.workshop_ui;
+        ui.translation_epoch.fetch_add(1, Ordering::Relaxed);
+        if let Some(detail) = ui.detail.as_mut() {
+            detail.segment_translations.clear();
+            detail.segment_errors.clear();
+            detail.translating_segments.clear();
+            detail.translation_busy = false;
+        }
+        ui.paradox.clear_translation();
+    }
+
+    fn workshop_translation_guard(&self) -> impl Fn() -> bool + Clone + Send + 'static {
+        let detail_epoch = Arc::clone(&self.workshop_ui.detail_epoch);
+        let translation_epoch = Arc::clone(&self.workshop_ui.translation_epoch);
+        let detail = detail_epoch.load(Ordering::Relaxed);
+        let translation = translation_epoch.load(Ordering::Relaxed);
+        move || {
+            detail_epoch.load(Ordering::Relaxed) == detail
+                && translation_epoch.load(Ordering::Relaxed) == translation
+        }
+    }
+
     pub(super) fn translate_workshop_detail(&mut self, cx: &mut Context<Self>) {
-        let epoch = self.workshop_ui.detail_epoch.load(Ordering::Relaxed);
         let Some(detail) = self.workshop_ui.detail.as_mut() else {
             return;
         };
-        if detail.translation_busy {
+        if detail.translation_busy || detail.detail_loading || !detail.translating_segments.is_empty() {
             return;
         }
         let segments = translation_segments(detail);
@@ -20,22 +62,22 @@ impl AppView {
         detail.translation_busy = true;
         detail.segment_errors.clear();
         let cache = self.data_root.join("workshop-cache");
-        let current_epoch = Arc::clone(&self.workshop_ui.detail_epoch);
+        let settings = Arc::new(self.settings.clone());
+        let is_current = self.workshop_translation_guard();
         cx.spawn(async move |view, cx| {
             let executor = cx.background_executor().clone();
-            for (key, text) in segments.clone() {
+            for (key, text) in segments {
                 let cache = cache.clone();
-                let guard = Arc::clone(&current_epoch);
+                let settings = Arc::clone(&settings);
+                let guard = is_current.clone();
                 let source = text.clone();
                 let result = executor
                     .spawn(async move {
-                        workshop::translate_workshop_text_while(&cache, &text, || {
-                            guard.load(Ordering::Relaxed) == epoch
-                        })
+                        workshop::translate_workshop_text_while(&cache, &text, &settings, guard)
                     })
                     .await;
                 let _ = view.update(cx, |this, cx| {
-                    if this.workshop_ui.detail_epoch.load(Ordering::Relaxed) != epoch {
+                    if !is_current() {
                         return;
                     }
                     if let Some(detail) = this.workshop_ui.detail.as_mut() {
@@ -55,12 +97,12 @@ impl AppView {
                         cx.notify();
                     }
                 });
-                if view.update(cx, |this, _| this.workshop_ui.detail_epoch.load(Ordering::Relaxed) != epoch).unwrap_or(true) {
+                if !is_current() {
                     break;
                 }
             }
             let _ = view.update(cx, |this, cx| {
-                if this.workshop_ui.detail_epoch.load(Ordering::Relaxed) == epoch {
+                if is_current() {
                     if let Some(detail) = this.workshop_ui.detail.as_mut() {
                         detail.translation_busy = false;
                         cx.notify();
@@ -78,24 +120,30 @@ impl AppView {
         text: String,
         cx: &mut Context<Self>,
     ) {
-        let epoch = self.workshop_ui.detail_epoch.load(Ordering::Relaxed);
+        let Some(detail) = self.workshop_ui.detail.as_mut() else {
+            return;
+        };
+        if detail.translation_busy || text.trim().is_empty() || !detail.translating_segments.insert(key.clone()) {
+            return;
+        }
         let cache = self.data_root.join("workshop-cache");
-        let current_epoch = Arc::clone(&self.workshop_ui.detail_epoch);
+        let settings = Arc::new(self.settings.clone());
+        let is_current = self.workshop_translation_guard();
         cx.spawn(async move |view, cx| {
             let source = text.clone();
+            let guard = is_current.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    workshop::translate_workshop_text_while(&cache, &text, || {
-                        current_epoch.load(Ordering::Relaxed) == epoch
-                    })
+                    workshop::translate_workshop_text_while(&cache, &text, &settings, guard)
                 })
                 .await;
             let _ = view.update(cx, |this, cx| {
-                if this.workshop_ui.detail_epoch.load(Ordering::Relaxed) != epoch {
+                if !is_current() {
                     return;
                 }
                 if let Some(detail) = this.workshop_ui.detail.as_mut() {
+                    detail.translating_segments.remove(&key);
                     match result {
                         Ok(translated) if translated.trim() != source.trim() => {
                             detail.segment_errors.remove(&key);
@@ -164,7 +212,7 @@ fn translation_segments(detail: &ItemDetail) -> Vec<(String, String)> {
         for (index, change) in changes.value.iter().enumerate() {
             push_translation_segment(
                 &mut segments,
-                format!("change:{}:{index}", detail.changelog_page),
+                format!("change:{}:{index}", detail.changelog_result_page),
                 &change.text,
             );
         }
@@ -275,6 +323,7 @@ mod translation_scope_tests {
             account_error: None,
             segment_translations: Default::default(),
             segment_errors: Default::default(),
+            translating_segments: Default::default(),
             translation_busy: false,
             comments: Some(OnlineResult {
                 value: WorkshopComments {
@@ -321,7 +370,8 @@ mod translation_scope_tests {
                 source: "network".into(),
                 warning: None,
             }),
-            changelog_page: 2,
+            changelog_page: 3,
+            changelog_result_page: 2,
             changelog_loading: false,
             changelog_error: None,
             gallery: Default::default(),

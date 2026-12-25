@@ -1,8 +1,9 @@
 //! Playset page chrome: selector, compact toolbar, inline forms and details.
 
+use crate::ui::shared::kit_select;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, IconName};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
 use gpui_kit::*;
 
 use crate::contracts::*;
@@ -69,7 +70,7 @@ impl AppView {
             })
             .collect();
         let current_id = Some(current.id.clone());
-        let selector_btn = kit_select(
+        let selector_btn = kit_select(&kit_select_state(
             &self.selects,
             "playsets-selector",
             items,
@@ -79,7 +80,7 @@ impl AppView {
             move |chosen, this, window, cx| {
                 this.select_playset(chosen, window, cx);
             },
-        )
+        )).id("playsets-selector")
         .min_w(px(if self.narrow { 140.0 } else { 200.0 }))
         .max_w(px(if self.narrow { 180.0 } else { 280.0 }))
         .menu_width(px(280.0))
@@ -91,7 +92,18 @@ impl AppView {
             .gap_2()
             .min_w_0()
             .child(selector_btn)
-            .child(badge(active_label, active_tone))
+            .child(
+                match active_tone {
+                    BadgeTone::Green => gpui_kit::component::tag::Tag::success(),
+                    BadgeTone::Gold => gpui_kit::component::tag::Tag::warning(),
+                    BadgeTone::Red => gpui_kit::component::tag::Tag::danger(),
+                    BadgeTone::Blue => gpui_kit::component::tag::Tag::info(),
+                    BadgeTone::Accent => gpui_kit::component::tag::Tag::primary(),
+                    BadgeTone::Neutral | BadgeTone::Purple => gpui_kit::component::tag::Tag::secondary(),
+                }
+                .small()
+                .child(active_label),
+            )
             .into_any_element()
     }
 
@@ -225,7 +237,7 @@ impl AppView {
                             Input::new(search_entity)
                                 .list(&toolbar_suggest)
                                 .w_full()
-                                .h(px(typography.control_height())),
+                                .min_h(px(typography.control_height())),
                         ),
                     );
                 }
@@ -249,7 +261,7 @@ impl AppView {
                         Input::new(search_entity)
                             .list(&toolbar_suggest)
                             .w_full()
-                            .h(px(typography.control_height())),
+                            .min_h(px(typography.control_height())),
                     ),
                 );
             }

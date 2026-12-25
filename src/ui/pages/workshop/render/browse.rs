@@ -1,3 +1,4 @@
+use crate::ui::shared::kit_select;
 use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use super::super::super::*;
 use super::super::state::*;
@@ -8,17 +9,20 @@ use crate::ui::motion::{self, MotionSlot};
 use crate::ui::theme;
 use std::ops::Range;
 use std::sync::atomic::Ordering;
+use gpui_kit::component::empty::{
+    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use crate::workshop::{self, WorkshopSort};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{ButtonVariants as _, Toggle, ToggleGroup};
 use gpui_kit::component::{Icon, IconName};
-pub(super) const GALLERY_GAP: f32 = 12.0;
+pub(in crate::ui::pages::workshop) const GALLERY_GAP: f32 = 12.0;
 
 /// Compact control height from the shared typography.
-pub(super) fn workshop_control_height() -> f32 {
+pub(in crate::ui::pages::workshop) fn workshop_control_height() -> f32 {
     theme::typography().control_height()
 }
 
@@ -26,14 +30,14 @@ pub(super) fn workshop_control_height() -> f32 {
 ///
 /// The cover keeps the Steam preview ratio, so only the text below it
 /// follows the density preset.
-pub(super) fn gallery_text_height(typography: &theme::Typography) -> f32 {
+pub(in crate::ui::pages::workshop) fn gallery_text_height(typography: &theme::Typography) -> f32 {
     typography.body() * 1.25 + 4.0 + typography.helper() * 1.25 + 8.0
 }
 
 /// Extra vertical room reserved under the original title when auto-translation
 /// is active so translated titles appear on their own line without clipping or
 /// shifting row heights as results arrive.
-pub(super) fn gallery_translation_line_height(typography: &theme::Typography) -> f32 {
+pub(in crate::ui::pages::workshop) fn gallery_translation_line_height(typography: &theme::Typography) -> f32 {
     typography.helper() * 1.25 + 4.0
 }
 
@@ -102,25 +106,36 @@ impl AppView {
             return self.page_shell(
                 div()
                     .py_3()
-                    .child(empty_state(
-                        "\u{e774}",
-                        pick(
-                            lang,
-                            "此游戏没有可用的创意工坊来源",
-                            "No workshop source available for this game",
-                        ),
-                        game.display_name,
-                        Some(
-                            crate::ui::shared::kit_button("workshop-open-library", crate::ui::shared::ButtonKind::Secondary)
-                                .tab_stop(true)
-                                .h(px(workshop_control_height()))
-                                .label(pick(lang, "打开游戏库", "Open game library"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.goto(Route::Library, window, cx);
-                                }))
-                                .into_any_element(),
-                        ),
-                    ))
+                    .child(
+                        Empty::new()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                            .bg(gpui::rgb(theme::SURFACE()))
+                            .header(
+                                EmptyHeader::new()
+                                    .media(
+                                        EmptyMedia::new()
+                                            .with_variant(EmptyMediaVariant::Icon)
+                                            .child(Icon::new(IconName::Globe)),
+                                    )
+                                    .title(EmptyTitle::new().child(pick(
+                                        lang,
+                                        "此游戏没有可用的创意工坊来源",
+                                        "No workshop source available for this game",
+                                    )))
+                                    .description(EmptyDescription::new().child(game.display_name)),
+                            )
+                            .content(EmptyContent::new().child(
+                                crate::ui::shared::kit_button("workshop-open-library", crate::ui::shared::ButtonKind::Secondary)
+                                    .tab_stop(true)
+                                    .h(px(workshop_control_height()))
+                                    .label(pick(lang, "打开游戏库", "Open game library"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.goto(Route::Library, window, cx);
+                                    })),
+                            )),
+                    )
                     .into_any_element(),
             );
         }
@@ -198,37 +213,11 @@ impl AppView {
             self.workshop_ui.browse_motion_key = browse_key;
         }
         self.workshop_ui.browse_motion.advance(browse_key, 1.0);
-        let mut translation_settings = self.settings.clone();
-        let target_lang = match lang {
-            Lang::Zh => "zh-CN",
-            Lang::En => "en-US",
-        };
-        translation_settings.language = target_lang.to_string();
-        if translation_settings.translation_target_language.trim().is_empty() {
-            translation_settings.translation_target_language = target_lang.to_string();
-        }
-        let translation_enabled =
-            crate::ui::pages::mod_library::translation_wanted(&translation_settings);
-        let translations = std::sync::Arc::new(
-            translation_enabled
-                .then(crate::ui::pages::mod_library::translated_mod_names)
-                .unwrap_or_default(),
+        let (translation_enabled, translations) = self.workshop_catalog_translations(
+            self.workshop_ui.rows.iter().map(|item| item.title.trim().to_owned()),
+            cx,
         );
-        if translation_enabled && !self.workshop_ui.rows.is_empty() {
-            let names: Vec<String> = self
-                .workshop_ui
-                .rows
-                .iter()
-                .map(|item| item.title.trim().to_string())
-                .filter(|name| !name.is_empty())
-                .collect();
-            crate::ui::pages::mod_library::ensure_mod_names_translated(
-                translation_settings,
-                self.data_root.clone(),
-                names,
-                cx,
-            );
-        }
+        let translations = std::sync::Arc::new(translations);
 
         let ui = &self.workshop_ui;
         let filters_open = ui.filters_open;
@@ -322,7 +311,7 @@ impl AppView {
                             let state = item.id.parse::<u64>().ok().and_then(|id| ui.account_states.get(&(item.app_id, id))).copied();
                             let loading = image.is_none() && !item.preview_url.is_empty() && !ui.cover_failures.contains(&item.preview_url) && !reduced_motion;
                             let translated = row_translations.get(item.title.trim()).map(String::as_str);
-                            workshop_list_row(item, translated, image, backdrop, loading, state, scope, lang, cx)
+                            workshop_list_row(item, translated, image, backdrop, loading, state, scope, lang, &this.image_cache, cx)
                         }))
                     }).collect::<Vec<_>>()
                 }),
@@ -392,6 +381,7 @@ impl AppView {
                                                 cover_height,
                                                 scope,
                                                 lang,
+                                                &this.image_cache,
                                                 cx,
                                             )
                                         }),
@@ -474,7 +464,7 @@ impl AppView {
                     .aria_label(pick(lang, "搜索创意工坊", "Search Workshop"))
                     .prefix(Icon::new(IconName::Search).size(px(theme::typography().icon())))
                     .w_full()
-                    .h(px(workshop_control_height())),
+                    .min_h(px(workshop_control_height())),
             ))
             .when(!search_empty, |row| row.child(
                 crate::ui::shared::kit_button("workshop-search-clear", crate::ui::shared::ButtonKind::Ghost)
@@ -530,7 +520,7 @@ impl AppView {
             .flex_shrink_0()
             .w(px(124.0))
             .child(
-                crate::ui::shared::kit_select(
+                kit_select(&kit_select_state(
                     &self.selects,
                     "workshop-sort",
                     sort_items,
@@ -546,7 +536,7 @@ impl AppView {
                             }
                         }
                     },
-                )
+                )).id("workshop-sort")
                 .menu_width(px(200.0))
                 .accessibility_label(pick(lang, "工坊排序", "Workshop sort")),
             );
@@ -571,7 +561,7 @@ impl AppView {
             .flex_shrink_0()
             .w(px(136.0))
             .child(
-                crate::ui::shared::kit_select(
+                kit_select(&kit_select_state(
                     &self.selects,
                     "workshop-view-menu",
                     view_items,
@@ -587,7 +577,7 @@ impl AppView {
                             }
                         }
                     },
-                )
+                )).id("workshop-view-menu")
                 .title_prefix(format!("{} · ", pick(lang, "视图", "View")))
                 .menu_width(px(180.0))
                 .accessibility_label(pick(lang, "工坊视图", "Workshop view")),
@@ -605,22 +595,8 @@ impl AppView {
             .gap_2()
             .child(scope_buttons)
             .child(div().flex_1().min_w(px(180.0)).child(search_tools));
-        let source_actions = self.workshop_secondary_actions(cx);
         if wide_toolbar {
-            toolbar = toolbar
-                .child(filter_button)
-                .child(sort_button)
-                .child(view_button)
-                .child(
-                    gpui_kit::component::popover::Popover::new("workshop-more")
-                        .anchor(gpui::Anchor::BottomRight)
-                        .trigger(
-                            crate::ui::shared::kit_button("workshop-more-trigger", crate::ui::shared::ButtonKind::Ghost)
-                                .tab_stop(true)
-                                .label(pick(lang, "更多", "More")),
-                        )
-                        .content(move |_, _, _| source_actions()),
-                );
+            toolbar = toolbar.child(filter_button).child(sort_button).child(view_button);
         } else {
             let view = cx.entity().clone();
             let more_sort_state = crate::ui::shared::kit_select_state(
@@ -686,16 +662,14 @@ impl AppView {
                             .tab_stop(true)
                             .label(format!(
                                 "{} \u{b7} {}",
-                                pick(lang, "更多", "More"),
+                                pick(lang, "选项", "Options"),
                                 view_mode_label(view_mode, lang)
                             )),
                     )
                     .content(move |_, _, _| {
                         use gpui_kit::component::checkbox::Checkbox;
                         use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
-                        use gpui_kit::component::select::Select;
-                        use gpui_kit::component::Sizable as _;
-                        let view_filter = view.clone();
+                                            let view_filter = view.clone();
                         GroupBox::new()
                             .outline()
                             .title(pick(lang, "浏览选项", "Browse options"))
@@ -732,9 +706,8 @@ impl AppView {
                                         false,
                                     ))
                                     .child(
-                                        Select::new(&more_sort_state)
+                                        kit_select(&more_sort_state)
                                             .id("workshop-more-sort-select")
-                                            .small()
                                             .w_full()
                                             .accessibility_label(pick(lang, "排序", "Sort")),
                                     )
@@ -745,13 +718,11 @@ impl AppView {
                                         false,
                                     ))
                                     .child(
-                                        Select::new(&more_view_state)
+                                        kit_select(&more_view_state)
                                             .id("workshop-more-view-select")
-                                            .small()
                                             .w_full()
                                             .accessibility_label(pick(lang, "视图", "View")),
-                                    )
-                                    .child(source_actions()),
+                                    ),
                             )
                     }),
             );
@@ -791,7 +762,7 @@ impl AppView {
             .flex_shrink_0()
             .w(px(112.0))
             .child(
-                crate::ui::shared::kit_select(
+                kit_select(&kit_select_state(
                     &self.selects,
                     "workshop-page-size",
                     page_size_items,
@@ -803,7 +774,7 @@ impl AppView {
                             this.choose_workshop_page_size(size, cx);
                         }
                     },
-                )
+                )).id("workshop-page-size")
                 .disabled(ui.loading)
                 .title_prefix(format!("{} / ", pick(lang, "每页", "Per page")))
                 .menu_width(px(120.0))
@@ -853,6 +824,7 @@ impl AppView {
             .flex_col()
             .gap_2()
             .py_3()
+            .children(self.workshop_source_tabs(cx))
             .child(div().flex_shrink_0().w_full().child(toolbar));
         if scope == Scope::Installed {
             let installed = ui.installed_filter;
@@ -983,7 +955,7 @@ impl AppView {
             .flex_1()
             .min_h_0()
             .max_h(px(360.0))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .flex()
             .flex_col()
             .gap_2();
@@ -1096,14 +1068,14 @@ impl AppView {
 /// result the total is unknown and rendered as "…"; it is never guessed from
 /// the requested page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PagingState {
-    pub(super) page: u32,
-    pub(super) total: Option<u32>,
-    pub(super) prev: Option<u32>,
-    pub(super) next: Option<u32>,
+pub(in crate::ui::pages::workshop) struct PagingState {
+    pub(in crate::ui::pages::workshop) page: u32,
+    pub(in crate::ui::pages::workshop) total: Option<u32>,
+    pub(in crate::ui::pages::workshop) prev: Option<u32>,
+    pub(in crate::ui::pages::workshop) next: Option<u32>,
 }
 
-pub(super) fn paging_state(result: Option<(u32, u32)>, loading: bool) -> PagingState {
+pub(in crate::ui::pages::workshop) fn paging_state(result: Option<(u32, u32)>, loading: bool) -> PagingState {
     let Some((result_page, result_total)) = result else {
         return PagingState {
             page: 1,
@@ -1126,7 +1098,7 @@ pub(super) fn paging_state(result: Option<(u32, u32)>, loading: bool) -> PagingS
 
 /// Steam offers concise page shortcuts in wide windows. Narrow windows keep
 /// Previous/Next, the current caption, and page size, and only drop numbers.
-pub(super) fn compact_page_numbers(page: u32, total: u32, narrow: bool) -> Vec<u32> {
+pub(in crate::ui::pages::workshop) fn compact_page_numbers(page: u32, total: u32, narrow: bool) -> Vec<u32> {
     let total = total.max(1);
     // Never paint a shortcut outside the known range, even while a pending
     // request or a malformed response reports a different page.

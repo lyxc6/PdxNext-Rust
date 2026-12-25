@@ -13,19 +13,25 @@ impl AppView {
         Some((game, app_id))
     }
 
+    pub(crate) fn reset_workshop_for_game_change(&mut self) {
+        let ui = &mut self.workshop_ui;
+        begin_browse_request(&mut ui.browse_epoch);
+        ui.browse_task = None;
+        ui.request = None;
+        ui.cover_tasks.clear();
+        ui.close_detail();
+        ui.detail_history.clear();
+        ui.detail_return = None;
+        ui.paradox.invalidate_request();
+    }
+
     pub(crate) fn ensure_workshop(&mut self, cx: &mut Context<Self>) {
         if self.paradox_workshop_active() {
             self.ensure_paradox_catalog(cx);
             return;
         }
         let Some((game, app_id)) = self.workshop_game() else {
-            let ui = &mut self.workshop_ui;
-            begin_browse_request(&mut ui.browse_epoch);
-            ui.browse_task = None;
-            ui.request = None;
-            ui.cover_tasks.clear();
-            ui.close_detail();
-            ui.detail_history.clear();
+            self.reset_workshop_for_game_change();
             return;
         };
         if !self.workshop_ui.prefs_loaded {
@@ -50,17 +56,13 @@ impl AppView {
         }
     }
 
-    pub(super) fn load_workshop_page(
+    pub(crate) fn load_workshop_page(
         &mut self,
         page: u32,
         debounce: bool,
         force: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.paradox_workshop_active() {
-            self.load_paradox_catalog(page, debounce, force, cx);
-            return;
-        }
         let Some((game, app_id)) = self.workshop_game() else {
             return;
         };
@@ -103,7 +105,7 @@ impl AppView {
         if !force && same_request {
             return;
         }
-        let cached_page = ui.pages.get(&request).cloned();
+        let cached_page = ui.pages.get(&request);
 
         let epoch = begin_browse_request(&mut ui.browse_epoch);
         ui.cover_tasks.clear();
@@ -117,8 +119,8 @@ impl AppView {
             match cached_page {
                 Some(page) => {
                     ui.scroll = UniformListScrollHandle::new();
-                    ui.result = Some(page.clone());
-                    ui.rows = Arc::new(page.items);
+                    ui.result = Some(page.summary);
+                    ui.rows = page.rows;
                 }
                 None if same_query && ui.result.is_some() => {
                     // Only the page number changed: keep the previous page's
@@ -164,13 +166,10 @@ impl AppView {
                             this.load_workshop_page(page.total_pages.max(1), false, false, cx);
                             return;
                         }
-                        ui.pages.insert(request.clone(), page.clone());
-                        if ui.pages.len() > 8 {
-                            if let Some(stale) = ui.pages.keys().next().cloned() {
-                                ui.pages.remove(&stale);
-                            }
-                        }
                         let rows = Arc::new(std::mem::take(&mut page.items));
+                        let cached = CachedBrowsePage { summary: page.clone(), rows: rows.clone() };
+                        let weight = cached.memory_weight();
+                        ui.pages.insert(request.clone(), cached, weight);
                         let page_changed = ui
                             .result
                             .as_ref()

@@ -2,6 +2,12 @@
 
 use super::prelude::*;
 
+#[derive(Default)]
+pub(super) struct RoutePersistence {
+    pub(super) pending: std::sync::Mutex<Option<&'static str>>,
+    pub(super) writer: std::sync::Mutex<()>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadState {
     Loading,
@@ -70,6 +76,7 @@ pub struct UiPrefs {
 /// Retain decoded pixels until the successor for the same game is drawable.
 #[derive(Clone, Debug)]
 pub(crate) struct HomeBackdropFrame {
+    pub(super) light_backdrop: Option<bool>,
     pub(super) image: std::sync::Arc<gpui::RenderImage>,
     pub(super) fit: crate::settings::BackgroundFit,
     pub(super) offset: Option<(f32, f32)>,
@@ -103,9 +110,12 @@ pub struct AppView {
     pub(crate) typography: crate::ui::theme::Typography,
     pub(crate) options: Option<LaunchOptions>,
     pub(crate) effective: Option<LaunchOptions>,
+    pub(crate) unloaded_preview: Option<super::unloaded_preview::UnloadedPreviewConfig>,
     pub(crate) load_state: LoadState,
     pub(crate) snapshot: Option<Snapshot>,
     pub(crate) mods: Vec<ModEntry>,
+    pub(crate) mod_inventory_revision: u64,
+    pub(crate) mod_library_cache: std::cell::RefCell<crate::ui::pages::mod_library::ModLibraryCache>,
     pub(crate) action_error: Option<String>,
     pub(crate) saving: bool,
     pub(crate) search: Entity<InputState>,
@@ -138,6 +148,8 @@ pub struct AppView {
     pub(crate) product_revision: Option<String>,
     pub(crate) product_warnings: Vec<String>,
     pub(crate) settings_store: SettingsStore,
+    pub(super) last_restorable_route: Route,
+    pub(super) route_persistence: std::sync::Arc<RoutePersistence>,
     pub(crate) settings: AppSettings,
     pub(crate) window_topmost_applied: Option<bool>,
     pub(crate) window_topmost_attempts: u32,
@@ -201,6 +213,8 @@ pub struct AppView {
     pub(crate) library_draft: String,
     pub(crate) library_filter: LibraryFilter,
     pub(crate) library_selected_id: Option<String>,
+    pub(crate) library_home_pending: Option<String>,
+    pub(super) library_home_prepare: Option<(String, bool, gpui::Task<()>)>,
     pub(crate) library_list_focus: FocusHandle,
     pub(crate) library_scroll: UniformListScrollHandle,
     pub(crate) library_art: crate::ui::pages::library::GameArtCache,
@@ -252,6 +266,9 @@ pub struct AppView {
     /// Artwork that is fading in (or already shown).
     pub(super) home_backdrop_current: Option<HomeBackdropFrame>,
     pub(crate) settings_category: crate::ui::pages::settings::SettingsSection,
+    pub(crate) recording_shortcut: Option<crate::settings::ShortcutAction>,
+    pub(crate) shortcut_error: Option<String>,
+    pub(crate) modlib_refresh_feedback_count: Option<usize>,
     pub(crate) diagnostics_tab: DiagnosticsTab,
     pub(crate) studio_ui: crate::ui::pages::workshop_studio::StudioUi,
     pub(crate) selects: crate::ui::shared::SelectRegistry,

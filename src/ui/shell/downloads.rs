@@ -1,9 +1,16 @@
 use super::prelude::*;
 use super::AppView;
 use crate::paradox_mods::{download_service, downloads::{DownloadState, DownloadTask, ModKey, TargetKey}, sync_store::SyncStore};
-use crate::ui::shared::{action_button, empty_state, info_banner, kit_button, kit_select, muted, styled_text, ButtonKind, SelectOption, TextKind, Tone};
-use gpui_kit::component::progress::Progress;
+use crate::ui::shared::{action_button, kit_button, kit_select, kit_select_state, muted, styled_text, ButtonKind, SelectOption, TextKind};
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::empty::{
+    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use std::collections::HashSet;
 
 pub(super) struct DownloadsPage {
@@ -168,21 +175,25 @@ impl AppView {
             .chain(self.games.iter().map(|game| SelectOption::new(game.id.clone(), game.display_name.clone())))
             .collect();
         let statuses = (ALL..=INTERRUPTED).map(|status| SelectOption::new(status.to_string(), status_label(lang, status))).collect();
+        let scale = self.typography.scale();
         let filters = div().flex().items_center().gap_2().flex_wrap()
-            .child(div().flex_1().min_w(px(160.)).child(Input::new(&state.search).w_full()
-                .aria_label(pick(lang, "搜索 Mod 名称或 ID", "Search mod name or ID"))))
-            .child(div().w(px(160.)).child(kit_select(&self.selects, "download-game", game_options,
+            .child(div().flex_1().min_w(px(160.)).child(Styled::h(
+                Input::new(&state.search).w_full()
+                    .aria_label(pick(lang, "搜索 Mod 名称或 ID", "Search mod name or ID")),
+                px(self.typography.control_height()),
+            )))
+            .child(div().w(px(176. * scale)).max_w_full().child(kit_select(&kit_select_state(&self.selects, "download-game", game_options,
                 Some(state.game.clone().unwrap_or_default()), window, cx, |value, this, _, cx| {
                     this.downloads.game = (!value.is_empty()).then_some(value); cx.notify();
-                }).accessibility_label(pick(lang, "按游戏筛选", "Filter by game"))))
-            .child(div().w(px(130.)).child(kit_select(&self.selects, "download-platform", platform_options,
+                })).id("download-game").menu_width(px(260. * scale)).accessibility_label(pick(lang, "按游戏筛选", "Filter by game"))))
+            .child(div().w(px(154. * scale)).max_w_full().child(kit_select(&kit_select_state(&self.selects, "download-platform", platform_options,
                 Some(state.platform.to_string()), window, cx, |value, this, _, cx| {
                     this.downloads.platform = value.parse().unwrap_or_default(); cx.notify();
-                }).accessibility_label(pick(lang, "按平台筛选", "Filter by platform"))))
-            .child(div().w(px(130.)).child(kit_select(&self.selects, "download-status", statuses,
+                })).id("download-platform").menu_width(px(190. * scale)).accessibility_label(pick(lang, "按平台筛选", "Filter by platform"))))
+            .child(div().w(px(154. * scale)).max_w_full().child(kit_select(&kit_select_state(&self.selects, "download-status", statuses,
                 Some(state.status.to_string()), window, cx, |value, this, _, cx| {
                     this.downloads.status = value.parse().unwrap_or_default(); cx.notify();
-                }).accessibility_label(pick(lang, "按状态筛选", "Filter by status"))));
+                })).id("download-status").accessibility_label(pick(lang, "按状态筛选", "Filter by status"))));
         let mut rows = Vec::new();
         if state.platform != 2 {
             for item in self.workshop_downloads.items.values().chain(self.workshop_downloads.history.values()) {
@@ -191,17 +202,18 @@ impl AppView {
                 let status = if item.last_error.is_some() { FAILED } else if installed { COMPLETED } else if item.state.downloading { DOWNLOADING } else { WAITING };
                 if !matches(&item.game_id, &item.title, &id, status) { continue; }
                 let caption = item.last_error.clone().unwrap_or_else(|| if installed { String::new() } else { item.progress_summary(lang) });
-                let mut row = download_row(&item.title, &format!("Steam · {} · #{id}", self.download_game_label(&item.game_id)), lang, status, caption, item.percent());
+                let row_index = rows.len();
+                let mut row = download_row(row_index, &item.title, &format!("Steam · {} · #{id}", self.download_game_label(&item.game_id)), lang, status, caption, item.percent());
                 let (app_id, item_id) = (item.app_id, item.item_id);
                 if installed {
-                    row = row.child(kit_button(("steam-open", rows.len()), ButtonKind::Ghost).label(pick(lang,"打开位置","Open folder"))
+                    row = row.child(kit_button(("steam-open", row_index), ButtonKind::Ghost).label(pick(lang,"打开位置","Open folder"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let path = crate::games::steam_libraries().into_iter().map(|root| root.join("steamapps/workshop/content").join(app_id.to_string()).join(item_id.to_string())).find(|path| path.is_dir());
                             this.open_download_folder(path, cx);
                         })));
                 }
                 if status == FAILED {
-                    row = row.child(kit_button(("steam-recheck", rows.len()), ButtonKind::Secondary).label(pick(lang,"重新跟踪","Retry tracking"))
+                    row = row.child(kit_button(("steam-recheck", row_index), ButtonKind::Secondary).label(pick(lang,"重新跟踪","Retry tracking"))
                         .on_click(cx.listener(|this, _, _, cx| this.ensure_workshop_download_poller(cx))));
                 }
                 rows.push(row);
@@ -214,14 +226,16 @@ impl AppView {
                 let title = item.display_name.as_deref().unwrap_or(&item.key.mod_id);
                 if !matches(&item.target.game_id, title, &item.key.mod_id, status) { continue; }
                 let caption = item.error.clone().unwrap_or_default();
-                let mut row = download_row(title, &format!("Paradox Mods · {} · #{}", self.download_game_label(&item.target.game_id), item.key.mod_id), lang, status, caption, None);
+                let row_index = rows.len();
+                let percent = (status == DOWNLOADING && item.progress_percent > 0).then_some(item.progress_percent as f32);
+                let mut row = download_row(row_index, title, &format!("Paradox Mods · {} · #{}", self.download_game_label(&item.target.game_id), item.key.mod_id), lang, status, caption, percent);
                 if !live && matches!(status, FAILED | INTERRUPTED) && item.state != DownloadState::Cancelled && self.games.iter().any(|game| game.id == item.target.game_id) {
                     let (target, key, queued) = (item.target.clone(), item.key.clone(), matches!(item.state, DownloadState::Queued | DownloadState::WaitingDownload));
-                    row = row.child(kit_button(("paradox-retry", rows.len()), ButtonKind::Secondary).label(if queued { pick(lang,"继续","Resume") } else { pick(lang,"重试","Retry") })
+                    row = row.child(kit_button(("paradox-retry", row_index), ButtonKind::Secondary).label(if queued { pick(lang,"继续","Resume") } else { pick(lang,"重试","Retry") })
                         .on_click(cx.listener(move |this, _, _, cx| this.retry_paradox_download(target.clone(), key.clone(), queued, cx))));
                 } else if status == COMPLETED {
                     let path = self.games.iter().find(|game| game.id == item.target.game_id).map(|game| game.mod_path.join("pdx_mods"));
-                    row = row.child(kit_button(("paradox-open", rows.len()), ButtonKind::Ghost).label(pick(lang,"打开位置","Open folder"))
+                    row = row.child(kit_button(("paradox-open", row_index), ButtonKind::Ghost).label(pick(lang,"打开位置","Open folder"))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_download_folder(path.clone(), cx))));
                 }
                 rows.push(row);
@@ -229,29 +243,50 @@ impl AppView {
         }
         let filtered = state.game.is_some() || state.platform != ALL || state.status != ALL || !query.is_empty();
         let empty = if filtered {
-            empty_state(
-                "⌕",
-                pick(lang, "没有符合条件的任务", "No matching downloads"),
-                pick(lang, "修改搜索词或筛选条件。", "Change the search or filters."),
-                None,
-            )
+            Empty::new()
+                .flex_1()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(theme::BORDER_SOFT()))
+                .bg(rgb(theme::SURFACE()))
+                .header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(Icon::new(IconName::Search)),
+                        )
+                        .title(EmptyTitle::new().child(pick(lang, "没有符合条件的任务", "No matching downloads")))
+                        .description(EmptyDescription::new().child(pick(lang, "修改搜索词或筛选条件。", "Change the search or filters."))),
+                )
         } else {
-            empty_state(
-                "↓",
-                pick(lang, "暂无下载任务", "No downloads yet"),
-                pick(lang, "订阅或下载 Mod 后，可在这里查看进度。", "Check progress here after subscribing to or downloading a mod."),
-                Some(action_button(
+            Empty::new()
+                .flex_1()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(theme::BORDER_SOFT()))
+                .bg(rgb(theme::SURFACE()))
+                .header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(Icon::new(IconName::ArrowDown)),
+                        )
+                        .title(EmptyTitle::new().child(pick(lang, "暂无下载任务", "No downloads yet")))
+                        .description(EmptyDescription::new().child(pick(lang, "订阅或下载 Mod 后，可在这里查看进度。", "Check progress here after subscribing to or downloading a mod."))),
+                )
+                .content(EmptyContent::new().child(action_button(
                     "downloads-browse",
                     pick(lang, "打开创意工坊", "Open Workshop"),
                     ButtonKind::Secondary,
                     cx.listener(|this, _, window, cx| this.goto(Route::Workshop, window, cx)),
-                )),
-            )
+                )))
         };
         div().size_full().min_h_0().flex().flex_col().gap_3()
             .child(filters)
-            .children(state.error.iter().map(|error| info_banner(error.clone(), Tone::Red)))
-            .child(div().id("download-rows").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2()
+            .children(state.error.iter().map(|error| Alert::error("downloads-error", error.clone()).w_full()))
+            .child(div().id("download-rows").flex_1().min_h_0().overflow_y_scrollbar().flex().flex_col().gap_2()
                 .when(rows.is_empty() && state.error.is_none(), |list| list.child(empty))
                 .children(rows.into_iter().enumerate().map(|(index, row)| div().id(("download-row", index)).child(row))))
             .into_any_element()
@@ -268,19 +303,22 @@ impl AppView {
     }
 }
 
-fn download_row(title: &str, source: &str, lang: Lang, status: usize, caption: String, percent: Option<f32>) -> Div {
-    let color = match status {
-        COMPLETED => theme::GREEN(),
-        FAILED => theme::RED(),
-        DOWNLOADING => theme::ACCENT(),
-        _ => theme::MUTED(),
-    };
+fn download_row(row_index: usize, title: &str, source: &str, lang: Lang, status: usize, caption: String, percent: Option<f32>) -> Div {
+    let status_tag = match status {
+        COMPLETED => Tag::success(),
+        FAILED => Tag::danger(),
+        DOWNLOADING => Tag::info(),
+        WAITING => Tag::warning(),
+        _ => Tag::secondary(),
+    }
+    .small()
+    .child(status_label(lang, status));
     div().flex().items_center().gap_3().p_3().rounded_md().border_1().border_color(rgb(theme::BORDER())).bg(rgb(theme::SURFACE_HI()))
         .child(div().flex_1().min_w_0().flex().flex_col().gap_1()
-            .child(styled_text(title.to_owned(), TextKind::Body, theme::TEXT(), true).id("download-title"))
-            .child(muted(source.to_owned()).id("download-source"))
-            .when_some(percent.filter(|_| status == DOWNLOADING), |row, pct| row.child(Progress::new("download-progress").w_full().max_w(px(340.)).h(px(4.)).value(pct))))
-        .child(div().w(px(190.)).flex_shrink_0().flex().flex_col()
-            .child(styled_text(status_label(lang, status), TextKind::Small, color, true).id("download-state"))
-            .when(!caption.is_empty(), |node| node.child(muted(caption).id("download-caption"))))
+            .child(styled_text(title.to_owned(), TextKind::Body, theme::TEXT(), true).id(("download-title", row_index)))
+            .child(muted(source.to_owned()).id(("download-source", row_index)))
+            .when_some(percent.filter(|_| status == DOWNLOADING), |row, pct| row.child(Progress::new(("download-progress", row_index)).w_full().max_w(px(340.)).h(px(4.)).value(pct))))
+        .child(div().w(px(190.)).flex_shrink_0().flex().flex_col().items_start().gap_1()
+            .child(div().id(("download-state", row_index)).child(status_tag))
+            .when(!caption.is_empty(), |node| node.child(muted(caption).id(("download-caption", row_index)))))
 }

@@ -12,8 +12,10 @@ impl AppView {
         // Warm the Home theme on every route: hero art on other pages
         // (achievements, saves) uses the same cached theme, and the render
         // path itself only reads memory. In-flight loads are deduplicated.
-        if let Some(game) = self.active_game() {
-            self.request_home_theme(&game, cx);
+        if !self.is_unloaded_preview() {
+            if let Some(game) = self.active_game() {
+                self.request_home_theme(&game, cx);
+            }
         }
         match self.route {
             Route::Home => self.page_home(window, cx),

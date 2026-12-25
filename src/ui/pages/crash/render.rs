@@ -1,4 +1,11 @@
 use super::prelude::*;
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::empty::{
+    Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use super::model::*;
 use super::helpers::*;
 
@@ -58,46 +65,85 @@ impl AppView {
             .gap_3()
             .child(div().flex_1().min_w_0().child(self.crash_tabs(cx)))
             .when_some(actions, |row, controls| row.child(controls));
+        let resolution = crate::ui::motion::resolution(
+            &self.settings.ui_motion,
+            self.prefs.reduced_motion || cx.reduce_motion(),
+        );
+        let centered_body = game.is_none()
+            || self.crash_page.scanning
+            || self.crash_page.error.is_some()
+            || self.crash_page.records.is_empty();
         let body = if game.is_none() {
             self.no_game_empty(cx)
         } else if self.crash_page.scanning {
             loading_state(pick(lang, "正在查找崩溃记录…", "Finding crash records…"))
                 .into_any_element()
         } else if let Some(error) = &self.crash_page.error {
-            error_state(
-                pick(lang, "无法读取崩溃记录", "Could not read crash records"),
-                error.clone(),
-                Some(action_button(
-                    "crash-retry",
-                    pick(lang, "重试", "Retry"),
-                    ButtonKind::Primary,
-                    cx.listener(|this, _, _, cx| this.refresh_crash(cx)),
-                )),
-            )
-            .into_any_element()
-        } else if self.crash_page.records.is_empty() {
-            empty_state(
-                "◌",
-                pick(lang, "没有崩溃记录", "No crash records"),
-                pick(
-                    lang,
-                    "游戏还没有写出崩溃包或日志。游戏崩溃后再次打开此页面即可看到记录。",
-                    "The game has not written a crash bundle or logs yet. Reopen this page after the game crashes.",
-                ),
-                None,
-            )
-            .into_any_element()
-        } else {
-            self.crash_body(cx)
-        };
-        self.page_shell(
             div()
                 .w_full()
                 .flex()
                 .flex_col()
+                .gap_2()
+                .child(
+                    Alert::error("crash-read-error", error.clone())
+                        .title(pick(lang, "无法读取崩溃记录", "Could not read crash records"))
+                        .w_full(),
+                )
+                .child(div().child(action_button(
+                    "crash-retry",
+                    pick(lang, "重试", "Retry"),
+                    ButtonKind::Primary,
+                    cx.listener(|this, _, _, cx| this.refresh_crash(cx)),
+                )))
+                .into_any_element()
+        } else if self.crash_page.records.is_empty() {
+            Empty::new()
+                .rounded_md()
+                .border_1()
+                .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                .bg(gpui::rgb(theme::SURFACE()))
+                .header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(Icon::new(IconName::FileText)),
+                        )
+                        .title(EmptyTitle::new().child(pick(
+                            lang,
+                            "没有崩溃记录",
+                            "No crash records",
+                        )))
+                        .description(EmptyDescription::new().child(pick(
+                            lang,
+                            "游戏还没有写出崩溃包或日志。游戏崩溃后再次打开此页面即可看到记录。",
+                            "The game has not written a crash bundle or logs yet. Reopen this page after the game crashes.",
+                        ))),
+                )
+                .into_any_element()
+        } else {
+            self.crash_body(cx)
+        };
+        let body = self
+            .diagnostics_view
+            .tab_swap
+            .render("diagnostics-swap", resolution, body);
+        self.page_shell(
+            div()
+                .w_full()
+                .when(centered_body, |this| {
+                    this.min_h(px(self.content_height.max(200.0)))
+                })
+                .flex()
+                .flex_col()
                 .gap_3()
                 .child(header)
-                .child(body)
+                .child(
+                    div()
+                        .w_full()
+                        .when(centered_body, |this| this.flex_1().min_h_0().flex().flex_col())
+                        .child(body),
+                )
                 .into_any_element(),
         )
     }
@@ -411,7 +457,6 @@ impl AppView {
             short_time(&record.modified)
         );
         let picker = crate::ui::shared::kit_button("crash-record-picker", crate::ui::shared::ButtonKind::Secondary)
-            .compact()
             .tab_stop(true)
             .icon(IconName::ChevronDown)
             .label(ellipsize(&picker_label, 48))
@@ -613,7 +658,18 @@ impl AppView {
                             .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .child(badge(verdict_label(report.verdict, lang), badge_tone))
+                            .child(
+                                match badge_tone {
+                                    BadgeTone::Green => Tag::success(),
+                                    BadgeTone::Gold => Tag::warning(),
+                                    BadgeTone::Red => Tag::danger(),
+                                    BadgeTone::Blue => Tag::info(),
+                                    BadgeTone::Accent => Tag::primary(),
+                                    BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                                }
+                                .small()
+                                .child(verdict_label(report.verdict, lang)),
+                            )
                             .child(styled_text(
                                 verdict.headline.clone(),
                                 TextKind::H3,
@@ -765,10 +821,11 @@ impl AppView {
                     )
                 })
                 .when(verdict.next_done, |row| {
-                    row.child(div().flex_shrink_0().child(badge(
-                        pick(lang, "无自动操作", "No automatic action"),
-                        BadgeTone::Neutral,
-                    )))
+                    row.child(div().flex_shrink_0().child(
+                        Tag::secondary()
+                            .small()
+                            .child(pick(lang, "无自动操作", "No automatic action")),
+                    ))
                 }),
         );
         card.into_any_element()
@@ -863,8 +920,8 @@ impl AppView {
                         .id("crash-preview-error")
                         .w_full()
                         .max_h(px(160.0))
-                        .overflow_y_scroll()
                         .overflow_x_scroll()
+                        .overflow_y_scrollbar()
                         .child(mono_text(error.clone()).whitespace_nowrap()),
                 )
                 .into_any_element(),
@@ -879,8 +936,8 @@ impl AppView {
                 .w_full()
                 .min_w_0()
                 .max_h(px(240.0))
-                .overflow_y_scroll()
                 .overflow_x_scroll()
+                .overflow_y_scrollbar()
                 .p_3()
                 .rounded_md()
                 .bg(gpui::rgb(theme::BG()))

@@ -14,7 +14,6 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flate2::read::ZlibDecoder;
-use image::GenericImageView as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -742,44 +741,30 @@ fn prefers_light_backdrop(game_id: &str) -> bool {
     matches!(game_id, "victoria3" | "cities_skylines_2")
 }
 
-/// Whether the artwork behind the Home sidebar is bright enough for the
-/// milky frost and dark chrome ink.
-///
-/// The per-game list above is only a fallback: artwork changes with DLC,
-/// custom themes and mods, so the decision samples the actual left strip
-/// (the part under the sidebar). Decoding runs once per theme on the
-/// background executor and the answer is cached with the theme.
-fn artwork_prefers_light(path: &Path) -> Option<bool> {
-    let image = image::open(path).ok()?;
-    let (width, height) = image.dimensions();
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let strip_width = ((width as f32) * 0.22).round().max(1.0) as u32;
-    // The navigation occupies the upper part of the rail; the bottom often
-    // holds dark foreground subjects (trains, trees) that would flip an
-    // otherwise bright painting to dark glass.
-    let strip_height = ((height as f32) * 0.6).round().max(1.0) as u32;
-    let strip = image
-        .crop_imm(0, 0, strip_width.min(width), strip_height.min(height))
-        .resize_exact(16, 16, image::imageops::FilterType::Triangle)
-        .to_rgba8();
-    let mut total = 0.0_f32;
-    let mut count = 0.0_f32;
-    for pixel in strip.pixels() {
-        let [r, g, b, a] = pixel.0;
-        if a == 0 {
-            continue;
+/// Sample the upper-left strip of the decoded backdrop to choose readable ink.
+pub(crate) fn backdrop_prefers_light(image: &gpui_kit::gpui::RenderImage) -> Option<bool> {
+    let size = image.size(0);
+    let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+    let pixels = image.as_bytes(0)?;
+    let strip_width = (width * 22 / 100).max(1);
+    let strip_height = (height * 60 / 100).max(1);
+    let mut total = 0.0;
+    let mut count = 0;
+    for row in 0..16 {
+        let y = (2 * row + 1) * strip_height / 32;
+        for column in 0..16 {
+            let x = (2 * column + 1) * strip_width / 32;
+            let offset = (y * width + x) * 4;
+            let &[b, g, r, a] = pixels.get(offset..offset + 4)? else {
+                return None;
+            };
+            if a > 0 {
+                total += 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+                count += 1;
+            }
         }
-        total += 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
-        count += 1.0;
     }
-    if count == 0.0 {
-        return None;
-    }
-    // Perceptual midpoint: above this, dark ink reads better than white.
-    // Bright skies sit around 110–180, moody key art around 25–60.
-    Some(total / count > 90.0)
+    (count > 0).then(|| total / count as f32 > 90.0)
 }
 
 /// How long a failed or cancelled resolution waits before another attempt.
@@ -828,7 +813,7 @@ fn game_theme_identity(game: &GameInstallation) -> String {
     theme_identity_for(&game.version, &game.raw_version)
 }
 
-fn theme_key(game: &GameInstallation) -> String {
+pub(crate) fn theme_key(game: &GameInstallation) -> String {
     format!(
         "{}|{}|{}",
         game.id,
@@ -950,8 +935,8 @@ pub(crate) fn request_home_theme_load(game: &GameInstallation) -> Option<HomeThe
 }
 
 /// Blocking theme resolution. Only call this from a background executor.
-pub(crate) fn resolve_home_theme_blocking(game: &GameInstallation) -> HomeTheme {
-    resolve_home_theme(game)
+pub(crate) fn resolve_home_theme_blocking(game: &GameInstallation, preview: HomeTheme) -> HomeTheme {
+    resolve_home_theme(game, preview)
 }
 
 /// Store a finished resolution.
@@ -1002,49 +987,12 @@ fn local_theme_cache() -> &'static Mutex<HashMap<String, HomeTheme>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub(crate) fn local_default_theme(game: &GameInstallation) -> HomeTheme {
-    let key = theme_key(game);
-    if let Some(theme) = local_theme_cache().lock().ok().and_then(|cache| cache.get(&key).cloned()) {
-        return theme;
-    }
-    let mut background = None;
-    if let Some(theme_file) = find_theme_file(game) {
-        let dir = theme_file.parent().unwrap_or(&game.install_root).to_path_buf();
-        let raw = std::fs::read_to_string(&theme_file).unwrap_or_default();
-        if let Some(relative) = json_path_string(&raw, "background.backgroundImage") {
-            let candidate = resolve_theme_path(&dir, &relative);
-            if candidate.is_file() {
-                background = Some(candidate);
-            }
-        }
-    }
-    if background.is_none() {
-        background = fallback_background(game);
-    }
-    if background.is_none() {
-        background = steam_library_art(game, "_library_hero");
-    }
-    let theme = HomeTheme {
-        image_size: background.as_deref().and_then(image_dimensions),
-        background,
-        button_text: 0xF2F3F7FF,
-        button_text_hover: 0xFFFFFFFF,
-        accent: 0xE8B86BFF,
-        crop: crop_for(&game.id),
-        light_backdrop: prefers_light_backdrop(&game.id),
-        ..HomeTheme::default()
-    };
-    if let Ok(mut cache) = local_theme_cache().lock() {
-        cache.insert(key, theme.clone());
-    }
-    theme
-}
-
 #[cfg(test)]
 pub(crate) fn home_default_background(game: &GameInstallation) -> Option<PathBuf> {
-    local_default_theme(game).background
+    installation_theme(game).background
 }
-fn resolve_home_theme(game: &GameInstallation) -> HomeTheme {
+
+fn installation_theme(game: &GameInstallation) -> HomeTheme {
     let mut theme = HomeTheme {
         button_text: 0xF2F3F7FF,
         button_text_hover: 0xFFFFFFFF,
@@ -1125,23 +1073,27 @@ fn resolve_home_theme(game: &GameInstallation) -> HomeTheme {
     if theme.button_font.is_none() {
         theme.button_font = Some("Segoe UI".to_string());
     }
-    // Layer 1: official metadata cache art overrides the installation layer,
-    // so each game version gets its new backdrop. A user custom background
-    // still wins in the shell, and failed refreshes keep the old files.
-    apply_online_theme(game, &mut theme);
     theme.accent = accent_for(game, &theme);
-    theme.image_size = theme.background.as_deref().and_then(image_dimensions);
-    theme.light_backdrop = theme
-        .background
-        .as_deref()
-        .and_then(artwork_prefers_light)
-        .unwrap_or_else(|| prefers_light_backdrop(&game.id));
+    theme
+}
+
+fn resolve_home_theme(game: &GameInstallation, preview: HomeTheme) -> HomeTheme {
+    let mut theme = preview.clone();
+    apply_online_theme(game, &mut theme);
+    if theme.background != preview.background {
+        theme.image_size = theme.background.as_deref().and_then(image_dimensions);
+    }
     theme.button_art_size = theme.button_art.as_deref().and_then(image_dimensions);
-    if let Some((size, bounds)) = theme.logo.as_deref().and_then(logo_metrics) {
-        theme.logo_size = Some(size);
-        theme.logo_bounds = bounds;
+    if theme.logo != preview.logo {
+        measure_wordmark(&mut theme);
     }
     theme
+}
+
+fn measure_wordmark(theme: &mut HomeTheme) {
+    let metrics = theme.logo.as_deref().and_then(logo_metrics);
+    theme.logo_size = metrics.map(|(size, _)| size);
+    theme.logo_bounds = metrics.map(|(_, bounds)| bounds).unwrap_or_default();
 }
 
 /// Online theme layer (UI-SPEC 3.9, legacy `ThemeResolver`).
@@ -1285,24 +1237,43 @@ fn apply_online_asset(theme: &mut HomeTheme, key: &str, path: PathBuf, override_
     }
 }
 
-pub(crate) fn cached_home_background(game: &GameInstallation) -> Option<HomeTheme> {
-    let root = crate::paths::data_root();
-    let index = load_online_index(&root, &game.id);
-    background_preview(game, &root.join(THEME_CACHE_DIR), &index)
+/// Resolve the installation and disk-cache artwork without waiting on the network.
+pub(crate) fn prepared_home_theme(game: &GameInstallation) -> Option<HomeTheme> {
+    let key = theme_key(game);
+    cached_theme(&key).or_else(|| local_theme_cache().lock().ok()?.get(&key).cloned())
 }
 
-fn background_preview(
-    game: &GameInstallation,
-    dir: &Path,
-    index: &OnlineThemeIndex,
-) -> Option<HomeTheme> {
-    let file = &index.assets.get("background")?.file;
-    let path = dir.join(file);
-    let size = image::image_dimensions(&path).ok()?;
-    let mut preview = local_default_theme(game);
-    preview.background = Some(path);
-    preview.image_size = Some(size);
-    Some(preview)
+pub(crate) fn warm_local_home_theme(game: &GameInstallation) {
+    if prepared_home_theme(game).is_none() {
+        let theme = prepare_home_theme(game);
+        if let Ok(mut cache) = local_theme_cache().lock() {
+            cache.insert(theme_key(game), theme);
+        }
+    }
+}
+
+pub(crate) fn prepare_home_theme(game: &GameInstallation) -> HomeTheme {
+    let root = crate::paths::data_root();
+    let index = load_online_index(&root, &game.id);
+    prepare_home_theme_from_cache(game, &root.join(THEME_CACHE_DIR), &index)
+}
+
+fn prepare_home_theme_from_cache(game: &GameInstallation, dir: &Path, index: &OnlineThemeIndex) -> HomeTheme {
+    let mut theme = installation_theme(game);
+    let installed_background = theme.background.clone();
+    let installed_logo = theme.logo.clone();
+    apply_cached_online_assets(&mut theme, dir, index, should_override_install_art(index));
+    theme.image_size = theme.background.as_deref().and_then(image_dimensions);
+    if theme.image_size.is_none() && theme.background != installed_background {
+        theme.background = installed_background;
+        theme.image_size = theme.background.as_deref().and_then(image_dimensions);
+    }
+    measure_wordmark(&mut theme);
+    if theme.logo_size.is_none() && theme.logo != installed_logo {
+        theme.logo = installed_logo;
+        measure_wordmark(&mut theme);
+    }
+    theme
 }
 
 fn apply_cached_online_assets(
@@ -2219,15 +2190,24 @@ mod theme_online_tests {
         let new_load = request_home_theme_load(&stellaris).expect("new Stellaris request");
         let mut index = OnlineThemeIndex::default();
         let dir = &stellaris.install_root;
-        assert!(background_preview(&stellaris, dir, &index).is_none());
         index.assets.insert("background".into(), OnlineThemeAsset {
             file: "cached.png".into(),
             ..Default::default()
         });
         let cached_path = dir.join("cached.png");
-        assert!(background_preview(&stellaris, dir, &index).is_none());
+        index.assets.insert("logo".into(), OnlineThemeAsset {
+            file: "cached-logo.png".into(),
+            ..Default::default()
+        });
+        let logo_path = dir.join("cached-logo.png");
+        let preview = prepare_home_theme_from_cache(&stellaris, dir, &index);
+        assert_eq!(preview.background, Some(stellaris_path.clone()));
+        assert_ne!(preview.logo.as_deref(), Some(logo_path.as_path()));
         std::fs::write(&cached_path, png_image(8, 5)).unwrap();
-        let preview = background_preview(&stellaris, dir, &index).unwrap();
+        std::fs::write(&logo_path, png_image(8, 5)).unwrap();
+        let preview = prepare_home_theme_from_cache(&stellaris, dir, &index);
+        assert_eq!(preview.logo, Some(logo_path));
+        assert_eq!(preview.logo_size, Some((8, 5)));
         assert_eq!(preview.image_size, Some((8, 5)));
         assert!(!old_load.publish_preview(preview.clone()));
         assert!(new_load.publish_preview(preview));

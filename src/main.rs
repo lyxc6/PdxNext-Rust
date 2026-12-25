@@ -12,6 +12,8 @@ Usage:
   pdxnext-rust --demo         Legacy HOI4 demo workspace (regression fixture)
   pdxnext-rust --user-dir <path>
                               Legacy HOI4-only workspace for a real user directory
+  pdxnext-rust --preview-unloaded [--preview-state discovering|loading|empty] [--route <key>]
+                              Open the dedicated unloaded-state preview launcher
   pdxnext-rust --probe-paradox-sdk <host.exe> <game-id> --data-root <isolated-path>
                               Run the anonymous Paradox SDK diagnostic
 
@@ -35,10 +37,34 @@ fn main() {
     let mut demo = false;
     let mut data_root: Option<PathBuf> = None;
     let mut paradox_probe = None;
+    let mut preview_unloaded = false;
+    let mut preview_state = pdxnext_rust::ui::UnloadedPreviewState::Loading;
+    let mut preview_route = pdxnext_rust::contracts::Route::Home;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--demo" => demo = true,
+            "--preview-unloaded" => preview_unloaded = true,
+            "--preview-state" => match args.next() {
+                Some(value) => {
+                    preview_state = pdxnext_rust::ui::UnloadedPreviewState::parse(&value)
+                        .unwrap_or_else(|| {
+                            fail_cli(&format!(
+                                "invalid --preview-state value '{value}' (expected discovering, loading, or empty)"
+                            ))
+                        });
+                }
+                None => fail_cli("--preview-state requires a value"),
+            },
+            "--route" => match args.next() {
+                Some(value) => {
+                    preview_route = pdxnext_rust::ui::parse_preview_route(&value)
+                        .unwrap_or_else(|| {
+                            fail_cli(&format!("unknown --route value '{value}'"))
+                        });
+                }
+                None => fail_cli("--route requires a route key"),
+            },
             "--user-dir" => match args.next() {
                 Some(value) => user_dir = Some(PathBuf::from(value)),
                 None => {
@@ -79,8 +105,20 @@ fn main() {
     }
     if let Some(data_root) = data_root {
         std::env::set_var("PDXNEXT_DATA_ROOT", data_root);
+    } else if preview_unloaded && std::env::var_os("PDXNEXT_DATA_ROOT").is_none() {
+        let isolated = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("PdxNext-Rust")
+            .join("unloaded-preview");
+        std::env::set_var("PDXNEXT_DATA_ROOT", isolated);
     }
-    if demo || user_dir.is_some() {
+    if preview_unloaded {
+        pdxnext_rust::ui::run_unloaded_preview(pdxnext_rust::ui::UnloadedPreviewConfig {
+            state: preview_state,
+            initial_route: preview_route,
+        });
+    } else if demo || user_dir.is_some() {
         let (user_dir, mode) = match user_dir {
             Some(path) => (path, LaunchMode::UserDir),
             None => (demo_user_dir(), LaunchMode::Demo),

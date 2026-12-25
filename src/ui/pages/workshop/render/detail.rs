@@ -1,4 +1,5 @@
 use super::super::super::*;
+use super::super::context_menu::{steam_image_menu, steam_page_items, steam_translate_item, with_selection};
 use super::super::state::*;
 use super::browse::workshop_control_height;
 use super::media::{workshop_description_images, workshop_media_overlay};
@@ -6,8 +7,10 @@ use super::shared::*;
 use crate::ui::motion::{self, MotionResolution, MotionRun};
 use crate::ui::theme;
 use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -53,7 +56,7 @@ impl AppView {
             detail,
             previous_label,
             title_text.clone(),
-            browser_url,
+            browser_url.clone(),
             steam_client_url,
             cx,
         );
@@ -160,6 +163,7 @@ impl AppView {
             DetailTab::Updates => self.workshop_updates(detail, cx).into_any_element(),
         };
         let tab_body = swap.render("workshop-detail-swap", motion_resolution, tab_body);
+        let translate = steam_translate_item(detail, lang, cx);
 
         let content = div()
             .w_full()
@@ -174,13 +178,16 @@ impl AppView {
             .child(header)
             .when_some(alert_banner, |this, banner| this.child(banner))
             .child(detail_tabs)
+            .when(detail.translation_busy, |this| {
+                this.child(muted(pick(lang, "正在翻译…", "Translating…")))
+            })
             .child(
                 div()
                     .id("workshop-detail-content")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .track_scroll(&self.workshop_ui.detail_scroll)
+                    .overflow_y_scrollbar()
                     .child(
                         div()
                             .w_full()
@@ -188,7 +195,10 @@ impl AppView {
                             .py_4()
                             .pr_3()
                             .child(tab_body),
-                    ),
+                    )
+                    .context_menu(move |menu, window, cx| {
+                        steam_page_items(with_selection(menu, window, cx, lang), translate(), &browser_url, lang)
+                    }),
             )
             .when_some(media_overlay, |this, overlay| this.child(overlay))
             .when(self.workshop_ui.detail_closing, |this| {
@@ -223,6 +233,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.lang;
+        let menu_url = browser_url.clone();
+        let translate = steam_translate_item(detail, lang, cx);
         div()
             .flex()
             .items_center()
@@ -280,6 +292,16 @@ impl AppView {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.open_workshop_url(&steam_client_url, cx)
                             })),
+                    )
+                    .child(
+                        kit_button("workshop-detail-more", ButtonKind::Secondary)
+                            .tab_stop(true)
+                            .icon(IconName::Ellipsis)
+                            .accessibility_label(pick(lang, "更多操作", "More actions"))
+                            .tooltip(pick(lang, "更多操作", "More actions"))
+                            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                                steam_page_items(menu, translate(), &menu_url, lang)
+                            }),
                     ),
             )
             .into_any_element()
@@ -939,7 +961,18 @@ impl AppView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(stage_inner);
+            .child(
+                div()
+                    .id("workshop-showcase-image-menu")
+                    .child(stage_inner)
+                    .context_menu(steam_image_menu(
+                        detail,
+                        current_url.clone(),
+                        current_path.as_ref().map(|_| (MediaSource::Gallery, active_index)),
+                        lang,
+                        cx,
+                    )),
+            );
 
         if count > 1 || current_path.is_some() {
             card = card.child(
@@ -1005,6 +1038,7 @@ impl AppView {
                 .children(images.iter().enumerate().map(|(index, url)| {
                     let is_active = index == active_index;
                     let thumb_path = resolve_detail_image(self, detail, url);
+                    let expand = thumb_path.as_ref().map(|_| (MediaSource::Gallery, index));
                     let failed = detail.gallery_failures.contains_key(url);
                     div()
                         .id(("workshop-showcase-thumb", index))
@@ -1048,6 +1082,7 @@ impl AppView {
                                 .into_any_element(),
                             None => Skeleton::new().size_full().into_any_element(),
                         })
+                        .context_menu(steam_image_menu(detail, url.clone(), expand, lang, cx))
                 }));
             card = card.child(strip);
         }

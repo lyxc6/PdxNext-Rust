@@ -4901,7 +4901,10 @@ version = "0.1.2"
 dependencies = [
  "flate2",
  "gpui-kit",
+ "html5ever",
  "image",
+ "markdown",
+ "markup5ever_rcdom",
  "parking_lot",
  "rusqlite",
  "serde",

@@ -10,13 +10,13 @@ pub(super) use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPicker
 pub(super) use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 pub(super) use gpui_kit::component::label::Label;
 pub(super) use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
-pub(super) use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+pub(super) use gpui_kit::component::select::{SelectEvent, SelectState};
 pub(super) use gpui_kit::prelude::FluentBuilder as _;
 pub(super) use gpui_kit::*;
 
 pub(super) use crate::ui::pages::shared_page::{page_motion, segmented_choice};
 pub(super) use crate::ui::shared::{
-    action_button, kit_select, pick, styled_text, ButtonKind, Lang, SelectOption, TextKind, Tone,
+    action_button, kit_select_state, pick, styled_text, ButtonKind, Lang, SelectOption, TextKind, Tone,
 };
 pub(super) use crate::ui::shell::AppView;
 pub(super) use crate::ui::theme;

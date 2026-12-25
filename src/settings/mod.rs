@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod content_translation;
+mod keybindings;
 mod performance;
 mod preferences;
 mod translation;
 mod typography;
+pub(crate) use content_translation::translation_cache_memory_usage;
 pub use content_translation::{
     is_translatable, normalize_target_language, protect_placeholders, resolve_target_language,
     restore_placeholders, translate_bilingual, translate_bilingual_with, translate_content,
@@ -20,6 +22,10 @@ pub use content_translation::{
     TranslationBudget, TranslationCache, TranslationDisplay, TranslationLanguage,
     TranslationOutcome, TranslationPreferences, TranslationProvider, CACHE_KEY_PREFIX,
     MAX_REQUESTS_PER_CALL,
+};
+pub use keybindings::{
+    format_keybinding_label, keybinding_from_keystroke, keybinding_matches,
+    normalize_keybinding, KeybindingsSettings, ShortcutAction,
 };
 pub use performance::{
     current as current_performance, hot_entries, memory_bytes, publish as publish_performance,
@@ -180,6 +186,9 @@ pub struct AppSettings {
     /// Steam Workshop host mode: `short_lived` (default) or `persistent`.
     #[serde(default = "default_workshop_host_mode")]
     pub workshop_host_mode: String,
+    /// User-configurable global keyboard shortcuts.
+    #[serde(default)]
+    pub keybindings: KeybindingsSettings,
 }
 
 impl Default for AppSettings {
@@ -233,6 +242,7 @@ impl Default for AppSettings {
             ui_appearance: default_ui_appearance(),
             performance: PerformanceSettings::default(),
             workshop_host_mode: default_workshop_host_mode(),
+            keybindings: KeybindingsSettings::default(),
         }
     }
 }

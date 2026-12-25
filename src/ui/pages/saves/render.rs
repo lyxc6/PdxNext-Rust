@@ -1,14 +1,19 @@
 //! Saves page rendering built with GPUI Kit components.
 
+use crate::ui::shared::kit_select;
+use crate::ui::shared::kit_select_state;
+
 use std::time::Duration;
 
 use gpui_kit::base::Disableable as _;
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::empty::{
     Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use gpui_kit::component::input::Input;
-use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::table::{Table, TableBody, TableHeader};
 use gpui_kit::component::tooltip::Tooltip;
@@ -21,12 +26,11 @@ use crate::contracts::Route;
 use crate::saves::SaveScanState;
 use crate::ui::motion;
 use crate::ui::pages::shared_page::{segment_item, segmented_group};
-use crate::ui::shared::{search_suggest_state, SuggestItem};
 use crate::ui::shared::{
-    action_button, error_state, info_banner, loading_state, page_heading, pick, styled_text,
-    ButtonKind, ConfirmState, Lang, TextKind, Tone,
+    action_button, loading_state, page_heading, pick, search_suggest_state, styled_text, ButtonKind,
+    Lang, SuggestItem, TextKind,
 };
-use crate::ui::shell::{AppView, PendingConfirmAction};
+use crate::ui::shell::AppView;
 use crate::ui::theme;
 
 use super::analysis::*;
@@ -37,9 +41,9 @@ use super::table::*;
 use super::util::*;
 
 /// Render the saves page using GPUI Kit layout and components:
-/// - Top toolbar (`Input`, `ToggleGroup`, sort & refresh `Button`s)
+/// - Top toolbar with search, sections, sort, and page actions
 /// - Full-height split workspace (inventory `Table` card + inspector `DescriptionList` card)
-/// - Pinned bottom `StatusBar` with `Progress` quota meter and cleanup button
+/// - Pinned bottom status bar with quota meter
 pub(crate) fn render(
     app: &mut AppView,
     window: &mut Window,
@@ -157,6 +161,13 @@ pub(crate) fn render(
     let backup_count = app.saves_page.backups.iter().filter(|r| !r.in_trash).count();
     let trash_count = app.saves_page.backups.iter().filter(|r| r.in_trash).count();
     let chrome = SavesChrome::from_page(&app.saves_page, &query);
+    let directory = section_directory(
+        section,
+        &game,
+        &app.data_root,
+        app.saves_page.location.as_deref(),
+    );
+    let page_actions = page_menu(app, directory.clone(), !query.trim().is_empty(), cx);
     let columns = Columns::for_page(
         app.content_width,
         narrow,
@@ -220,7 +231,13 @@ pub(crate) fn render(
             EmptyListState::NoMatch => unreachable!("the collapsed state has no query"),
         };
         return app.page_shell(
-            Empty::new()
+            div()
+                .id("saves-empty-page")
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .context_menu(page_actions)
+                .child(Empty::new()
                 .flex_1()
                 .h_full()
                 .rounded_lg()
@@ -266,7 +283,7 @@ pub(crate) fn render(
                             )
                         })
                         .when_some(deferred_hint, |this, hint| {
-                            this.child(info_banner(hint, Tone::Gold))
+                            this.child(Alert::warning("saves-empty-deferred-hint", hint).w_full())
                         })
                         .child(
                             crate::ui::shared::kit_button("saves-all-empty-refresh", crate::ui::shared::ButtonKind::Primary)
@@ -275,7 +292,7 @@ pub(crate) fn render(
                                 .label(pick(lang, "重新扫描", "Scan again"))
                                 .on_click(cx.listener(|this, _, _, cx| this.refresh_saves(cx))),
                         ),
-                )
+                ))
                 .into_any_element(),
         );
     }
@@ -297,7 +314,7 @@ pub(crate) fn render(
             ));
         }
         let selected = Some(app.saves_page.playset_choice.clone().unwrap_or_default());
-        crate::ui::shared::kit_select(
+        kit_select(&kit_select_state(
             &app.selects,
             "saves-playset-select",
             items,
@@ -309,7 +326,7 @@ pub(crate) fn render(
                 this.saves_page.playset_choice_touched = true;
                 cx.notify();
             },
-        )
+        )).id("saves-playset-select")
         .w_full()
         .placeholder(auto_playset_label.clone())
         .accessibility_label(pick(
@@ -340,7 +357,7 @@ pub(crate) fn render(
             .iter()
             .position(|key| *key == app.saves_page.sort)
             .map(|index| index.to_string());
-        crate::ui::shared::kit_select(
+        kit_select(&kit_select_state(
             &app.selects,
             "saves-sort",
             items,
@@ -355,9 +372,8 @@ pub(crate) fn render(
                     }
                 }
             },
-        )
-        .min_w(px(140.0))
-        .menu_width(px(200.0))
+        )).id("saves-sort")
+        .w_full()
         .accessibility_label(pick(lang, "排序", "Sort"))
     };
 
@@ -393,6 +409,9 @@ pub(crate) fn render(
         cx,
         None,
     );
+    let search_width = if narrow { 200.0 } else { 260.0 };
+    // Reserve room for the tabs and the widest action group even when sorting is hidden.
+    let stack_actions = app.content_width < search_width + 550.0 * typography.scale().max(1.0);
     let toolbar = div()
         .w_full()
         .flex_none()
@@ -403,12 +422,13 @@ pub(crate) fn render(
         .gap_2()
         .child(
             div()
-                .w(px(if narrow { 200.0 } else { 260.0 }))
+                .w(px(search_width))
+                .max_w_full()
                 .child(
                     Input::new(&app.saves_page.input)
                         .list(&save_suggest)
                         .w_full()
-                        .h(px(32.0)),
+                        .min_h(px(typography.control_height())),
                 ),
         )
         .child(
@@ -439,16 +459,25 @@ pub(crate) fn render(
                     cx.notify();
                 })),
         )
-        .child(div().flex_1())
-        .when(chrome.show_sort(), |this| this.child(sort_button))
         .child(
-            crate::ui::shared::kit_button("saves-refresh", crate::ui::shared::ButtonKind::Secondary)
-                .tab_stop(true)
-                .icon(IconName::RefreshCw)
-                .label(pick(lang, "刷新", "Refresh"))
-                .disabled(loading || busy)
-                .loading(loading)
-                .on_click(cx.listener(|this, _, _, cx| this.refresh_saves(cx))),
+            div()
+                .ml_auto()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .when(stack_actions, |this| this.w_full().justify_end())
+                .when(chrome.show_sort(), |this| {
+                    this.child(div().w(px(200.0)).flex_none().child(sort_button))
+                })
+                .child(
+                    crate::ui::shared::kit_button("saves-page-more", ButtonKind::Secondary)
+                        .tab_stop(true)
+                        .h(px(32.0))
+                        .label(pick(lang, "更多", "More"))
+                        .accessibility_label(pick(lang, "存档页操作", "Save page actions"))
+                        .dropdown_menu_with_anchor(Anchor::TopRight, page_actions.clone()),
+                ),
         );
 
     // Exactly one message block is shown at a time.
@@ -467,71 +496,82 @@ pub(crate) fn render(
     };
     let message: Option<AnyElement> = match error.as_deref() {
         Some(detail) => Some(
-            error_state(
-                pick(lang, "存档操作未完成", "Save operation did not complete"),
-                detail.to_string(),
-                Some(action_button(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    Alert::error("saves-operation-error", detail.to_string())
+                        .title(pick(lang, "存档操作未完成", "Save operation did not complete"))
+                        .w_full(),
+                )
+                .child(div().child(action_button(
                     "saves-retry",
                     pick(lang, "重新扫描", "Scan again"),
                     ButtonKind::Secondary,
                     cx.listener(|this, _, _, cx| this.refresh_saves(cx)),
-                )),
-            )
-            .into_any_element(),
+                )))
+                .into_any_element(),
         ),
         None if busy => Some(
-            info_banner(
+            Alert::info(
+                "saves-busy-banner",
                 pending
                     .as_ref()
                     .map(|operation| operation.pending_label(lang))
                     .unwrap_or_else(|| {
                         pick(lang, "正在执行存档操作…", "Running save operation…").to_string()
                     }),
-                Tone::Blue,
             )
+            .w_full()
             .into_any_element(),
         ),
         None if metadata_loading => Some(
-            info_banner(
+            Alert::info(
+                "saves-metadata-loading",
                 pick(
                     lang,
                     "文件已显示，正在后台解析存档摘要…",
                     "Files are visible; save summaries are still being read…",
                 ),
-                Tone::Blue,
             )
+            .w_full()
             .into_any_element(),
         ),
         None if loading => Some(
-            info_banner(
+            Alert::info(
+                "saves-loading",
                 pick(lang, "正在扫描存档与备份…", "Scanning saves and backups…"),
-                Tone::Blue,
             )
+            .w_full()
             .into_any_element(),
         ),
         None if app.saves_page.auto_scan_gate.deferred() => {
-            Some(info_banner(deferred_hint, Tone::Gold).into_any_element())
+            Some(Alert::warning("saves-deferred-hint", deferred_hint).w_full().into_any_element())
         }
         None if usage.as_ref().is_some_and(|usage| usage.quota.exceeded) => Some(
-            info_banner(
+            Alert::error(
+                "saves-quota-exceeded",
                 pick(
                     lang,
                     "备份已超出 2 GiB 总配额，请先清理旧备份。",
                     "Backups exceed the 2 GiB quota. Clean old backups first.",
                 ),
-                Tone::Red,
             )
+            .w_full()
             .into_any_element(),
         ),
         None if !can_continue => Some(
-            info_banner(
+            Alert::warning(
+                "saves-no-continue",
                 pick(
                     lang,
                     "未发现继续目标：游戏写入 continue_game.json 后才会启用。",
                     "No resume target: the game writes continue_game.json after it saves.",
                 ),
-                Tone::Gold,
             )
+            .w_full()
             .into_any_element(),
         ),
         None => None,
@@ -600,7 +640,7 @@ pub(crate) fn render(
             .flex_1()
             .min_h_0()
             .w_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .p_4()
             .flex()
             .flex_col()
@@ -778,12 +818,10 @@ pub(crate) fn render(
     });
 
     // Left inventory card: pinned Table header + scrollable TableBody + pinned location strip.
-    let location = location_line(
-        section,
-        &game,
-        &app.data_root,
-        app.saves_page.location.as_deref(),
-        lang,
+    let location = format!(
+        "{} · {}",
+        pick(lang, "位置", "Location"),
+        directory.as_deref().map_or_else(|| "—".into(), |path| path.display().to_string()),
     );
     let location_full = location.clone();
     let list_card_body: AnyElement = if rows.is_empty() {
@@ -951,7 +989,7 @@ pub(crate) fn render(
                     .flex_1()
                     .min_h_0()
                     .track_scroll(&app.saves_page.list_scroll)
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .child(body_table),
             )
             .into_any_element()
@@ -1117,7 +1155,6 @@ pub(crate) fn render(
         .unwrap_or(0.0);
     let quota_percent = (quota_fraction * 100.0).clamp(0.0, 100.0);
     let over_quota = usage.as_ref().is_some_and(|usage| usage.quota.exceeded);
-    let cleanup_available = app.saves_page.cleanup_candidates > 0;
     let usage_text = usage.as_ref().map(|usage| {
         format!(
             "{} {} / {} · {} {} · {} {}",
@@ -1177,34 +1214,11 @@ pub(crate) fn render(
                         false,
                     ))
                 }),
-        )
-        .right(
-            crate::ui::shared::kit_button("saves-cleanup", crate::ui::shared::ButtonKind::Secondary)
-                .tab_stop(true)
-                .label(pick(lang, "清理旧备份", "Clean old backups"))
-                .disabled(busy || loading || !cleanup_available)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let lang = this.lang;
-                    this.open_confirm_action(
-                        ConfirmState {
-                            title: pick(lang, "清理旧备份？", "Clean old backups?").to_string(),
-                            body: pick(
-                                lang,
-                                "每个游戏只保留最近 10 份备份，回收站条目全部删除；孤立侧写和临时文件也会清理。此操作无法撤销。",
-                                "The newest 10 backups per game are kept, every Trash item is deleted, and orphaned sidecars and temporary files are removed. This cannot be undone.",
-                            )
-                            .to_string(),
-                            confirm_label: pick(lang, "清理", "Clean up").to_string(),
-                            success_toast: String::new(),
-                        },
-                        PendingConfirmAction::Save(Operation::Cleanup),
-                        cx,
-                    );
-                })),
         );
 
     app.page_shell(
         div()
+            .id("saves-page-content")
             .w_full()
             .flex_1()
             .min_h_0()
@@ -1215,6 +1229,7 @@ pub(crate) fn render(
             .when_some(message, |this, message| this.child(message))
             .child(workspace)
             .child(status_bar)
+            .context_menu(page_actions)
             .into_any_element(),
     )
 }

@@ -7,7 +7,6 @@ pub(super) use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 pub(super) use gpui_kit::component::label::Label;
 pub(super) use gpui_kit::component::list::ListItem;
 pub(super) use gpui_kit::component::tooltip::Tooltip;
-pub(super) use gpui_kit::component::IconName;
 pub(super) use gpui_kit::prelude::FluentBuilder as _;
 pub(super) use crate::ui::pages::shared_page::{ellipsize, format_size};
 pub(super) use crate::ui::theme;
@@ -23,7 +22,7 @@ pub(super) use crate::store::Store;
 
 pub(super) use crate::ui::motion;
 pub(super) use crate::ui::shared::{
-    action_button, badge, card, empty_state, error_state, loading_state,
+    action_button, card, loading_state,
     mono_muted, mono_text, muted, pick, styled_text, tiny, BadgeTone,
     ButtonKind, Lang, TextKind, Tone,
 };

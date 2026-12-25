@@ -1,3 +1,4 @@
+use crate::ui::shared::kit_select;
 use super::prelude::*;
 use super::model::*;
 use super::helpers::*;
@@ -127,7 +128,7 @@ impl AppView {
                 pick(lang, "等宽字体", "Monospace font"),
             ),
         };
-        Select::new(state)
+        kit_select(state)
             .w_full()
             .min_w_0()
             .placeholder(label)

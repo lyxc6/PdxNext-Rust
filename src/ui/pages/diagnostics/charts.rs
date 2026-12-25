@@ -1,3 +1,6 @@
+use gpui_kit::component::Sizable as _;
+use crate::ui::shared::kit_select;
+use crate::ui::shared::kit_select_state;
 use super::prelude::*;
 use super::helpers::*;
 use super::model::*;
@@ -172,10 +175,11 @@ impl AppView {
                                     .min_w(px(0.0)),
                             )
                             .when(paused, |header| {
-                                header.child(badge(
-                                    pick(lang, "已暂停 · 曲线保留", "Paused · history kept"),
-                                    BadgeTone::Gold,
-                                ))
+                                header.child(
+                                    gpui_kit::component::tag::Tag::warning()
+                                        .small()
+                                        .child(pick(lang, "已暂停 · 曲线保留", "Paused · history kept")),
+                                )
                             })
                             .child(
                                 styled_text(
@@ -249,7 +253,7 @@ impl AppView {
                 .iter()
                 .position(|value| *value == target)
                 .map(|index| index.to_string());
-            crate::ui::shared::kit_select(
+            kit_select(&kit_select_state(
                 &self.selects,
                 "diagnostics-monitor-target",
                 items,
@@ -263,8 +267,7 @@ impl AppView {
                         }
                     }
                 },
-            )
-            .xsmall()
+            )).id("diagnostics-monitor-target")
             .min_w(px(compact_toolbar_min_width()))
             .accessibility_label(pick(lang, "监控对象", "Monitor target"))
             .into_any_element()
@@ -291,7 +294,7 @@ impl AppView {
                 .iter()
                 .position(|value| *value == window)
                 .map(|index| index.to_string());
-            crate::ui::shared::kit_select(
+            kit_select(&kit_select_state(
                 &self.selects,
                 "diagnostics-monitor-window",
                 items,
@@ -305,8 +308,7 @@ impl AppView {
                         }
                     }
                 },
-            )
-            .xsmall()
+            )).id("diagnostics-monitor-window")
             .min_w(px(compact_toolbar_min_width()))
             .accessibility_label(pick(lang, "时间窗口", "Monitor window"))
             .into_any_element()
@@ -344,7 +346,7 @@ impl AppView {
                 .iter()
                 .position(|value| *value == interval)
                 .map(|index| index.to_string());
-            crate::ui::shared::kit_select(
+            kit_select(&kit_select_state(
                 &self.selects,
                 "diagnostics-perf-interval",
                 items,
@@ -357,8 +359,7 @@ impl AppView {
                         cx.notify();
                     }
                 },
-            )
-            .xsmall()
+            )).id("diagnostics-perf-interval")
             .min_w(px(compact_toolbar_min_width()))
             .accessibility_label(pick(lang, "采样间隔", "Sampling interval"))
             .into_any_element()
@@ -807,7 +808,7 @@ fn tile_reading(
         }
         (MonitorMetric::Memory, _) => {
             let (number, unit) = memory_parts(value as u64);
-            (number, unit, pick(lang, "工作集", "working set").to_string())
+            (number, unit, pick(lang, "专用工作集", "private working set").to_string())
         }
         (MonitorMetric::Disk, _) => {
             let (number, unit) = rate_parts(value);

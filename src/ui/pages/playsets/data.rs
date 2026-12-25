@@ -237,6 +237,7 @@ mod playset_button_style_tests {
         let chrome = include_str!("chrome.rs");
         let render = include_str!("render.rs");
         for needle in [
+            "kit_select_state(",
             "kit_select(",
             "\"playsets-selector\"",
             "playsets-add-mods",

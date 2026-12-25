@@ -10,6 +10,7 @@ mod prelude;
 mod performance_controls;
 mod render;
 mod sections;
+mod shortcuts;
 mod theme_actions;
 mod theme_model;
 #[cfg(test)]

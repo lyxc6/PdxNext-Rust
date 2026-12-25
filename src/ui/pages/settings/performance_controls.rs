@@ -225,6 +225,7 @@ impl AppView {
 
     /// Hook point for another open page to react to a profile change.
     pub(crate) fn after_performance_change(&mut self, cx: &mut Context<Self>) {
+        self.workshop_ui.resize_page_cache(&self.settings.performance);
         self.apply_save_performance(cx);
     }
 

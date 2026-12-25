@@ -12,23 +12,24 @@ const MAX_BATCHES: usize = 4;
 
 /// Translate public workshop text on demand using the configured target language.
 pub fn translate_workshop_text(cache_root: &Path, text: &str) -> AppResult<String> {
-    translate_workshop_text_while(cache_root, text, || true)
+    let settings = settings_for_cache_root(cache_root);
+    translate_workshop_text_while(cache_root, text, &settings, || true)
 }
 
 pub(crate) fn translate_workshop_text_while(
     cache_root: &Path,
     text: &str,
+    settings: &crate::settings::AppSettings,
     is_current: impl Fn() -> bool,
 ) -> AppResult<String> {
     let cancelled = || AppError::new(ErrorKind::Conflict, "Workshop detail has changed");
     if !is_current() {
         return Err(cancelled());
     }
-    let settings = settings_for_cache_root(cache_root);
     let translator = match settings.translation_engine.as_str() {
         "off" => return Err(AppError::unsupported("Translation is disabled")),
         "auto" | "google_free" => None,
-        "openai" => Some(crate::settings::OpenAiTranslator::from_settings(&settings)?),
+        "openai" => Some(crate::settings::OpenAiTranslator::from_settings(settings)?),
         _ => {
             return Err(AppError::unsupported(
                 "The selected translation provider is unavailable in Workshop",
@@ -38,11 +39,8 @@ pub(crate) fn translate_workshop_text_while(
     if text.trim().is_empty() {
         return Ok(text.to_owned());
     }
-    let language = crate::settings::resolve_target_language(
-        &settings.translation_target_language,
-        &settings.language,
-    )
-    .endpoint_code();
+    let target = crate::settings::TranslationPreferences::from_settings(settings).target;
+    let language = target.endpoint_code();
     // Same-language text is already the result. Only skip on an unambiguous
     // signal: a pure Han body for a Chinese target, or text with positive
     // English word evidence for English. Mixed Steam descriptions and other
@@ -83,15 +81,7 @@ pub(crate) fn translate_workshop_text_while(
         }
         let (lead, body, trail) = split_affixes(part);
         let translated_part = match translator.as_ref() {
-            Some(translator) => translator.translate(
-                body,
-                if language == "zh-CN" {
-                    "Simplified Chinese"
-                } else {
-                    "English"
-                },
-                proxy.as_deref(),
-            )?,
+            Some(translator) => translator.translate(body, target.prompt_name(), proxy.as_deref())?,
             None => translate_part(body, language, proxy.as_deref())?,
         };
         translated.push_str(lead);
@@ -321,7 +311,8 @@ mod tests {
 
     #[test]
     fn obsolete_detail_exits_before_using_translation_settings_or_network() {
-        let error = translate_workshop_text_while(Path::new(""), "description", || false)
+        let settings = crate::settings::AppSettings::default();
+        let error = translate_workshop_text_while(Path::new(""), "description", &settings, || false)
             .expect_err("stale detail");
         assert_eq!(error.kind, ErrorKind::Conflict);
     }

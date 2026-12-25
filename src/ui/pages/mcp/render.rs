@@ -1,5 +1,6 @@
 //! MCP page entry and shared form primitives.
 
+use crate::ui::shared::kit_select;
 use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use super::prelude::*;
 use super::state::*;
@@ -222,11 +223,11 @@ pub(super) fn select_menu(
         .iter()
         .position(|(_, checked)| *checked)
         .map(|index| index.to_string());
-    kit_select(registry, id, items, selected, window, cx, move |value, this, window, cx| {
+    kit_select(&kit_select_state(registry, id, items, selected, window, cx, move |value, this, window, cx| {
         if let Ok(index) = value.parse::<usize>() {
             on_pick(index, this, window, cx);
         }
-    })
+    })).id(id)
     .accessibility_label(label)
     .min_w(px(200.0))
     .max_w(px(280.0))

@@ -5,6 +5,8 @@ use crate::paradox_mods::{
     service::client,
 };
 use crate::ui::shared::{kit_button, ButtonKind};
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::WindowExt as _;
 use std::path::PathBuf;
 
@@ -153,7 +155,7 @@ impl Render for Review {
             )));
         }
         if let Some(error) = &self.error {
-            return body.child(info_banner(error.clone(), Tone::Red)).child(
+            return body.child(Alert::error("accounts-legal-error", error.clone()).w_full()).child(
                 kit_button("legal-refresh", ButtonKind::Secondary)
                     .label(pick(lang, "重新查询", "Refresh"))
                     .on_click(cx.listener(|this, _, _, cx| this.load(None, cx))),
@@ -161,7 +163,7 @@ impl Render for Review {
         }
         let next = self.documents.first();
         if let Some(message) = review_notice(lang, self.confirming, next.is_some()) {
-            body = body.child(info_banner(message, Tone::Green));
+            body = body.child(Alert::success("accounts-legal-notice", message).w_full());
         }
         let Some(doc) = next else {
             return body;
@@ -190,7 +192,7 @@ impl Render for Review {
             .id(SharedString::from(doc.key.clone()))
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll();
+            .overflow_y_scrollbar();
         for paragraph in doc.text.split("\n\n") {
             text = text.child(div().mb_3().child(paragraph.to_owned()));
         }

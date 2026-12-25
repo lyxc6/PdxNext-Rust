@@ -41,7 +41,7 @@ pub(crate) struct DiagnosticsView {
     pub(super) process_gpu_gap: Option<crate::diagnostics::system::MetricGap>,
     pub(super) monitor_pid: Option<u32>,
     /// Drives the shared enter transition of the monitor grid.
-    pub(super) tab_swap: crate::ui::shared::TabSwap,
+    pub(crate) tab_swap: crate::ui::shared::TabSwap,
     pub(super) sample: Option<ProcessSample>,
     pub(super) cpu_percent: Option<f64>,
     pub(super) disk_rates: Option<(f64, f64)>,
@@ -186,7 +186,7 @@ impl DiagnosticsView {
         self.monitor.push(MonitorPoint {
             system,
             process_cpu: cpu,
-            process_memory: sample.and_then(|sample| sample.working_set),
+            process_memory: sample.and_then(|sample| sample.private_working_set),
             process_disk_bps: disk.map(|(read, write)| read + write),
             process_gpu,
         });

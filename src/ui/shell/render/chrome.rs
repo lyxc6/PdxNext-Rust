@@ -161,7 +161,7 @@ impl AppView {
 
     /// Manual collapse/expand from the hamburger or title-row button. The choice persists
     /// and overrides the context default (Home 56 DIP, management 192 DIP).
-    pub(super) fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
         if self.sidebar_collapsed == collapsed {
             return;
         }

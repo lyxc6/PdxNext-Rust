@@ -2,6 +2,9 @@
 
 use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use crate::ui::pages::*;
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::Disableable as _;
@@ -56,7 +59,13 @@ pub(crate) fn render(
     };
     if needs_refresh {
         app.refresh_dlc_page(cx);
-        return div().child(loading_state(pick(lang, "读取 DLC…", "Loading DLC…"))).into_any_element();
+        return div()
+            .w_full()
+            .min_h(px(app.content_height.max(200.0)))
+            .flex()
+            .flex_col()
+            .child(loading_state(pick(lang, "读取 DLC…", "Loading DLC…")))
+            .into_any_element();
     }
     let query = app.dlc_page.search.read(cx).value().trim().to_lowercase();
     let motion_resolution = motion::resolution(
@@ -205,13 +214,20 @@ pub(crate) fn render(
         .min_h(px(app.content_height))
         .child(toolbar);
     if let Some(error) = &page.error {
-        content = content.child(info_banner(error.clone(), Tone::Red));
+        content = content.child(Alert::error("dlc-error", error.clone()).w_full());
     }
     if !page.can_write && visible.iter().any(|entry| entry.owned != Some(false) && entry.manageable) {
         content = content.child(muted(pick(lang, "游戏加载配置只读。", "The game load configuration is read-only.")));
     }
     if page.loading && page.entries.is_empty() {
-        content = content.child(loading_state(pick(lang, "读取 DLC…", "Loading DLC…")));
+        content = content.child(
+            div()
+                .w_full()
+                .min_h(px((app.content_height - 108.0).max(200.0)))
+                .flex()
+                .flex_col()
+                .child(loading_state(pick(lang, "读取 DLC…", "Loading DLC…"))),
+        );
     } else if visible.is_empty() && page.error.is_none() {
         let message = if !page.entries.is_empty() {
             pick(lang, "没有符合筛选条件的 DLC。", "No DLC match your filters.")
@@ -351,7 +367,7 @@ pub(crate) fn render(
         }
         if let Some((message, tone)) = page.patch_message.as_ref() {
             if *tone == Tone::Red {
-                panel = panel.child(info_banner(message.clone(), Tone::Red));
+                panel = panel.child(Alert::error("dlc-patch-error", message.clone()).w_full());
             } else {
                 panel = panel.child(muted(message.clone()));
             }
@@ -452,7 +468,18 @@ pub(crate) fn render(
                         cx.notify();
                     })),
             )
-            .child(badge(patch_state, state_tone));
+            .child(
+                match state_tone {
+                    BadgeTone::Green => Tag::success(),
+                    BadgeTone::Gold => Tag::warning(),
+                    BadgeTone::Red => Tag::danger(),
+                    BadgeTone::Blue => Tag::info(),
+                    BadgeTone::Accent => Tag::primary(),
+                    BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                }
+                .small()
+                .child(patch_state),
+            );
         let panel = if page.show_patch {
             header.child(panel)
         } else {

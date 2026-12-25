@@ -1,5 +1,7 @@
 //! MCP capability key list.
 
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::Sizable as _;
 use super::prelude::*;
 use super::state::*;
 use super::render::*;
@@ -107,13 +109,13 @@ pub(super) fn keys_group(
                                         .id("mcp-legacy-label"),
                                 )
                                 .child(
-                                    styled_text(
-                                        pick(lang, "旧版全局密钥", "Legacy global key"),
-                                        TextKind::Small,
-                                        theme::MUTED(),
-                                        false,
-                                    )
-                                    .id("mcp-legacy-badge"),
+                                    div()
+                                        .id("mcp-legacy-badge")
+                                        .child(
+                                            Tag::secondary()
+                                                .small()
+                                                .child(pick(lang, "旧版全局密钥", "Legacy global key")),
+                                        ),
                                 ),
                         )
                         .child(

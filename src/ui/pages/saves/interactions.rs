@@ -1,5 +1,6 @@
-//! Saves row actions, overflow menu and location line.
+//! Saves page and row menus, row actions, and location display.
 
+use std::path::{Path, PathBuf};
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -8,11 +9,109 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::ui::shell::{AppView};
-use crate::ui::shared::{pick, Lang};
+use crate::ui::pages::shared_page::open_external_target;
+use crate::ui::shared::{pick, ConfirmState, Lang, Tone};
+use crate::ui::shell::{AppView, PendingConfirmAction};
 
 use super::rows::*;
 use super::state::*;
+
+pub(super) fn page_menu(
+    app: &AppView,
+    directory: Option<PathBuf>,
+    has_query: bool,
+    cx: &Context<AppView>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + Clone + 'static {
+    let view = cx.weak_entity();
+    let lang = app.lang;
+    let blocked = app.saves_page.busy || app.saves_page.loading;
+    let can_clean = app.saves_page.cleanup_candidates > 0;
+    let shortcut = crate::settings::format_keybinding_label(&app.settings.keybindings.refresh);
+    let refresh = pick(lang, "刷新", "Refresh");
+    let refresh_label = if shortcut.is_empty() {
+        refresh.to_string()
+    } else {
+        format!("{refresh} ({shortcut})")
+    };
+    move |menu, _, _| {
+        let refresh_view = view.clone();
+        let clear_view = view.clone();
+        let cleanup_view = view.clone();
+        let mut menu = menu.item(
+            PopupMenuItem::new(refresh_label.clone())
+                .icon(IconName::RefreshCw)
+                .disabled(blocked)
+                .on_click(move |_, _, cx| {
+                    let _ = refresh_view.update(cx, |this, cx| this.refresh_current_page(cx));
+                }),
+        );
+        if has_query {
+            menu = menu.item(
+                PopupMenuItem::new(pick(lang, "清除搜索", "Clear search"))
+                    .icon(IconName::Search)
+                    .on_click(move |_, window, cx| {
+                        let _ = clear_view.update(cx, |this, cx| {
+                            this.saves_page.input.update(cx, |input, cx| {
+                                input.set_value("", window, cx);
+                            });
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        if let Some(directory) = &directory {
+            menu = menu
+                .separator()
+                .item(open_folder_item(directory.to_path_buf(), lang, view.clone()))
+                .item(copy_item(pick(lang, "复制目录路径", "Copy folder path"), directory.display().to_string()));
+        }
+        menu.separator().item(
+            PopupMenuItem::new(pick(lang, "清理旧备份", "Clean old backups"))
+                .icon(IconName::Delete)
+                .disabled(blocked || !can_clean)
+                .on_click(move |_, _, cx| {
+                    let _ = cleanup_view.update(cx, |this, cx| {
+                        if this.saves_page.busy || this.saves_page.loading || this.saves_page.cleanup_candidates == 0 {
+                            return;
+                        }
+                        this.open_confirm_action(
+                            ConfirmState {
+                                title: pick(lang, "清理旧备份？", "Clean old backups?").to_string(),
+                                body: pick(
+                                    lang,
+                                    "每个游戏只保留最近 10 份备份，回收站条目全部删除；孤立侧写和临时文件也会清理。此操作无法撤销。",
+                                    "The newest 10 backups per game are kept, every Trash item is deleted, and orphaned sidecars and temporary files are removed. This cannot be undone.",
+                                ).to_string(),
+                                confirm_label: pick(lang, "清理", "Clean up").to_string(),
+                                success_toast: String::new(),
+                            },
+                            PendingConfirmAction::Save(Operation::Cleanup),
+                            cx,
+                        );
+                    });
+                }),
+        )
+    }
+}
+
+fn copy_item(label: &'static str, value: String) -> PopupMenuItem {
+    PopupMenuItem::new(label)
+        .icon(IconName::Copy)
+        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(value.clone())))
+}
+
+fn open_folder_item(directory: PathBuf, lang: Lang, view: WeakEntity<AppView>) -> PopupMenuItem {
+    PopupMenuItem::new(pick(lang, "打开所在文件夹", "Open containing folder"))
+        .icon(IconName::FolderOpen)
+        .disabled(!directory.is_dir())
+        .on_click(move |_, _, cx| {
+            if !directory.is_dir() || open_external_target(&directory.to_string_lossy()).is_err() {
+                let _ = view.update(cx, |this, cx| {
+                    this.notify_toast(pick(lang, "无法打开目录", "Could not open folder"), Tone::Red, cx);
+                });
+            }
+        })
+}
 
 /// The inline actions for one row. The preview stays one click away; every
 /// write is grouped in one labelled overflow menu so the column never looks
@@ -68,8 +167,15 @@ pub(super) fn row_menu(
         .parent()
         .map(|parent| parent.display().to_string())
         .unwrap_or_default();
+    let file_path = match section {
+        Section::Local => &row.path,
+        Section::Backups | Section::Trash => row.backup_path.as_ref().unwrap_or(&row.path),
+    };
+    let container = file_path.parent().map(Path::to_path_buf);
+    let file_path = file_path.display().to_string();
     let damaged = row.damaged;
-    move |menu, _, _| {
+    move |menu, _, cx| {
+        let blocked = weak.read_with(cx, |this, _| this.saves_page.busy || this.saves_page.loading).unwrap_or(true);
         let preview_weak = weak.clone();
         let preview_id = id.clone();
         let preview_label = if selected {
@@ -77,7 +183,7 @@ pub(super) fn row_menu(
         } else {
             pick(lang, "查看详情与 Mod 差异", "View details and mod differences")
         };
-        let menu = menu
+        let mut menu = menu
             .item(
                 PopupMenuItem::new(preview_label)
                     .icon(if selected {
@@ -92,6 +198,13 @@ pub(super) fn row_menu(
                     }),
             )
             .separator();
+        if let Some(container) = &container {
+            menu = menu.item(open_folder_item(container.clone(), lang, weak.clone()));
+        }
+        let menu = menu
+            .item(copy_item(pick(lang, "复制存档名称", "Copy save name"), name.clone()))
+            .item(copy_item(pick(lang, "复制文件路径", "Copy file path"), file_path.clone()))
+            .separator();
         match section {
             Section::Local => {
                 let backup_weak = weak.clone();
@@ -103,6 +216,7 @@ pub(super) fn row_menu(
                 menu.item(
                     PopupMenuItem::new(pick(lang, "备份", "Back up"))
                         .icon(IconName::Copy)
+                        .disabled(blocked)
                         .on_click(move |_, _, app| {
                             let _ = backup_weak.update(app, |this, cx| {
                                 this.perform_save_operation(Operation::Backup(backup_id.clone()), cx)
@@ -113,6 +227,7 @@ pub(super) fn row_menu(
                 .item(
                     PopupMenuItem::new(pick(lang, "移入回收站", "Move to Trash"))
                         .icon(IconName::Inbox)
+                        .disabled(blocked)
                         .on_click(move |_, _, app| {
                             let _ = trash_weak.update(app, |this, cx| {
                                 this.confirm_trash_save(
@@ -134,7 +249,7 @@ pub(super) fn row_menu(
                 menu.item(
                     PopupMenuItem::new(pick(lang, "恢复为副本", "Restore as a copy"))
                         .icon(IconName::Undo2)
-                        .disabled(damaged)
+                        .disabled(blocked || damaged)
                         .on_click(move |_, _, app| {
                             let _ = restore_weak.update(app, |this, cx| {
                                 this.perform_save_operation(Operation::Restore(restore_id.clone()), cx)
@@ -145,6 +260,7 @@ pub(super) fn row_menu(
                 .item(
                     PopupMenuItem::new(pick(lang, "永久删除", "Delete permanently"))
                         .icon(IconName::Delete)
+                        .disabled(blocked)
                         .on_click(move |_, _, app| {
                             let _ = delete_weak.update(app, |this, cx| {
                                 this.confirm_delete_backup(delete_id.clone(), delete_name.clone(), cx)
@@ -186,39 +302,22 @@ pub(super) fn preview_button(
         }))
 }
 
-/// Where the current section's files live, shown under the table.
-pub(super) fn location_line(
+/// Where the current section's files live.
+pub(super) fn section_directory(
     section: Section,
     game: &crate::contracts::GameInstallation,
     data_root: &std::path::Path,
     save_location: Option<&std::path::Path>,
-    lang: Lang,
-) -> String {
-    let label = pick(lang, "位置", "Location");
+) -> Option<PathBuf> {
     match section {
-        Section::Local => {
-            let path = save_location
-                .map(|path| path.display().to_string())
-                .unwrap_or_default();
-            if path.is_empty() {
-                format!("{label} · —")
-            } else {
-                format!("{label} · {path}")
-            }
-        }
+        Section::Local => save_location.map(Path::to_path_buf),
         Section::Backups => {
             let game_id = crate::games::canonical_game_id(&game.id);
-            format!(
-                "{label} · {}",
-                crate::saves::backup_dir_for_game(data_root, &game_id).display()
-            )
+            Some(crate::saves::backup_dir_for_game(data_root, &game_id))
         }
         Section::Trash => {
             let game_id = crate::games::canonical_game_id(&game.id);
-            format!(
-                "{label} · {}",
-                crate::saves::trash_dir_for_game(data_root, &game_id).display()
-            )
+            Some(crate::saves::trash_dir_for_game(data_root, &game_id))
         }
     }
 }

@@ -1,4 +1,10 @@
 use super::*;
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::empty::{
+    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
+use gpui_kit::component::{Icon, IconName};
 use super::state::ensure_page_state;
 use super::controls::achievement_column_header;
 use super::detail::detail_panel;
@@ -381,20 +387,31 @@ pub(crate) fn render(
                 .flex_col()
                 .gap_3()
                 .child(header)
-                .child(empty_state(
-                    "☆",
-                    pick(
-                        lang,
-                        "此游戏不提供成就列表",
-                        "This game does not expose achievements",
-                    ),
-                    pick(
-                        lang,
-                        "该游戏没有可读取的 Steam 成就数据。切换到支持成就的游戏即可查看进度。",
-                        "No Steam achievement data can be read for this game. Switch to a game that has achievements.",
-                    ),
-                    None,
-                ))
+                .child(
+                    Empty::new()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                        .bg(gpui::rgb(theme::SURFACE()))
+                        .header(
+                            EmptyHeader::new()
+                                .media(
+                                    EmptyMedia::new()
+                                        .with_variant(EmptyMediaVariant::Icon)
+                                        .child(Icon::new(IconName::Star)),
+                                )
+                                .title(EmptyTitle::new().child(pick(
+                                    lang,
+                                    "此游戏不提供成就列表",
+                                    "This game does not expose achievements",
+                                )))
+                                .description(EmptyDescription::new().child(pick(
+                                    lang,
+                                    "该游戏没有可读取的 Steam 成就数据。切换到支持成就的游戏即可查看进度。",
+                                    "No Steam achievement data can be read for this game. Switch to a game that has achievements.",
+                                ))),
+                        ),
+                )
                 .into_any_element(),
         );
     }
@@ -409,18 +426,27 @@ pub(crate) fn render(
             .flex_col()
             .gap_3()
             .child(header)
-            .child(error_state(
-                pick(lang, "成就加载失败", "Could not load achievements"),
-                message,
-                Some(
-                    crate::ui::shared::kit_button("achievements-retry", crate::ui::shared::ButtonKind::Secondary)
-                        .tab_stop(true)
-                        .h(px(typography.control_height()))
-                        .label(pick(lang, "重试", "Retry"))
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh_achievements(cx)))
-                        .into_any_element(),
-                ),
-            ))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        Alert::error("achievements-load-error", message)
+                            .title(pick(lang, "成就加载失败", "Could not load achievements"))
+                            .w_full(),
+                    )
+                    .child(
+                        div().child(
+                            crate::ui::shared::kit_button("achievements-retry", crate::ui::shared::ButtonKind::Secondary)
+                                .tab_stop(true)
+                                .h(px(typography.control_height()))
+                                .label(pick(lang, "重试", "Retry"))
+                                .on_click(cx.listener(|this, _, _, cx| this.refresh_achievements(cx))),
+                        ),
+                    ),
+            )
             .into_any_element()
     } else if loading && state.is_none() {
         let header = achievement_header(app, window, cx, &header_data, metrics.height);
@@ -455,36 +481,68 @@ pub(crate) fn render(
                             )
                             .into_any_element()
                     });
-                empty_state(icon, title, body, retry).into_any_element()
+                let _ = icon;
+                Empty::new()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                    .bg(gpui::rgb(theme::SURFACE()))
+                    .header(
+                        EmptyHeader::new()
+                            .media(
+                                EmptyMedia::new()
+                                    .with_variant(EmptyMediaVariant::Icon)
+                                    .child(Icon::new(IconName::Info)),
+                            )
+                            .title(EmptyTitle::new().child(title))
+                            .description(EmptyDescription::new().child(body)),
+                    )
+                    .when_some(retry, |this, retry| {
+                        this.content(EmptyContent::new().child(retry))
+                    })
+                    .into_any_element()
             }
-            None => empty_state(
-                "⌕",
-                if query.trim().is_empty() {
-                    pick(lang, "此筛选下没有成就", "No achievements in this filter")
-                } else {
-                    pick(lang, "没有匹配的成就", "No matching achievements")
-                },
-                pick(
-                    lang,
-                    "调整搜索词或筛选条件后重试。",
-                    "Adjust the search text or the filter.",
-                ),
-                (!query.trim().is_empty()).then(|| {
-                    crate::ui::shared::kit_button("achievements-clear-search", crate::ui::shared::ButtonKind::Ghost)
-                        .tab_stop(true)
-                        .h(px(typography.control_height()))
-                        .label(pick(lang, "清除搜索", "Clear search"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.achievement_query.clear();
-                            this.achievement_input
-                                .update(cx, |state, cx| state.set_value("", window, cx));
-                            this.achievement_selected = None;
-                            cx.notify();
+            None => Empty::new()
+                .rounded_md()
+                .border_1()
+                .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                .bg(gpui::rgb(theme::SURFACE()))
+                .header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(Icon::new(IconName::Search)),
+                        )
+                        .title(EmptyTitle::new().child(if query.trim().is_empty() {
+                            pick(lang, "此筛选下没有成就", "No achievements in this filter")
+                        } else {
+                            pick(lang, "没有匹配的成就", "No matching achievements")
                         }))
-                        .into_any_element()
-                }),
-            )
-            .into_any_element(),
+                        .description(EmptyDescription::new().child(pick(
+                            lang,
+                            "调整搜索词或筛选条件后重试。",
+                            "Adjust the search text or the filter.",
+                        ))),
+                )
+                .when_some(
+                    (!query.trim().is_empty()).then(|| {
+                        crate::ui::shared::kit_button("achievements-clear-search", crate::ui::shared::ButtonKind::Ghost)
+                            .tab_stop(true)
+                            .h(px(typography.control_height()))
+                            .label(pick(lang, "清除搜索", "Clear search"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.achievement_query.clear();
+                                this.achievement_input
+                                    .update(cx, |state, cx| state.set_value("", window, cx));
+                                this.achievement_selected = None;
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    }),
+                    |this, action| this.content(EmptyContent::new().child(action)),
+                )
+                .into_any_element(),
         };
         div()
             .flex()
@@ -512,16 +570,31 @@ pub(crate) fn render(
                 .flex_col()
                 .gap_3()
                 .child(header)
-                .child(empty_state(
-                    "☆",
-                    pick(lang, "收藏墙还是空的", "The collection wall is empty"),
-                    pick(
-                        lang,
-                        "解锁成就后，图标会出现在这里。也可以切换到全部成就。",
-                        "Unlocked achievements appear here. You can also switch the wall to all achievements.",
-                    ),
-                    None,
-                ))
+                .child(
+                    Empty::new()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                        .bg(gpui::rgb(theme::SURFACE()))
+                        .header(
+                            EmptyHeader::new()
+                                .media(
+                                    EmptyMedia::new()
+                                        .with_variant(EmptyMediaVariant::Icon)
+                                        .child(Icon::new(IconName::Star)),
+                                )
+                                .title(EmptyTitle::new().child(pick(
+                                    lang,
+                                    "收藏墙还是空的",
+                                    "The collection wall is empty",
+                                )))
+                                .description(EmptyDescription::new().child(pick(
+                                    lang,
+                                    "解锁成就后，图标会出现在这里。也可以切换到全部成就。",
+                                    "Unlocked achievements appear here. You can also switch the wall to all achievements.",
+                                ))),
+                        ),
+                )
                 .into_any_element()
         } else {
             let selected_for_wall = selected_id.clone();
@@ -546,8 +619,8 @@ pub(crate) fn render(
                         .w_full()
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
                         .track_scroll(&wall_scroll)
+                        .overflow_y_scrollbar()
                         .child(
                             div()
                                 .w_full()
@@ -863,7 +936,7 @@ pub(crate) fn render(
             }))
             .when_some(status_line, |this, (note, is_issue)| {
                 if is_issue {
-                    this.child(info_banner(note, Tone::Gold))
+                    this.child(Alert::warning("achievements-status-warning", note).w_full())
                 } else {
                     // Warnings live in the source tooltip; only a real issue
                     // keeps a permanent line.

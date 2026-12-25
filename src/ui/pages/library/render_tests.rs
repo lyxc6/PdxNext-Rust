@@ -106,7 +106,7 @@ mod library_grid_metrics_tests {
         assert!(grid.contains(".when(self.narrow, |this| this.h(px(list_height)))"));
         assert!(grid.contains(".when(!self.narrow, |this| this.h_full())"));
         assert!(page.contains(".when(!self.narrow, |this| this.flex_1().min_h_0())"));
-        assert!(detail.contains(".h_full()") && detail.contains(".overflow_y_scroll()"));
+        assert!(detail.contains(".h_full()") && detail.contains(".overflow_y_scrollbar()"));
     }
 
     #[::core::prelude::v1::test]

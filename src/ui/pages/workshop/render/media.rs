@@ -1,4 +1,5 @@
 use super::super::super::*;
+use super::super::context_menu::{steam_image_menu, steam_link_menu};
 use super::super::state::*;
 use super::browse::workshop_control_height;
 use super::detail::clamped_media_index;
@@ -6,8 +7,8 @@ use super::shared::*;
 use crate::ui::pages::shared_page::ellipsize;
 use crate::ui::theme;
 use crate::workshop::online::{parse_workshop_file_id, DescriptionKind, RelatedItem};
-use gpui_kit::base::Disableable as _;
 use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -60,23 +61,6 @@ impl AppView {
                 pick(lang, "正在加载详情…", "Loading details…"),
                 self.prefs.reduced_motion,
             ));
-        }
-        if !detail.detail_loading {
-            let label = if detail.translation_busy {
-                pick(lang, "正在翻译…", "Translating…")
-            } else {
-                pick(lang, "翻译本页", "Translate this page")
-            };
-            column = column.child(
-                div().flex().child(
-                    crate::ui::shared::kit_button("workshop-translate-detail", crate::ui::shared::ButtonKind::Secondary)
-                        .tab_stop(true)
-                        .disabled(detail.translation_busy)
-                        .h(px(workshop_control_height()))
-                        .label(label)
-                        .on_click(cx.listener(|this, _, _, cx| this.translate_workshop_detail(cx))),
-                ),
-            );
         }
         if blocks.is_empty() && !fallback.is_empty() {
             column = column.child(render_translation_pair(
@@ -210,7 +194,20 @@ impl AppView {
                         .child(Skeleton::new().size_full())
                         .into_any_element(),
                 };
-                column = column.child(div().w_full().flex().child(image));
+                column = column.child(
+                    div().w_full().flex().child(
+                        div()
+                            .id(("workshop-inline-image-menu", index))
+                            .child(image)
+                            .context_menu(steam_image_menu(
+                                detail,
+                                image_url.to_owned(),
+                                detail.gallery.contains_key(image_url).then_some((MediaSource::Description, current_image_index)),
+                                lang,
+                                cx,
+                            )),
+                    ),
+                );
                 continue;
             }
             if block.kind == DescriptionKind::Divider {
@@ -272,7 +269,7 @@ impl AppView {
                         .child(external_button(
                             ("workshop-inline-link", index),
                             ellipsize(&block.text, 80),
-                            url,
+                            url.clone(),
                             cx,
                         ))
                         .into_any_element()
@@ -280,7 +277,13 @@ impl AppView {
                     styled_text(block.text.clone(), TextKind::Body, theme::TEXT(), false)
                         .into_any_element()
                 };
-                column = column.child(link_row);
+                column = column.child(
+                    div()
+                        .id(("workshop-inline-link-menu", index))
+                        .when(is_web_url(&url), |row| row.self_start())
+                        .child(link_row)
+                        .context_menu(steam_link_menu(detail, url, lang, cx)),
+                );
                 continue;
             }
             let mut body = match block.kind {
@@ -352,6 +355,8 @@ impl AppView {
                     let open_url = url.clone();
                     body = body.child(
                         div()
+                            .id(("workshop-inline-reference-menu", index))
+                            .self_start()
                             .mt_1()
                             .flex()
                             .flex_wrap()
@@ -374,15 +379,19 @@ impl AppView {
                                 pick(lang, "浏览器打开", "Open in browser"),
                                 open_url,
                                 cx,
-                            )),
+                            ))
+                            .context_menu(steam_link_menu(detail, url.clone(), lang, cx)),
                     );
                 } else {
-                    body = body.child(div().mt_1().flex().child(external_button(
-                        ("workshop-inline-link", index),
-                        url.clone(),
-                        url.clone(),
-                        cx,
-                    )));
+                    body = body.child(
+                        div()
+                            .id(("workshop-inline-reference-menu", index))
+                            .self_start()
+                            .mt_1()
+                            .flex()
+                            .child(external_button(("workshop-inline-link", index), url.clone(), url.clone(), cx))
+                            .context_menu(steam_link_menu(detail, url.clone(), lang, cx)),
+                    );
                 }
             }
             column = column.child(render_translation_node(
@@ -760,6 +769,7 @@ pub(super) fn workshop_media_overlay(
                 })
                 .child(
                     div()
+                        .id("workshop-media-image-menu")
                         .flex_1()
                         .h_full()
                         .min_w_0()
@@ -767,7 +777,8 @@ pub(super) fn workshop_media_overlay(
                         .rounded_md()
                         .overflow_hidden()
                         .bg(gpui::rgba(crate::ui::theme::SCRIM_STRONG()))
-                        .child(stage),
+                        .child(stage)
+                        .context_menu(steam_image_menu(detail, current_url, None, lang, cx)),
                 )
                 .when(count > 1, |row| {
                     row.child(

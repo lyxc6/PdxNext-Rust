@@ -67,9 +67,16 @@ fn ensure_native_double_click() {
 
 
 pub(crate) fn open_product_window(options: Option<LaunchOptions>) {
+    open_product_window_with_preview(options, None);
+}
+
+pub(crate) fn open_product_window_with_preview(
+    options: Option<LaunchOptions>,
+    unloaded_preview: Option<super::unloaded_preview::UnloadedPreviewConfig>,
+) {
     // Overlap local preview verification with GPUI and renderer initialization.
     let (send, preview) = std::sync::mpsc::sync_channel(1);
-    if options.is_none() {
+    if options.is_none() && unloaded_preview.is_none() {
         let root = data::app_data_root(&options);
         let _ = std::thread::Builder::new().name("home-preview".into()).spawn(move || {
             let _ = send.send(super::home_preview::read(&root));
@@ -106,7 +113,7 @@ pub(crate) fn open_product_window(options: Option<LaunchOptions>) {
             |window, cx| {
                 #[cfg(target_os = "windows")]
                 window.defer(cx, |window, _| window.activate_window());
-                cx.new(|cx| AppView::new(options.clone(), &preview, window, cx))
+                cx.new(|cx| AppView::new(options.clone(), unloaded_preview, &preview, window, cx))
             },
         )
         .expect("failed to open PdxNext window");

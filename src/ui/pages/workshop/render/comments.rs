@@ -1,10 +1,11 @@
 use super::super::super::*;
+use super::super::context_menu::{append_translate, copy_item, steam_translate_item, with_selection};
 use super::super::state::*;
 use super::shared::*;
 use super::browse::workshop_control_height;
 use crate::ui::theme;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::base::Disableable as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 
 impl AppView {
     pub(super) fn workshop_comments(&self, detail: &ItemDetail, cx: &mut Context<Self>) -> Div {
@@ -46,20 +47,6 @@ impl AppView {
         body.when_some(result.warning.as_ref(), |this, warning| {
             this.child(workshop_notice(warning, theme::MUTED()))
         })
-        .child(
-            div().flex().child(
-                crate::ui::shared::kit_button("workshop-translate-comments", crate::ui::shared::ButtonKind::Secondary)
-                    .tab_stop(true)
-                    .disabled(detail.translation_busy)
-                    .h(px(workshop_control_height()))
-                    .label(if detail.translation_busy {
-                        pick(lang, "正在翻译…", "Translating…")
-                    } else {
-                        pick(lang, "翻译本页", "Translate this page")
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.translate_workshop_detail(cx))),
-            ),
-        )
         .when(comments.items.is_empty(), |this| {
             this.child(styled_text(
                 pick(lang, "暂无评论", "No comments"),
@@ -78,8 +65,10 @@ impl AppView {
                 .as_deref()
                 .and_then(|url| detail.gallery.get(url).cloned());
             let status_label = persona_status_label(comment.author_status, lang);
+            let key = format!("comment:{}:{index}", comments.start);
+            let menu = segment_menu(detail, key.clone(), comment.text.clone(), SegmentKind::Comment, lang, cx);
             div()
-                .id(("workshop-comment", index))
+                .id(SharedString::from(format!("workshop-{key}")))
                 .pb_2()
                 .flex()
                 .flex_col()
@@ -140,11 +129,12 @@ impl AppView {
                 )
                 .child(render_translated_body(
                     detail,
-                    format!("comment:{}:{index}", comments.start),
+                    key,
                     comment.text.clone(),
                     lang,
                     cx,
                 ))
+                .context_menu(menu)
         }))
         .when(comments.total > u64::from(COMMENTS_PAGE_SIZE), |this| {
             this.child(
@@ -172,20 +162,6 @@ impl AppView {
             .flex()
             .flex_col()
             .gap_3()
-            .when(!detail.changelog_loading, |this| {
-                this.child(div().flex().child(
-                    crate::ui::shared::kit_button("workshop-translate-updates", crate::ui::shared::ButtonKind::Secondary)
-                        .tab_stop(true)
-                        .disabled(detail.translation_busy)
-                        .h(px(workshop_control_height()))
-                        .label(if detail.translation_busy {
-                            pick(lang, "正在翻译…", "Translating…")
-                        } else {
-                            pick(lang, "翻译本页", "Translate this page")
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.translate_workshop_detail(cx))),
-                ))
-            })
             .when(detail.changelog_loading, |this| {
                 this.child(workshop_loading(
                     pick(lang, "正在加载更新日志…", "Loading changelog…"),
@@ -222,8 +198,10 @@ impl AppView {
                     ))
                 })
                 .children(result.value.iter().enumerate().map(|(index, change)| {
+                    let key = format!("change:{}:{index}", detail.changelog_result_page);
+                    let menu = segment_menu(detail, key.clone(), change.text.clone(), SegmentKind::Changelog, lang, cx);
                     div()
-                        .id(("workshop-change", index))
+                        .id(SharedString::from(format!("workshop-{key}")))
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -241,11 +219,12 @@ impl AppView {
                         )
                         .child(render_translated_body(
                             detail,
-                            format!("change:{}:{index}", detail.changelog_page),
+                            key,
                             change.text.clone(),
                             lang,
                             cx,
                         ))
+                        .context_menu(menu)
                 }))
                 .when(detail.changelog_page > 1 || !result.value.is_empty(), |this| {
                     let page = detail.changelog_page;
@@ -267,6 +246,63 @@ impl AppView {
                     )
                 })
             })
+    }
+}
+
+enum SegmentKind {
+    Comment,
+    Changelog,
+}
+
+fn segment_menu(
+    detail: &ItemDetail,
+    key: String,
+    text: String,
+    kind: SegmentKind,
+    lang: Lang,
+    cx: &Context<AppView>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    let (translate_label, copy_label, log_url) = match kind {
+        SegmentKind::Comment => (
+            pick(lang, "翻译这条评论", "Translate this comment"),
+            pick(lang, "复制评论文本", "Copy comment text"),
+            None,
+        ),
+        SegmentKind::Changelog => (
+            pick(lang, "翻译这条日志", "Translate this entry"),
+            pick(lang, "复制日志文本", "Copy changelog text"),
+            detail.item.id.parse::<u64>().ok().filter(|id| *id != 0).map(|id| {
+                format!("https://steamcommunity.com/sharedfiles/filedetails/changelog/{id}?p={}", detail.changelog_result_page)
+            }),
+        ),
+    };
+    let segment_busy = detail.translating_segments.contains(&key);
+    let busy = detail.translation_busy || segment_busy;
+    let translate_page = steam_translate_item(detail, lang, cx);
+    let view = cx.entity().downgrade();
+    move |menu, window, cx| {
+        let mut menu = with_selection(menu, window, cx, lang);
+        if !text.trim().is_empty() {
+            let view = view.clone();
+            let source = text.clone();
+            let key = key.clone();
+            let label = if segment_busy {
+                pick(lang, "正在翻译…", "Translating…")
+            } else {
+                translate_label
+            };
+            menu = menu
+                .item(PopupMenuItem::new(label).disabled(busy).on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.translate_workshop_segment(key.clone(), source.clone(), cx);
+                    });
+                }))
+                .item(copy_item(copy_label, text.clone()));
+        }
+        if let Some(url) = &log_url {
+            menu = menu.link(pick(lang, "在 Steam 网页查看更新日志", "Open changelog on Steam"), url.clone());
+        }
+        append_translate(menu, translate_page())
     }
 }
 

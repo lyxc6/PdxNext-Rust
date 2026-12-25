@@ -1,5 +1,6 @@
 //! Game library page: grid helpers, activation and rendering.
 
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -167,13 +168,33 @@ impl AppView {
             );
             return;
         }
-        let previous = self.active_game_id.clone();
-        if previous.as_deref() != Some(target.id.as_str()) {
-            self.set_active_game(target.id.clone(), cx);
+        if self.active_game_id.as_deref() == Some(target.id.as_str()) {
+            self.goto(Route::Home, window, cx);
+            return;
         }
+        self.library_selected_id = Some(target.id.clone());
+        self.library_home_pending = Some(target.id);
+        cx.notify();
+    }
+
+    pub(crate) fn finish_library_home_switch(
+        &mut self,
+        target_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.route != Route::Library
+            || self.library_home_pending.as_deref() != Some(target_id)
+            || self.library_selected_id.as_deref() != Some(target_id)
+        {
+            return;
+        }
+        self.library_home_pending = None;
+        let previous = self.active_game_id.clone();
+        self.set_active_game(target_id.to_owned(), cx);
         if self
             .active_game()
-            .map(|game| game.id != target.id)
+            .map(|game| game.id != target_id)
             .unwrap_or(true)
         {
             if let Some(previous) = previous {
@@ -247,16 +268,24 @@ impl AppView {
                         .flex()
                         .flex_col()
                         .gap_4()
-                        .child(error_state(
-                            pick(lang, "无法扫描游戏库", "Could not scan game library"),
-                            error.clone(),
-                            Some(action_button(
-                                "library-retry",
-                                pick(lang, "重新扫描", "Scan again"),
-                                ButtonKind::Secondary,
-                                cx.listener(|this, _, _, cx| this.reload(cx)),
-                            )),
-                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    Alert::error("library-scan-error", error.clone())
+                                        .title(pick(lang, "无法扫描游戏库", "Could not scan game library"))
+                                        .w_full(),
+                                )
+                                .child(div().child(action_button(
+                                    "library-retry",
+                                    pick(lang, "重新扫描", "Scan again"),
+                                    ButtonKind::Secondary,
+                                    cx.listener(|this, _, _, cx| this.reload(cx)),
+                                ))),
+                        )
                         .into_any_element(),
                 );
             }
@@ -447,28 +476,34 @@ impl AppView {
         let mut content = div().flex().flex_col().gap_4().child(header).when(!self.narrow, |this| this.flex_1().min_h_0());
         match &self.load_state {
             LoadState::Loading => {
-                content = content.child(info_banner(
-                    pick(
-                        lang,
-                        "正在刷新已安装游戏与 Steam 库…",
-                        "Refreshing installed games and Steam libraries…",
-                    ),
-                    Tone::Blue,
-                ));
-            }
-            LoadState::Error(error) => {
-                content = content.child(info_banner(
-                    format!(
-                        "{}：{}",
+                content = content.child(
+                    Alert::info(
+                        "library-loading",
                         pick(
                             lang,
-                            "刷新失败，当前显示上次结果",
-                            "Refresh failed; showing the previous scan"
+                            "正在刷新已安装游戏与 Steam 库…",
+                            "Refreshing installed games and Steam libraries…",
                         ),
-                        error
-                    ),
-                    Tone::Red,
-                ));
+                    )
+                    .w_full(),
+                );
+            }
+            LoadState::Error(error) => {
+                content = content.child(
+                    Alert::error(
+                        "library-load-error",
+                        format!(
+                            "{}：{}",
+                            pick(
+                                lang,
+                                "刷新失败，当前显示上次结果",
+                                "Refresh failed; showing the previous scan"
+                            ),
+                            error
+                        ),
+                    )
+                    .w_full(),
+                );
             }
             LoadState::Ready => {}
         }

@@ -20,7 +20,7 @@ pub use images::{
     load_workshop_description_image, load_workshop_image, workshop_image_cache_stats,
 };
 pub use persistence::{load_workshop_preferences, save_workshop_preferences, WorkshopPreferences};
-pub(crate) use images::load_remote_image;
+pub(crate) use images::{load_remote_cover, load_remote_image};
 pub(crate) use cache::{atomic_write, build_curl_command};
 pub use metadata::parse_dependency_ids;
 pub(crate) fn sanitize_curl_stderr(stderr: &str, proxy: Option<&str>) -> String {

@@ -1,8 +1,8 @@
 //! Selected game detail panel for the library page.
 
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::component::label::Label;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -126,7 +126,10 @@ pub(super) fn library_detail_panel(
         ));
         let monogram = game_monogram(&game.id);
         let hero_height = if narrow { px(172.0) } else { px(220.0) };
-        let hero: AnyElement = match app.library_art.detail_art(&game.id).cloned() {
+        let hero_art = (app.library_home_pending.as_deref() != Some(game.id.as_str()))
+            .then(|| app.library_art.detail_art(&game.id).cloned())
+            .flatten();
+        let hero: AnyElement = match hero_art {
             Some((path, true)) => {
                 let fallback_monogram = monogram;
                 let fallback_family = ui_family.clone();
@@ -399,22 +402,27 @@ pub(super) fn library_detail_panel(
                 .mt(px(resolved.offset_y(raw)))
         },
     );
-    div()
+    let container = div()
         .id("library-detail-scroll")
         .flex()
         .flex_col()
         .w_full()
         .min_w_0()
         // Keep the last actions clear of the scroll viewport edge.
-        .pb_8()
-        .when(narrow, |this| this.w_full())
-        .when(!narrow, |this| {
-            this.w(px(LIBRARY_DETAIL_WIDTH))
-                .flex_shrink_0()
-                .h_full()
-                .min_h_0()
-                .overflow_y_scroll()
-        })
-        .child(detail_panel)
-        .into_any_element()
+        .pb_8();
+    if narrow {
+        container
+            .w_full()
+            .child(detail_panel)
+            .into_any_element()
+    } else {
+        container
+            .w(px(LIBRARY_DETAIL_WIDTH))
+            .flex_shrink_0()
+            .h_full()
+            .min_h_0()
+            .child(detail_panel)
+            .overflow_y_scrollbar()
+            .into_any_element()
+    }
 }

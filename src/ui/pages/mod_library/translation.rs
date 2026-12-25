@@ -1,6 +1,7 @@
 //! Mod library localized names backed by the shared translation service.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::*;
@@ -31,7 +32,7 @@ impl TranslationContext {
 #[derive(Default)]
 struct ModNameCache {
     context: Option<TranslationContext>,
-    translations: HashMap<String, String>,
+    translations: Rc<HashMap<String, String>>,
     attempted: HashSet<String>,
     in_flight: HashSet<String>,
     generation: u64,
@@ -44,7 +45,7 @@ impl ModNameCache {
         }
         self.generation = self.generation.wrapping_add(1);
         self.context = context;
-        self.translations.clear();
+        self.translations = Rc::default();
         self.attempted.clear();
         self.in_flight.clear();
         true
@@ -90,7 +91,7 @@ impl ModNameCache {
                     item.title_translation.as_deref(),
                 )
             }) {
-                self.translations.insert(item.original, translated);
+                Rc::make_mut(&mut self.translations).insert(item.original, translated);
             }
         }
         for name in requested {
@@ -106,6 +107,10 @@ thread_local! {
 
 /// The translations that have arrived so far, keyed by the original name.
 pub(crate) fn translated_mod_names() -> HashMap<String, String> {
+    (*mod_name_snapshot()).clone()
+}
+
+pub(super) fn mod_name_snapshot() -> Rc<HashMap<String, String>> {
     MOD_NAME_CACHE.with(|cache| cache.borrow().translations.clone())
 }
 
@@ -321,22 +326,6 @@ fn clean_mod_name_translation(
 /// matcher (translated names included) so keyboard selection, detail
 /// visibility and the list itself all work on the same row set. Without a
 /// query or with translation off it is the shell's own `filtered_mods`.
-impl AppView {
-    pub(crate) fn mod_library_rows(&self) -> Vec<ModEntry> {
-        if self.mod_query.trim().is_empty() || !translation_wanted(&self.settings) {
-            return self.filtered_mods();
-        }
-        let translations = translated_mod_names();
-        filtered_mods_with_translations(
-            &self.mods,
-            &self.mod_query,
-            self.mod_filter,
-            self.mod_sort,
-            &translations,
-        )
-    }
-
-}
 /// Search and filter the same rows the shell would, plus the translated
 /// names, so a Chinese keyword matches an English source name.
 pub(crate) fn filtered_mods_with_translations(
@@ -481,9 +470,7 @@ mod mod_row_search_tests {
             target: TranslationLanguage::SimplifiedChinese,
         };
         assert!(cache.use_context(Some(chinese)));
-        cache
-            .translations
-            .insert("Old Name".into(), "旧译文".into());
+        Rc::make_mut(&mut cache.translations).insert("Old Name".into(), "旧译文".into());
         cache.attempted.insert("Old Name".into());
         let first_generation = cache.generation;
 

@@ -322,10 +322,16 @@ impl AppView {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .child(
-                                                    Label::new(meta_join(&[
-                                                        version.as_str(),
-                                                        support_level_label(game.support, lang),
-                                                    ]))
+                                                    Label::new(
+                                                        if this.library_home_pending.as_deref() == Some(game.id.as_str()) {
+                                                            pick(lang, "正在准备首页…", "Preparing Home…").to_owned()
+                                                        } else {
+                                                            meta_join(&[
+                                                                version.as_str(),
+                                                                support_level_label(game.support, lang),
+                                                            ])
+                                                        },
+                                                    )
                                                     .id(("library-game-meta", index))
                                                     .text_color(gpui::rgb(theme::MUTED()))
                                                     .text_size(px(helper_size))

@@ -147,6 +147,7 @@ impl AppView {
                             this.mods.iter_mut().find(|row| row.id == updated.id)
                         {
                             *row = (*updated).clone();
+                            this.mod_inventory_changed();
                         }
                         this.action_error = None;
                         this.notify_toast(

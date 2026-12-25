@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::label::Label;
@@ -108,14 +109,24 @@ pub(crate) fn mod_local_thumbnail(path: Option<&std::path::Path>) -> Option<Path
     .find(|candidate| candidate.is_file())
 }
 
-pub(crate) fn mod_thumbnail_source(
+pub(super) fn mod_thumbnail_source(
     entry: &ModEntry,
-    game_id: &str,
-    cached_workshop_thumbnails: &[(String, PathBuf)],
+    files: Option<&HashMap<String, super::plan::ModFiles>>,
+    thumbnails: &WorkshopThumbnails,
 ) -> Option<PathBuf> {
     super::cover::cover_meta_for(&super::cover::cover_key(entry))
         .cover_path
-        .or_else(|| mod_thumbnail_cache(entry, game_id, cached_workshop_thumbnails))
+        .or_else(|| match files.and_then(|files| files.get(&entry.id)) {
+            Some(files) => files.thumbnail.clone(),
+            None => entry.thumbnail_path.clone(),
+        })
+        .or_else(|| workshop_thumbnail(entry, thumbnails))
+}
+
+pub(crate) type WorkshopThumbnails = Rc<HashMap<String, PathBuf>>;
+
+fn workshop_thumbnail(entry: &ModEntry, thumbnails: &WorkshopThumbnails) -> Option<PathBuf> {
+    thumbnails.get(&entry.workshop_id.as_deref()?.trim().to_ascii_lowercase()).cloned()
 }
 
 /// Render-time cache for Mod thumbnails.
@@ -129,7 +140,7 @@ pub(crate) struct ModPageRenderCache {
     pub(crate) game_id: String,
     pub(crate) thumbnails: HashMap<String, (String, Option<PathBuf>)>,
     pub(crate) workshop_file: Option<(PathBuf, u64, u64)>,
-    pub(crate) workshop_by_app: HashMap<u32, Vec<(String, PathBuf)>>,
+    pub(crate) workshop_by_app: HashMap<u32, WorkshopThumbnails>,
     pub(crate) workshop_pending: Option<(PathBuf, u32)>,
 }
 
@@ -158,7 +169,7 @@ pub(crate) fn file_fingerprint(path: &std::path::Path) -> Option<(u64, u64)> {
 }
 
 /// Pure-memory read of cached Workshop thumbnails for `app_id`.
-pub(crate) fn cached_workshop_thumbnails_mem(app_id: u32) -> Vec<(String, PathBuf)> {
+pub(crate) fn cached_workshop_thumbnails_mem(app_id: u32) -> WorkshopThumbnails {
     MOD_PAGE_RENDER_CACHE.with(|cell| {
         cell.borrow()
             .workshop_by_app
@@ -195,7 +206,7 @@ pub(crate) fn ensure_workshop_thumbnails_warm(
         let (fingerprint, rows) = executor
             .spawn(async move {
                 let fingerprint = file_fingerprint(&cache_path).unwrap_or((0, 0));
-                let rows: Vec<(String, PathBuf)> =
+                let rows: HashMap<String, PathBuf> =
                     crate::workshop::legacy_cached_workshop_items(&data_root, app_id)
                         .into_iter()
                         .filter_map(|item| {
@@ -211,7 +222,7 @@ pub(crate) fn ensure_workshop_thumbnails_warm(
                                         crate::workshop::cached_workshop_image(&data_root, url)
                                     }
                                 })?;
-                            Some((item.id, path))
+                            Some((item.id.to_ascii_lowercase(), path))
                         })
                         .collect();
                 (fingerprint, rows)
@@ -230,7 +241,8 @@ pub(crate) fn ensure_workshop_thumbnails_warm(
             if let Some(path) = cache_path {
                 cache.workshop_file = Some((path, fingerprint.0, fingerprint.1));
             }
-            let prev = cache.workshop_by_app.insert(app_id, rows);
+            let prev = cache.workshop_by_app.insert(app_id, Rc::new(rows));
+            cache.thumbnails.clear();
             prev.is_none()
         });
         if changed {
@@ -247,7 +259,7 @@ pub(crate) fn ensure_workshop_thumbnails_warm(
 pub(crate) fn load_cached_workshop_thumbnails(
     data_root: &std::path::Path,
     app_id: u32,
-) -> Vec<(String, PathBuf)> {
+) -> WorkshopThumbnails {
     let cache_path = data_root.join("workshop-cache.json");
     let fingerprint = file_fingerprint(&cache_path).unwrap_or((0, 0));
     MOD_PAGE_RENDER_CACHE.with(|cell| {
@@ -261,11 +273,12 @@ pub(crate) fn load_cached_workshop_thumbnails(
         if stale {
             cache.workshop_file = Some((cache_path, fingerprint.0, fingerprint.1));
             cache.workshop_by_app.clear();
+            cache.thumbnails.clear();
         }
         if let Some(rows) = cache.workshop_by_app.get(&app_id) {
             return rows.clone();
         }
-        let rows: Vec<(String, PathBuf)> =
+        let rows: WorkshopThumbnails = Rc::new(
             crate::workshop::legacy_cached_workshop_items(data_root, app_id)
                 .into_iter()
                 .filter_map(|item| {
@@ -281,9 +294,10 @@ pub(crate) fn load_cached_workshop_thumbnails(
                                 crate::workshop::cached_workshop_image(data_root, url)
                             }
                         })?;
-                    Some((item.id, path))
+                    Some((item.id.to_ascii_lowercase(), path))
                 })
-                .collect();
+                .collect(),
+        );
         cache.workshop_by_app.insert(app_id, rows.clone());
         rows
     })
@@ -292,7 +306,7 @@ pub(crate) fn load_cached_workshop_thumbnails(
 pub(crate) fn mod_thumbnail_cache(
     entry: &ModEntry,
     game_id: &str,
-    cached_workshop_thumbnails: &[(String, PathBuf)],
+    cached_workshop_thumbnails: &WorkshopThumbnails,
 ) -> Option<PathBuf> {
     let fingerprint = format!(
         "{}|{}",
@@ -328,7 +342,7 @@ pub(crate) fn mod_thumbnail_cache(
 
 pub(crate) fn mod_thumbnail_source_uncached(
     entry: &ModEntry,
-    cached_workshop_thumbnails: &[(String, PathBuf)],
+    cached_workshop_thumbnails: &WorkshopThumbnails,
 ) -> Option<PathBuf> {
     if let Some(path) = entry.thumbnail_path.clone().filter(|path| path.is_file()) {
         return Some(path);
@@ -336,14 +350,7 @@ pub(crate) fn mod_thumbnail_source_uncached(
     if let Some(path) = mod_local_thumbnail(entry.path.as_deref()) {
         return Some(path);
     }
-    let workshop_id = entry.workshop_id.as_deref()?.trim();
-    if workshop_id.is_empty() {
-        return None;
-    }
-    cached_workshop_thumbnails
-        .iter()
-        .find(|(id, _)| id.eq_ignore_ascii_case(workshop_id))
-        .map(|(_, path)| path.clone())
+    workshop_thumbnail(entry, cached_workshop_thumbnails)
 }
 
 pub(crate) fn mod_thumbnail(

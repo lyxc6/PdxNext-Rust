@@ -22,6 +22,8 @@ impl AppView {
                 };
                 if let Some(tab) = tab {
                     let _ = weak.update(app, |this, cx| {
+                        let to = if tab == DiagnosticsTab::Logs { 1 } else { 0 };
+                        this.diagnostics_view.tab_swap.select(to, -1.0);
                         this.diagnostics_view.stop();
                         this.diagnostics_tab = tab;
                         this.goto(Route::Diagnostics, window, cx);

@@ -1,4 +1,6 @@
 use super::prelude::*;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::Sizable as _;
 use super::model::*;
 use super::helpers::*;
 
@@ -60,15 +62,24 @@ impl AppView {
                         theme::TEXT(),
                         true,
                     ))
-                    .child(badge(
-                        confidence_label(&suspect.confidence, lang),
-                        confidence_tone(&suspect.confidence),
-                    ))
+                    .child(
+                        match confidence_tone(&suspect.confidence) {
+                            BadgeTone::Green => Tag::success(),
+                            BadgeTone::Gold => Tag::warning(),
+                            BadgeTone::Red => Tag::danger(),
+                            BadgeTone::Blue => Tag::info(),
+                            BadgeTone::Accent => Tag::primary(),
+                            BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                        }
+                        .small()
+                        .child(confidence_label(&suspect.confidence, lang)),
+                    )
                     .when(!can_open_folder, |row| {
-                        row.child(badge(
-                            pick(lang, "目录未知", "Folder unknown"),
-                            BadgeTone::Neutral,
-                        ))
+                        row.child(
+                            Tag::secondary()
+                                .small()
+                                .child(pick(lang, "目录未知", "Folder unknown")),
+                        )
                     }),
             )
             .when(!reasons.is_empty(), |card| card.child(muted(reasons)))

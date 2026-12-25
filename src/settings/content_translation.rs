@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 /// Prefix of every translation cache document in `app_state`.
 pub const CACHE_KEY_PREFIX: &str = "translation-cache:";
@@ -1319,7 +1319,42 @@ fn placeholder_len(text: &str) -> Option<usize> {
 #[derive(Clone)]
 pub struct TranslationCache {
     documents: DocumentRepo,
-    hot: Arc<BoundedCache<String, String>>,
+    hot: Arc<TranslationHotCache>,
+}
+
+type TranslationHotCache = BoundedCache<String, String>;
+
+static LIVE_TRANSLATION_CACHES: parking_lot::Mutex<Vec<Weak<TranslationHotCache>>> =
+    parking_lot::Mutex::new(Vec::new());
+
+fn translation_cache_limits() -> (usize, u64) {
+    let profile = super::performance::current();
+    (
+        (profile.hot_entry_allowance() / 4).clamp(128, 2048),
+        (u64::from(profile.memory_mb) * 1024 * 1024 / 8)
+            .clamp(4 * 1024 * 1024, 32 * 1024 * 1024),
+    )
+}
+
+pub(super) fn resize_translation_caches() {
+    let mut caches = LIVE_TRANSLATION_CACHES.lock();
+    let (entries, bytes) = translation_cache_limits();
+    caches.retain(|cache| {
+        if let Some(cache) = cache.upgrade() {
+            cache.resize(entries, bytes);
+            true
+        } else {
+            false
+        }
+    });
+}
+
+pub(crate) fn translation_cache_memory_usage() -> (u64, u64) {
+    let caches = LIVE_TRANSLATION_CACHES.lock();
+    let (_, limit) = translation_cache_limits();
+    caches.iter().filter_map(Weak::upgrade).fold((0, 0), |(used, budget), cache| {
+        (used + cache.weight(), budget + limit)
+    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1337,14 +1372,12 @@ struct CacheEntry {
 impl TranslationCache {
     /// Wrap the document repository of an open store.
     pub fn new(documents: DocumentRepo) -> Self {
-        // Text translations only need a slice of the overall memory budget.
-        let entries = (super::performance::hot_entries() / 4).clamp(128, 2048);
-        let memory = (super::performance::memory_bytes() / 8)
-            .clamp(4 * 1024 * 1024, 32 * 1024 * 1024);
-        Self {
-            documents,
-            hot: Arc::new(BoundedCache::new(entries, memory)),
-        }
+        let mut caches = LIVE_TRANSLATION_CACHES.lock();
+        let (entries, memory) = translation_cache_limits();
+        let hot = Arc::new(BoundedCache::new(entries, memory));
+        caches.retain(|cache| cache.strong_count() != 0);
+        caches.push(Arc::downgrade(&hot));
+        Self { documents, hot }
     }
 
     /// Use the unified database behind `store`.

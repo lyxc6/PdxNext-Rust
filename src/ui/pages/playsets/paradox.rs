@@ -1,4 +1,4 @@
-use crate::contracts::{AppError, ErrorKind, PlaySet};
+use crate::contracts::{AppError, ErrorKind, PlaySet, Route};
 use crate::paradox_mods::{
     download_service,
     downloads::{MissingPlan, ModKey, PlanStatus, TargetKey},
@@ -7,9 +7,11 @@ use crate::paradox_mods::{
     sync::{self, ConflictResolution, EntryState, SyncBinding, SyncConflict, SyncDecision},
     sync_store::{PresentedPlan, SyncBackend, SyncOrchestrator, SyncOutcome, SyncStore},
 };
-use crate::ui::shared::{info_banner, kit_button, muted, pick, ButtonKind, Lang, Tone};
+use crate::ui::shared::{kit_button, muted, pick, ButtonKind, Lang, Tone};
 use crate::ui::shell::AppView;
 use gpui_kit::base::{Disableable as _, StyledExt as _};
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{checkbox::Checkbox, WindowExt as _};
 use crate::ui::theme;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -31,6 +33,7 @@ struct Panel {
     excluded: HashSet<ModKey>,
     queued: bool,
     busy: bool,
+    needs_account: bool,
     progress: Option<(usize, usize, usize)>,
     notice: Option<(String, Tone)>,
 }
@@ -61,17 +64,29 @@ enum ResultView {
 
 impl AppView {
     pub(super) fn open_paradox_sync(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_paradox_controls(id, None, window, cx);
+        self.open_paradox_panel(id, None, false, window, cx);
     }
 
-    pub(crate) fn open_paradox_controls(
+    pub(crate) fn open_paradox_subscription(
         &mut self,
-        id: &str,
-        only_mod: Option<ModKey>,
+        key: ModKey,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_paradox_panel(id, only_mod, false, window, cx);
+        let Some(set_id) = self
+            .selected_playset()
+            .filter(|set| set.game_id == "cities_skylines_2")
+            .map(|set| set.id.clone())
+        else {
+            self.goto(Route::Playsets, window, cx);
+            self.notify_toast(
+                pick(self.lang, "请先选择或新建一个播放集。", "Select or create a playset first."),
+                Tone::Gold,
+                cx,
+            );
+            return;
+        };
+        self.open_paradox_panel(&set_id, Some(key), false, window, cx);
     }
 
     pub(super) fn open_paradox_missing_preview(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -113,6 +128,7 @@ impl AppView {
             excluded: HashSet::new(),
             queued: false,
             busy: false,
+            needs_account: false,
             progress: None,
             notice: None,
         });
@@ -120,13 +136,19 @@ impl AppView {
         let lang = self.lang;
         let panel_view = panel.clone();
         window.open_sheet(cx, move |sheet, window, app| {
-            let preview = panel_view.read(app).download.is_some();
+            let state = panel_view.read(app);
+            let preview = state.download.is_some();
+            let title = match (preview, state.only_mod.is_some()) {
+                (true, true) => pick(lang, "确认下载", "Confirm download"),
+                (true, false) => pick(lang, "补齐缺失 Mod", "Fill missing mods"),
+                (false, _) => pick(lang, "Paradox 云端播放集", "Paradox cloud playset"),
+            };
             let height = window.viewport_size().height;
             sheet
                 .size(px(if preview { 480. } else { 560. }))
                 .overlay(true)
                 .overlay_closable(true)
-                .title(if preview { pick(lang, "补齐缺失 Mod", "Fill missing mods") } else { pick(lang, "Paradox 云端播放集", "Paradox cloud playset") })
+                .title(title)
                 .child(render_panel(&panel_view, &weak, lang, height, app))
         });
         self.run_paradox_sync(panel, Work::List, cx);
@@ -136,7 +158,8 @@ impl AppView {
         let set = panel.read(cx).set.clone();
         let only_mod = panel.read(cx).only_mod.clone();
         let fill_missing = panel.read(cx).fill_missing;
-        let open_preview = fill_missing && matches!(&work, Work::List | Work::Inspect(_) | Work::Create);
+        let open_preview = (fill_missing || only_mod.is_some())
+            && matches!(&work, Work::List | Work::Inspect(_) | Work::Create);
         let owner = panel.read(cx).owner.clone();
         if self
             .selected_playset()
@@ -160,6 +183,7 @@ impl AppView {
         let lang = self.lang;
         panel.update(cx, |panel, cx| {
             panel.busy = true;
+            panel.needs_account = false;
             panel.progress = None;
             panel.notice = None;
             cx.notify();
@@ -416,6 +440,8 @@ impl AppView {
                         }
                         Err(error) => {
                             panel.plan = None;
+                            panel.needs_account = error.kind == ErrorKind::Permission
+                                && error.message != sdk::LEGAL_PENDING;
                             panel.notice = Some((sync_error(&error, lang), Tone::Red));
                         }
                     }
@@ -511,18 +537,30 @@ fn render_panel(
     }
     if !sdk::host_available() {
         return body
-            .child(info_banner(
-                pick(
-                    lang,
-                    "未配置 Paradox SDK 宿主。",
-                    "Paradox SDK host is unavailable.",
-                ),
-                Tone::Neutral,
-            ))
+            .child(
+                Alert::info(
+                    "paradox-sdk-unavailable",
+                    pick(
+                        lang,
+                        "缺少 Paradox SDK 宿主，请重新安装或解压完整的 PdxNext。",
+                        "Paradox SDK host is unavailable.",
+                    ),
+                )
+                .w_full(),
+            )
             .into_any_element();
     }
     if let Some((message, tone)) = &state.notice {
-        body = body.child(div().id("paradox-panel-notice").child(info_banner(message.clone(), *tone)));
+        let alert = match *tone {
+            Tone::Red => Alert::error("paradox-panel-notice-alert", message.clone()),
+            Tone::Gold => Alert::warning("paradox-panel-notice-alert", message.clone()),
+            Tone::Green => Alert::success("paradox-panel-notice-alert", message.clone()),
+            Tone::Blue | Tone::Neutral | Tone::Accent => {
+                Alert::info("paradox-panel-notice-alert", message.clone())
+            }
+        }
+        .w_full();
+        body = body.child(div().id("paradox-panel-notice").child(alert));
         if message == sdk::LEGAL_PENDING {
             let view = view.clone();
             let game = state.set.game_id.clone();
@@ -545,6 +583,16 @@ fn render_panel(
         };
         return body.child(muted(message)).into_any_element();
     }
+    if state.needs_account && state.only_mod.is_some() {
+        let view = view.clone();
+        return body.child(kit_button("paradox-download-account", ButtonKind::Primary)
+            .label(pick(lang, "前往账号设置", "Open account settings"))
+            .on_click(move |_, window, app| {
+                window.close_sheet(app);
+                let _ = view.update(app, |this, cx| this.goto(Route::Accounts, window, cx));
+            }))
+            .into_any_element();
+    }
     if let Some((id, preview)) = &state.unsubscribe {
         let id = *id;
         let preview = preview.clone();
@@ -552,7 +600,7 @@ fn render_panel(
             .id("paradox-unsubscribe-refs")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(format!(
                 "Paradox Mod #{} · {} #{id}",
                 preview.key.mod_id,
@@ -614,7 +662,7 @@ fn render_panel(
             .h(list_height.min((height - px(270.)).max(row_height)))
             .rounded_md().border_1().border_color(rgb(theme::BORDER()))
             .min_h_0()
-            .overflow_y_scroll();
+            .overflow_y_scrollbar();
         for (index, item) in entries.iter().enumerate() {
             let selected = !state.excluded.contains(&item.key);
             let (key, panel) = (item.key.clone(), panel.clone());
@@ -649,6 +697,7 @@ fn render_panel(
         let all_keys = entries.iter().map(|item| item.key.clone()).collect::<Vec<_>>();
         let all_selected = total != 0 && selected_count == total;
         let toggle_panel = panel.clone();
+        let cloud_panel = panel.clone();
         let (view, panel) = (view.clone(), panel.clone());
         let summary = match lang {
             Lang::Zh => format!("已选 {selected_count} / {total}"),
@@ -672,6 +721,14 @@ fn render_panel(
             .when(total == 0, |body| body.child(muted(pick(lang, "没有符合条件的缺失 Mod。", "No eligible missing mods."))))
             .when(total > 0, |body| body.child(rows))
             .child(div().flex().justify_end().gap_2().pt_3().pb_2().mt_1().border_t_1().border_color(rgb(theme::BORDER()))
+                .when(state.only_mod.is_some(), |buttons| buttons.child(
+                    kit_button("paradox-download-cloud-playset", ButtonKind::Ghost)
+                        .label(pick(lang, "云端播放集", "Cloud playset"))
+                        .on_click(move |_, _, app| cloud_panel.update(app, |state, cx| {
+                            state.download = None;
+                            cx.notify();
+                        }))
+                ))
                 .child(kit_button("paradox-download-cancel", ButtonKind::Secondary)
                     .label(pick(lang, "取消", "Cancel"))
                     .on_click(|_, window, app| window.close_sheet(app)))
@@ -689,7 +746,7 @@ fn render_panel(
             .id("paradox-sync-differences")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll();
+            .overflow_y_scrollbar();
         if plan.plan.conflicts.is_empty() {
             details = details.child(pick(
                 lang,
@@ -772,7 +829,7 @@ fn render_panel(
         .id("paradox-sync-cloud-list")
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll();
+        .overflow_y_scrollbar();
     for set in &state.cloud {
         let (view, panel, id) = (view.clone(), panel.clone(), set.id);
         list = list.child(
@@ -960,7 +1017,7 @@ fn sync_error(error: &AppError, lang: Lang) -> String {
         .into(),
         ErrorKind::NotFound if !sdk::host_available() => pick(
             lang,
-            "未配置 Paradox SDK 宿主。",
+            "缺少 Paradox SDK 宿主，请重新安装或解压完整的 PdxNext。",
             "Paradox SDK host is unavailable.",
         )
         .into(),

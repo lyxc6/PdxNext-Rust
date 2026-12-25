@@ -347,8 +347,12 @@ static CURRENT: RwLock<Option<PerformanceSettings>> = RwLock::new(None);
 
 /// Publish the profile for consumers without a settings handle.
 pub fn publish(settings: &PerformanceSettings) {
-    if let Ok(mut guard) = CURRENT.write() {
-        *guard = Some(settings.clone());
+    let Ok(mut guard) = CURRENT.write() else { return };
+    let budget_changed = guard.as_ref().map(|previous| previous.memory_mb) != Some(settings.memory_mb);
+    *guard = Some(settings.clone());
+    drop(guard);
+    if budget_changed {
+        super::content_translation::resize_translation_caches();
     }
 }
 

@@ -2,6 +2,7 @@
 
 mod account;
 mod browse;
+mod context_menu;
 mod detail;
 mod filters;
 mod media;

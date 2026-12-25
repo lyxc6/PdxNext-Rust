@@ -179,6 +179,17 @@ impl AppView {
         .detach();
     }
 
+    pub(crate) fn refresh_saves_manually(&mut self, cx: &mut Context<Self>) {
+        if !self.saves_page.busy
+            && !self.saves_page.loading
+            && self
+                .active_game()
+                .is_some_and(|game| crate::saves::supports_local_saves(&game))
+        {
+            self.refresh_saves(cx);
+        }
+    }
+
     /// Two staged scan: file rows appear first, metadata is filled in later.
     pub(crate) fn refresh_saves(&mut self, cx: &mut Context<Self>) {
         let Some(game) = self.active_game() else {

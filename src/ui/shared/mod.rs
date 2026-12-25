@@ -3,6 +3,7 @@
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,7 +16,7 @@ pub(crate) use controls::{
 };
 pub use image_cache::BoundedImageCache;
 pub use search_suggest::{
-    search_suggest_state, SearchSuggestRegistry, SuggestItem,
+    search_suggest_state, SearchSuggestRegistry, SuggestDelegate, SuggestItem,
 };
 pub use select::{kit_select, kit_select_state, SelectOption, SelectRegistry};
 pub use tab_swap::{tab_bar, TabSwap};
@@ -180,22 +181,6 @@ impl BadgeTone {
             Self::Purple => (theme::PURPLE_SOFT(), theme::PURPLE()),
         }
     }
-}
-
-pub fn badge(text: impl Into<SharedString>, tone: BadgeTone) -> Div {
-    let (bg, fg) = tone.colors();
-    let typography = theme::typography();
-    div()
-        .flex()
-        .items_center()
-        .px_2()
-        .py_1()
-        .rounded_full()
-        .bg(gpui::rgb(bg))
-        .text_color(gpui::rgb(fg))
-        .text_size(px(typography.helper()))
-        .font_semibold()
-        .child(text.into())
 }
 
 pub fn dot(color: u32, size: f32) -> Div {
@@ -443,45 +428,6 @@ pub fn key_value(label: impl Into<SharedString>, value: impl Into<SharedString>)
 }
 
 #[track_caller]
-pub fn empty_state(
-    icon: impl Into<SharedString>,
-    title_text: impl Into<SharedString>,
-    body_text: impl Into<SharedString>,
-    action: Option<AnyElement>,
-) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_3()
-        .min_h(px(160.0))
-        .py_6()
-        .px_4()
-        .rounded_md()
-        .bg(gpui::rgb(theme::SURFACE()))
-        .border_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(
-            div()
-                .w(px(44.0))
-                .h(px(44.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(gpui::rgb(theme::SURFACE_ACTIVE()))
-                .text_color(gpui::rgb(theme::ACCENT()))
-                .text_xl()
-                .child(icon.into()),
-        )
-        .child(div().text_center().child(styled_text(title_text, TextKind::H2, theme::TEXT(), true).id("empty-state-title")))
-        .child(div().max_w(px(460.0)).text_center().child(muted(body_text).id("empty-state-body")))
-        .when_some(action, |this, action| this.child(action))
-}
-
-#[track_caller]
 pub fn loading_state(text: impl Into<SharedString>) -> Div {
     div()
         .w_full()
@@ -500,45 +446,6 @@ pub fn loading_state(text: impl Into<SharedString>) -> Div {
                 .color(gpui::rgb(theme::ACCENT()).into()),
         )
         .child(div().text_center().child(muted(text).id("loading-state-text")))
-}
-
-#[track_caller]
-pub fn error_state(
-    title_text: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    retry: Option<AnyElement>,
-) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_4()
-        .rounded_md()
-        .bg(gpui::rgb(theme::RED_SOFT()))
-        .border_1()
-        .border_color(gpui::rgb(theme::BORDER_SOFT()))
-        .child(styled_text(title_text, TextKind::H2, theme::RED(), true).id("error-state-title"))
-        .child(styled_text(detail, TextKind::Small, theme::TEXT(), false).id("error-state-detail"))
-        .when_some(retry, |this, retry| this.child(retry))
-}
-
-#[track_caller]
-pub fn info_banner(text: impl Into<SharedString>, tone: Tone) -> Div {
-    let (bg, fg) = tone.colors();
-    div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .bg(gpui::rgb(bg))
-        .border_1()
-        .border_color(gpui::rgb(fg))
-        .child(styled_text(text, TextKind::Small, fg, true).id("info-banner-text"))
 }
 
 #[derive(Clone, Debug)]
@@ -592,7 +499,7 @@ where
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(styled_text(state.title.clone(), TextKind::H2, theme::TEXT(), true).id("confirm-title"))
                 .child(
-                    div().id("confirm-body-scroll").max_h(px(240.)).overflow_y_scroll()
+                    div().id("confirm-body-scroll").max_h(px(240.)).overflow_y_scrollbar()
                         .child(muted(state.body.clone()).id("confirm-body"))
                 )
                 .child(

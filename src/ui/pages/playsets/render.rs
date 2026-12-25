@@ -4,7 +4,14 @@
 use std::path::PathBuf;
 use std::ops::Range;
 
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::empty::{
+    Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
+use gpui_kit::component::Icon;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch as KitSwitch;
 use gpui_kit::component::tooltip::Tooltip;
@@ -101,22 +108,31 @@ impl AppView {
                     "Loading current game content…",
                 ))
                 .into_any_element(),
-                LoadState::Error(error) => error_state(
-                    pick(lang, "加载失败", "Load failed"),
-                    error.clone(),
-                    Some(playset_text_button(
+                LoadState::Error(error) => div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        Alert::error("playsets-load-error", error.clone())
+                            .title(pick(lang, "加载失败", "Load failed"))
+                            .w_full(),
+                    )
+                    .child(div().child(playset_text_button(
                         "playsets-retry",
                         pick(lang, "重新加载", "Reload"),
                         pick(lang, "重新加载", "Reload"),
                         PlaysetButtonTone::Secondary,
                         cx.listener(|this, _, _, cx| this.reload(cx)),
-                    )),
-                )
-                .into_any_element(),
+                    )))
+                    .into_any_element(),
                 LoadState::Ready => self.no_game_empty(cx),
             };
             return self.page_shell(
                 div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .gap_5()
@@ -158,47 +174,67 @@ impl AppView {
             stack = stack.child(form);
         }
         if let Some(error) = self.playsets_error.clone() {
-            stack = stack.child(error_state(
-                pick(lang, "无法读取播放集", "Could not read playsets"),
-                error,
-                Some(playset_text_button(
-                    "playsets-error-retry",
-                    pick(lang, "重新读取", "Reload"),
-                    pick(lang, "重新读取", "Reload"),
-                    PlaysetButtonTone::Secondary,
-                    cx.listener(|this, _, _, cx| this.refresh_playsets(cx)),
-                )),
-            ));
+            stack = stack.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        Alert::error("playsets-read-error", error)
+                            .title(pick(lang, "无法读取播放集", "Could not read playsets"))
+                            .w_full(),
+                    )
+                    .child(div().child(playset_text_button(
+                        "playsets-error-retry",
+                        pick(lang, "重新读取", "Reload"),
+                        pick(lang, "重新读取", "Reload"),
+                        PlaysetButtonTone::Secondary,
+                        cx.listener(|this, _, _, cx| this.refresh_playsets(cx)),
+                    ))),
+            );
         }
         if matches!(self.load_state, LoadState::Loading) {
-            stack = stack.child(div().id("playsets-loading-notice").child(info_banner(
-                pick(
-                    lang,
-                    "正在读取当前游戏与播放集…",
-                    "Loading the current game and playsets…",
+            stack = stack.child(
+                div().id("playsets-loading-notice").child(
+                    Alert::info(
+                        "playsets-loading-alert",
+                        pick(
+                            lang,
+                            "正在读取当前游戏与播放集…",
+                            "Loading the current game and playsets…",
+                        ),
+                    )
+                    .w_full(),
                 ),
-                Tone::Blue,
-            )));
+            );
         }
         if crate::mods::cities1::is_cities1(&game) {
             let locked = self.config_read_only();
-            stack = stack.child(info_banner(
-                if locked {
-                    pick(lang, "插件状态冲突或 userGameState.cgs 无法读取，请检查 Mod 库中的警告。", "Plugin conflicts or unreadable userGameState.cgs. Check Mod Library warnings.")
-                } else {
-                    pick(lang, "一代只切换集内插件，未列出的插件保持原状，必需前置保持启用。资产和加载顺序由游戏管理。", "Only listed plugins change. Required plugins stay on. The game controls assets and load order.")
-                },
-                if locked { Tone::Gold } else { Tone::Blue },
-            ));
+            let text = if locked {
+                pick(lang, "插件状态冲突或 userGameState.cgs 无法读取，请检查 Mod 库中的警告。", "Plugin conflicts or unreadable userGameState.cgs. Check Mod Library warnings.")
+            } else {
+                pick(lang, "一代只切换集内插件，未列出的插件保持原状，必需前置保持启用。资产和加载顺序由游戏管理。", "Only listed plugins change. Required plugins stay on. The game controls assets and load order.")
+            };
+            let alert = if locked {
+                Alert::warning("playsets-cities1-notice", text)
+            } else {
+                Alert::info("playsets-cities1-notice", text)
+            }
+            .w_full();
+            stack = stack.child(alert);
         } else if self.config_read_only() {
-            stack = stack.child(info_banner(
-                pick(
-                    lang,
-                    "当前游戏加载配置缺失；激活播放集前请确认游戏加载文件可初始化。",
-                    "The game load file is missing; confirm initialization before activating a playset.",
-                ),
-                Tone::Gold,
-            ));
+            stack = stack.child(
+                Alert::warning(
+                    "playsets-config-readonly",
+                    pick(
+                        lang,
+                        "当前游戏加载配置缺失；激活播放集前请确认游戏加载文件可初始化。",
+                        "The game load file is missing; confirm initialization before activating a playset.",
+                    ),
+                )
+                .w_full(),
+            );
         }
         let content = match self.playset_page.view {
             PlaysetView::AddMods => self.playset_add_mods_view(selected.as_ref(), cx),
@@ -286,7 +322,7 @@ impl AppView {
                     .w_full()
                     .flex_shrink_0()
                     .max_h(px(preview_cap))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .child(self.playset_sort_preview_panel(&preview, cx)),
             );
         }
@@ -535,7 +571,7 @@ impl AppView {
                     .w_full()
                     .flex_shrink_0()
                     .max_h(px(preview_cap))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .px_3()
                     .pb_2()
                     .child(self.playset_sort_preview_panel(&preview, cx)),
@@ -724,7 +760,7 @@ impl AppView {
         let table_size = typography.table();
         let helper_size = typography.helper();
         let game_id = self.active_game().map(|game| game.id).unwrap_or_default();
-        let thumbnails: Vec<(String, PathBuf)> = self
+        let thumbnails = self
             .active_game()
             .and_then(|game| game.app_id)
             .map(|app_id| mod_library::load_cached_workshop_thumbnails(&self.data_root, app_id))
@@ -846,15 +882,32 @@ impl AppView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(empty_state(
-                    "⌕",
-                    pick(lang, "此播放集还没有 Mod", "This playset has no mods yet"),
-                    playset_empty_hint(two_column, lang),
-                    None,
-                ))
+                .child(
+                    Empty::new()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                        .bg(gpui::rgb(theme::SURFACE()))
+                        .header(
+                            EmptyHeader::new()
+                                .media(
+                                    EmptyMedia::new()
+                                        .with_variant(EmptyMediaVariant::Icon)
+                                        .child(Icon::new(IconName::Inbox)),
+                                )
+                                .title(EmptyTitle::new().child(pick(
+                                    lang,
+                                    "此播放集还没有 Mod",
+                                    "This playset has no mods yet",
+                                )))
+                                .description(EmptyDescription::new().child(
+                                    playset_empty_hint(two_column, lang),
+                                )),
+                        ),
+                )
                 .into_any_element();
         }
-        let workshop_thumbnails: Vec<(String, PathBuf)> = self
+        let workshop_thumbnails = self
             .active_game()
             .and_then(|game| game.app_id)
             .map(|app_id| mod_library::load_cached_workshop_thumbnails(&self.data_root, app_id))
@@ -1244,7 +1297,19 @@ impl AppView {
                                                     }),
                                             ),
                                     )
-                                    .child(badge(source, source_tone).flex_shrink_0())
+                                    .child(
+                                        match source_tone {
+                                            BadgeTone::Green => Tag::success(),
+                                            BadgeTone::Gold => Tag::warning(),
+                                            BadgeTone::Red => Tag::danger(),
+                                            BadgeTone::Blue => Tag::info(),
+                                            BadgeTone::Accent => Tag::primary(),
+                                            BadgeTone::Neutral | BadgeTone::Purple => Tag::secondary(),
+                                        }
+                                        .small()
+                                        .flex_shrink_0()
+                                        .child(source),
+                                    )
                                     .child(
                                         KitSwitch::new(("playset-mod-switch", row_key))
                                             .checked(row_enabled)
@@ -1396,17 +1461,30 @@ impl AppView {
         let translations = mod_library::translated_mod_names();
         self.ensure_playsets_translated(cx);
         let Some(_set) = set else {
-            return empty_state(
-                "⌕",
-                pick(lang, "先选择一个播放集", "Choose a playset first"),
-                pick(
-                    lang,
-                    "添加模组需要当前播放集。",
-                    "Adding mods requires a selected playset.",
-                ),
-                None,
-            )
-            .into_any_element();
+            return Empty::new()
+                .rounded_md()
+                .border_1()
+                .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                .bg(gpui::rgb(theme::SURFACE()))
+                .header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(Icon::new(IconName::Search)),
+                        )
+                        .title(EmptyTitle::new().child(pick(
+                            lang,
+                            "先选择一个播放集",
+                            "Choose a playset first",
+                        )))
+                        .description(EmptyDescription::new().child(pick(
+                            lang,
+                            "添加模组需要当前播放集。",
+                            "Adding mods requires a selected playset.",
+                        ))),
+                )
+                .into_any_element();
         };
         self.playset_interaction
             .set_picker_query(self.playset_candidate_query.clone());
@@ -1431,7 +1509,7 @@ impl AppView {
         let dependency_hints = self.playset_interaction.picker_dependency_hints();
         let scroll = self.playset_page.add_scroll.clone();
         let game_id = self.active_game().map(|game| game.id).unwrap_or_default();
-        let thumbnails: Vec<(String, PathBuf)> = self
+        let thumbnails = self
             .active_game()
             .and_then(|game| game.app_id)
             .map(|app_id| mod_library::load_cached_workshop_thumbnails(&self.data_root, app_id))
@@ -1496,7 +1574,7 @@ impl AppView {
             let table_size = typography.table();
             let helper_size = typography.helper();
             let _game_id = self.active_game().map(|game| game.id).unwrap_or_default();
-            let _thumbnails: Vec<(String, PathBuf)> = self
+            let _thumbnails = self
                 .active_game()
                 .and_then(|game| game.app_id)
                 .map(|app_id| {
@@ -1751,13 +1829,30 @@ impl AppView {
         let lang = self.lang;
         let typography = theme::typography();
         let Some(set) = set else {
-            return empty_state(
-                "⌕",
-                pick(lang, "没有播放集历史", "No playset history"),
-                pick(lang, "先选择一个播放集。", "Choose a playset first."),
-                None,
-            )
-            .into_any_element();
+            return Empty::new()
+                .rounded_md()
+                .border_1()
+                .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                .bg(gpui::rgb(theme::SURFACE()))
+                .header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(Icon::new(IconName::Search)),
+                        )
+                        .title(EmptyTitle::new().child(pick(
+                            lang,
+                            "没有播放集历史",
+                            "No playset history",
+                        )))
+                        .description(EmptyDescription::new().child(pick(
+                            lang,
+                            "先选择一个播放集。",
+                            "Choose a playset first.",
+                        ))),
+                )
+                .into_any_element();
         };
         let entries: Vec<&crate::store::PlaySetHistoryEntry> = self
             .playset_page
@@ -1770,12 +1865,12 @@ impl AppView {
             .w_full()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .flex()
             .flex_col()
             .gap_1();
         if let Some(error) = &self.playset_page.history_error {
-            list = list.child(info_banner(error.clone(), Tone::Red));
+            list = list.child(Alert::error("playsets-history-error", error.clone()).w_full());
         }
         if self.playset_page.history_loading {
             list = list.child(muted(pick(lang, "正在读取历史…", "Loading history…")));

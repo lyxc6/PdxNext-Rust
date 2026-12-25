@@ -1,3 +1,4 @@
+use crate::ui::shared::kit_select;
 use super::prelude::*;
 use super::model::*;
 use super::theme_model::*;
@@ -24,11 +25,11 @@ impl AppView {
             .find(|option| option.value == active)
             .map(|option| option.value.to_string());
         let values: Vec<&'static str> = options.iter().map(|option| option.value).collect();
-        kit_select(&self.selects, id, items, selected, window, cx, move |value, this, _, cx| {
+        kit_select(&kit_select_state(&self.selects, id, items, selected, window, cx, move |value, this, _, cx| {
             if let Some(chosen) = values.iter().copied().find(|candidate| *candidate == value) {
                 this.apply_choice(choice, chosen, cx);
             }
-        })
+        })).id(id)
         .w_full()
         .min_w_0()
         .into_any_element()
@@ -199,7 +200,7 @@ impl AppView {
             .flex_col()
             .gap_2()
             .child(
-                kit_select(
+                kit_select(&kit_select_state(
                     &self.selects,
                     "setting-custom-theme",
                     items,
@@ -209,7 +210,7 @@ impl AppView {
                     move |id, this, _, cx| {
                         this.select_theme(id, cx);
                     },
-                )
+                )).id("setting-custom-theme")
                 .w_full()
                 .min_w_0()
                 .placeholder(pick(lang, "未选择", "None"))
@@ -247,6 +248,7 @@ impl AppView {
     /// One colour swatch plus its HEX field.
     pub(super) fn theme_color_control(&self, token: ThemeToken) -> AnyElement {
         ColorSelect::new(&self.settings_fields.theme_pickers[&token])
+            .h(px(self.typography.control_height()))
             .w_full()
             .accessibility_label(token.label(self.lang))
             .into_any_element()
@@ -255,6 +257,7 @@ impl AppView {
     /// Colour control for the global accent colour.
     pub(super) fn accent_color_control(&self) -> AnyElement {
         ColorSelect::new(&self.settings_fields.accent_picker)
+            .h(px(self.typography.control_height()))
             .w_full()
             .accessibility_label(pick(self.lang, "强调色", "Accent color"))
             .into_any_element()

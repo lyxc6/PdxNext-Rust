@@ -1,4 +1,5 @@
 use super::prelude::*;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use super::model::*;
 use super::theme_model::*;
 use super::helpers::*;
@@ -159,7 +160,7 @@ impl AppView {
             .pr_2()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(animated_content);
         let columns = if nav_compact {
             div()
@@ -170,14 +171,20 @@ impl AppView {
                 .flex_col()
                 .items_start()
                 .gap_4()
-                .child(settings_category_picker(
-                    &self.selects,
-                    section,
-                    self.route,
-                    lang,
-                    window,
-                    cx,
-                ))
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(self.typography.control_height()))
+                        .flex_none()
+                        .child(settings_category_picker(
+                            &self.selects,
+                            section,
+                            self.route,
+                            lang,
+                            window,
+                            cx,
+                        )),
+                )
                 .child(form)
         } else {
             div()

@@ -170,8 +170,7 @@ pub(super) fn achievement_header(
         .content(move |_, _, _| {
             use gpui_kit::component::checkbox::Checkbox;
             use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
-            use gpui_kit::component::select::Select;
-            use gpui_kit::component::Sizable as _;
+            use crate::ui::shared::kit_select;
             let weak_lib = weak.clone();
             let weak_prewarm = weak.clone();
             div()
@@ -184,9 +183,8 @@ pub(super) fn achievement_header(
                         .outline()
                         .title(pick(lang, "自动刷新", "Auto refresh"))
                         .child(
-                            Select::new(&policy_state)
+                            kit_select(&policy_state)
                                 .id("achievements-refresh-policy-select")
-                                .small()
                                 .w_full()
                                 .accessibility_label(pick(lang, "自动刷新", "Auto refresh")),
                         ),

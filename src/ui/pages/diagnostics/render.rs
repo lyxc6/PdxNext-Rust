@@ -75,25 +75,45 @@ impl AppView {
                 ))
                 .into_any_element()
             } else {
-                empty_state(
-                    "◌",
-                    pick(lang, "尚无诊断快照", "No diagnostics snapshot yet"),
-                    pick(
-                        lang,
-                        "扫描游戏目录、应用数据与本进程状态。",
-                        "Scan game folders, app data and this process.",
-                    ),
-                    Some(action_button(
+                gpui_kit::component::empty::Empty::new()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                    .bg(gpui::rgb(theme::SURFACE()))
+                    .header(
+                        gpui_kit::component::empty::EmptyHeader::new()
+                            .media(
+                                gpui_kit::component::empty::EmptyMedia::new()
+                                    .with_variant(gpui_kit::component::empty::EmptyMediaVariant::Icon)
+                                    .child(gpui_kit::component::Icon::new(gpui_kit::component::IconName::Info)),
+                            )
+                            .title(gpui_kit::component::empty::EmptyTitle::new().child(pick(
+                                lang,
+                                "尚无诊断快照",
+                                "No diagnostics snapshot yet",
+                            )))
+                            .description(gpui_kit::component::empty::EmptyDescription::new().child(pick(
+                                lang,
+                                "扫描游戏目录、应用数据与本进程状态。",
+                                "Scan game folders, app data and this process.",
+                            ))),
+                    )
+                    .content(gpui_kit::component::empty::EmptyContent::new().child(action_button(
                         "diagnostics-start",
                         pick(lang, "开始扫描", "Start scan"),
                         ButtonKind::Primary,
                         cx.listener(|this, _, _, cx| this.refresh_diagnostics(cx)),
-                    )),
-                )
-                .into_any_element()
+                    )))
+                    .into_any_element()
             };
+            let resolution = crate::ui::motion::resolution(
+                &self.settings.ui_motion,
+                self.prefs.reduced_motion || cx.reduce_motion(),
+            );
+            let swap = self.diagnostics_view.tab_swap.clone();
             let mut panel = div()
                 .w_full()
+                .min_h(px(self.content_height.max(200.0)))
                 .flex()
                 .flex_col()
                 .gap_3()
@@ -106,15 +126,28 @@ impl AppView {
                     false,
                 ));
             }
-            return panel.child(body).into_any_element();
+            return panel
+                .child(
+                    div()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(swap.render("diagnostics-swap", resolution, body)),
+                )
+                .into_any_element();
         }
 
         let mut content = div().w_full().flex().flex_col().gap_3().child(header);
         if let Some(error) = self.diagnostics_view.operation_error.clone() {
-            content = content.child(info_banner(
-                format!("{} · {error}", pick(lang, "操作失败", "Operation failed")),
-                Tone::Red,
-            ));
+            content = content.child(
+                gpui_kit::component::alert::Alert::error(
+                    "diagnostics-operation-error",
+                    format!("{} · {error}", pick(lang, "操作失败", "Operation failed")),
+                )
+                .w_full(),
+            );
         }
         let resolution = crate::ui::motion::resolution(
             &self.settings.ui_motion,
@@ -160,7 +193,10 @@ impl AppView {
             cx.listener(move |this, index, window, cx| match *index {
                 0 => this.switch_diagnostics_tab(DiagnosticsTab::Performance, window, cx),
                 1 => this.switch_diagnostics_tab(DiagnosticsTab::Logs, window, cx),
-                _ => this.goto(Route::Crash, window, cx),
+                _ => {
+                    this.diagnostics_view.tab_swap.select(2, 1.0);
+                    this.goto(Route::Crash, window, cx);
+                }
             }),
         )
         .into_any_element()
@@ -185,7 +221,11 @@ impl AppView {
             .select(to as usize, (to - from).signum());
         self.diagnostics_view.stop();
         self.diagnostics_tab = tab;
-        self.goto(Route::Diagnostics, window, cx);
+        if self.route != Route::Diagnostics {
+            self.goto(Route::Diagnostics, window, cx);
+        } else {
+            cx.notify();
+        }
         self.diagnostics_view.active = true;
         match tab {
             DiagnosticsTab::Performance => self.start_process_sampling(cx),
@@ -289,6 +329,8 @@ impl AppView {
             None => (unavailable.clone(), String::new()),
         };
         let (working_set, working_unit) = pair(sample.and_then(|value| value.working_set));
+        let (private_working_set, private_working_unit) =
+            pair(sample.and_then(|value| value.private_working_set));
         let (private_bytes, private_unit) = pair(sample.and_then(|value| value.private_bytes));
         let cpu_value = ui
             .cpu_percent
@@ -314,8 +356,21 @@ impl AppView {
             (
                 pick(lang, "内存", "Memory").to_string(),
                 vec![
-                    (pick(lang, "工作集", "Working set").to_string(), working_set, working_unit),
-                    (pick(lang, "私有字节", "Private bytes").to_string(), private_bytes, private_unit),
+                    (
+                        pick(lang, "专用工作集", "Private working set").to_string(),
+                        private_working_set,
+                        private_working_unit,
+                    ),
+                    (
+                        pick(lang, "总工作集", "Total working set").to_string(),
+                        working_set,
+                        working_unit,
+                    ),
+                    (
+                        pick(lang, "专用提交量", "Private commit").to_string(),
+                        private_bytes,
+                        private_unit,
+                    ),
                     ("CPU %".to_string(), cpu_value, String::new()),
                 ],
             ),

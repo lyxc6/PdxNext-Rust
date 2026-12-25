@@ -260,6 +260,13 @@ impl SavesPage {
         self.can_continue
     }
 
+    pub(crate) fn set_preview_loading(&mut self, loading: bool) {
+        self.reset();
+        self.loading = loading;
+        self.metadata_loading = loading;
+        self.error = None;
+    }
+
     pub(crate) fn new(window: &mut Window, cx: &mut Context<AppView>, lang: Lang) -> Self {
         let input = cx.new(|cx| {
             InputState::new(window, cx)

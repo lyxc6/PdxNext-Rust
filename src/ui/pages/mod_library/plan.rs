@@ -4,6 +4,8 @@
 //! edits local playset membership; the loader/playsets pages activate a set.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::collections::{HashMap, HashSet};
 
 use crate::contracts::{ModEntry, ModSource, PlaySet};
@@ -26,16 +28,16 @@ pub(crate) enum ModLibraryFilter {
 pub(crate) struct ModLibraryPageState {
     pub(crate) target_playset_id: Option<String>,
     pub(crate) filter: ModLibraryFilter,
-    pub(crate) last_sync_sig: String,
     /// Cached derived flags for the current Mod inventory signature.
-    pub(crate) derived: DerivedFlags,
-    pub(crate) derived_sig: String,
-    pub(crate) derived_pending_sig: String,
+    pub(crate) derived: Rc<DerivedFlags>,
+    pub(crate) derived_sig: Option<(u64, String, String)>,
+    pub(crate) derived_pending_sig: Option<(u64, String, String)>,
     /// Cached descriptor dependencies keyed by `mod_stable_key`.
     pub(crate) dependencies: HashMap<String, Vec<String>>,
+    pub(super) files: Rc<HashMap<String, ModFiles>>,
     /// The last playsets the page read from the local store; used for
     /// membership lookups while async annotations catch up.
-    pub(crate) playsets: Vec<PlaySet>,
+    pub(crate) playsets: Rc<Vec<Rc<IndexedPlayset>>>,
     pub(crate) context_key: String,
     /// The detail drawer is hidden by the user (narrow overlay or drawer).
     pub(crate) detail_closed: bool,
@@ -46,16 +48,22 @@ impl Default for ModLibraryPageState {
         Self {
             target_playset_id: None,
             filter: ModLibraryFilter::All,
-            last_sync_sig: String::new(),
-            derived: DerivedFlags::default(),
-            derived_sig: String::new(),
-            derived_pending_sig: String::new(),
+            derived: Rc::default(),
+            derived_sig: None,
+            derived_pending_sig: None,
             dependencies: HashMap::new(),
-            playsets: Vec::new(),
+            files: Rc::default(),
+            playsets: Rc::default(),
             context_key: String::new(),
             detail_closed: false,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ModFiles {
+    pub(super) has_directory: bool,
+    pub(super) thumbnail: Option<PathBuf>,
 }
 
 thread_local! {
@@ -66,10 +74,6 @@ pub(crate) fn with_page_state<R>(f: impl FnOnce(&mut ModLibraryPageState) -> R) 
     PAGE_STATE.with(|cell| f(&mut cell.borrow_mut()))
 }
 
-pub(crate) fn page_state_snapshot() -> ModLibraryPageState {
-    PAGE_STATE.with(|cell| cell.borrow().clone())
-}
-
 /// Stable identity for a Mod. The contract with the playset domain is the Mod
 /// id as stored by the game/loader; the Workshop id is only a suffix in that
 /// id. We never guess a different identity.
@@ -77,27 +81,26 @@ pub(crate) fn mod_stable_key(entry: &ModEntry) -> String {
     entry.id.trim().to_ascii_lowercase()
 }
 
-fn playset_contains(playset: &PlaySet, entry: &ModEntry) -> bool {
-    let key = mod_stable_key(entry);
-    playset.mods.iter().any(|item| {
-        let member = item.mod_id.trim().to_ascii_lowercase();
-        member == key
-    })
+#[derive(Debug)]
+pub(crate) struct IndexedPlayset {
+    pub(crate) set: PlaySet,
+    members: HashMap<String, bool>,
 }
 
-/// Whether the entry is a member of the set, regardless of the member's
-/// enabled flag. A disabled member is still joined.
-pub(crate) fn member_of(playset: &PlaySet, entry: &ModEntry) -> bool {
-    playset_contains(playset, entry)
-}
+impl IndexedPlayset {
+    pub(crate) fn new(set: PlaySet) -> Self {
+        let mut members = HashMap::with_capacity(set.mods.len());
+        for member in &set.mods {
+            members
+                .entry(member.mod_id.trim().to_ascii_lowercase())
+                .or_insert(member.enabled);
+        }
+        Self { set, members }
+    }
 
-pub(crate) fn member_enabled(playset: &PlaySet, entry: &ModEntry) -> Option<bool> {
-    let key = mod_stable_key(entry);
-    playset
-        .mods
-        .iter()
-        .find(|item| item.mod_id.trim().to_ascii_lowercase() == key)
-        .map(|item| item.enabled)
+    pub(crate) fn member_enabled(&self, entry: &ModEntry) -> Option<bool> {
+        self.members.get(&mod_stable_key(entry)).copied()
+    }
 }
 
 #[cfg(test)]
@@ -181,7 +184,7 @@ pub(crate) struct DerivedFlags {
 pub(crate) fn filter_rows(
     rows: &[ModEntry],
     filter: ModLibraryFilter,
-    target: Option<&PlaySet>,
+    target: Option<&IndexedPlayset>,
     flags: &DerivedFlags,
     game_version: &str,
 ) -> Vec<ModEntry> {
@@ -191,11 +194,11 @@ pub(crate) fn filter_rows(
             ModLibraryFilter::Workshop => entry.source == ModSource::Workshop,
             ModLibraryFilter::Local => entry.source == ModSource::Local,
             ModLibraryFilter::Unassigned => target
-                .map(|set| !member_of(set, entry))
+                .map(|set| set.member_enabled(entry).is_none())
                 .unwrap_or(true),
-            ModLibraryFilter::InTarget => target.map(|set| member_of(set, entry)).unwrap_or(false),
+            ModLibraryFilter::InTarget => target.is_some_and(|set| set.member_enabled(entry).is_some()),
             ModLibraryFilter::OutsideTarget => target
-                .map(|set| !member_of(set, entry))
+                .map(|set| set.member_enabled(entry).is_none())
                 .unwrap_or(true),
             ModLibraryFilter::VersionMismatch => {
                 crate::ui::pages::mod_library::helpers::mod_supported_mismatch(
@@ -293,8 +296,18 @@ mod plan_b_tests {
     fn disabled_members_still_count_as_joined() {
         let e = entry("ugc_3344414337.mod", Some("3344414337"), ModSource::Workshop, "1.16.*");
         let set = playset("s1", "Current", &[("ugc_3344414337.mod", false)]);
-        assert!(member_of(&set, &e));
-        assert_eq!(member_enabled(&set, &e), Some(false));
+        let indexed = IndexedPlayset::new(set);
+        assert!(indexed.member_enabled(&e).is_some());
+        assert_eq!(indexed.member_enabled(&e), Some(false));
+    }
+
+    #[test]
+    fn member_index_keeps_the_first_normalized_match() {
+        let row = entry("mod/qa.mod", None, ModSource::Local, "1.16.*");
+        let set = playset("s1", "Target", &[(" MOD/QA.MOD ", false), ("mod/qa.mod", true)]);
+        let indexed = IndexedPlayset::new(set);
+        assert_eq!(indexed.member_enabled(&row), Some(false));
+        assert_eq!(indexed.member_enabled(&entry("qa.mod", None, ModSource::Local, "1.16.*")), None);
     }
 
     #[test]
@@ -322,7 +335,7 @@ mod plan_b_tests {
         let a = entry("ugc_3344414337.mod", Some("3344414337"), ModSource::Workshop, "1.16.*");
         let b = entry("local_b.mod", None, ModSource::Local, "1.16.*");
         let rows = vec![a.clone(), b.clone()];
-        let target = playset("s1", "Target", &[("ugc_3344414337.mod", false)]);
+        let target = IndexedPlayset::new(playset("s1", "Target", &[("ugc_3344414337.mod", false)]));
         let flags = DerivedFlags::default();
         assert_eq!(
             filter_rows(&rows, ModLibraryFilter::Workshop, Some(&target), &flags, "1.16.0")

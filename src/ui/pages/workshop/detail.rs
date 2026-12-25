@@ -48,6 +48,7 @@ impl AppView {
             account_error: None,
             segment_translations: HashMap::new(),
             segment_errors: HashMap::new(),
+            translating_segments: Default::default(),
             translation_busy: false,
             comments: None,
             comments_start: 0,
@@ -55,6 +56,7 @@ impl AppView {
             comments_error: None,
             changelog: None,
             changelog_page: 1,
+            changelog_result_page: 1,
             changelog_loading: false,
             changelog_error: None,
             gallery: HashMap::new(),
@@ -435,7 +437,10 @@ impl AppView {
                 if let Some(detail) = this.workshop_ui.detail.as_mut() {
                     detail.changelog_loading = false;
                     match result {
-                        Ok(changelog) => detail.changelog = Some(changelog),
+                        Ok(changelog) => {
+                            detail.changelog = Some(changelog);
+                            detail.changelog_result_page = page;
+                        }
                         Err(error) => detail.changelog_error = Some(error.to_string()),
                     }
                     cx.notify();

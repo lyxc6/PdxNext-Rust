@@ -27,7 +27,7 @@
 | LIB-02 | 解析 `launcher-settings.json` 三处位置、别名、能力、版本与缺失路径 | `games::probe_game_path`, `games::known_support` | PASS | `tests/games_playsets.rs` 覆盖三处、别名、CS1 launch-only、CS2 完整能力。 |
 | LIB-03 | 游戏库封面网格 + 选中详情、支持等级、能力详情与空态 | `Route::Library`, `page_library` | PASS | `evidence/screenshots/ui-polish/baseline-library.png`、`after-library.png`、窄窗改后图；真实封面、键盘选择与能力门控。 |
 | LIB-04 | 游戏库单击预览、双击/右键/键盘切换当前游戏并持久化 | `set_active_game`, `settings.selected_game_id`, `page_library` | NOT_RUN | 规范改为切换只在游戏库：单击预览不切、双击设当前并回首页、右键启动/设当前/打开目录、键盘可达。旧实测用顶栏切换器，已不符合新规范，需按新交互重测；持久化仍走 `selected_game_id`。 |
-| HOME-01 | 主页首屏预览、后台校验和换图 | `home_preview`, `render_home_backdrop`, `BoundedImageCache` | PARTIAL | 2026-12-23，主页、图片缓存和更新状态 60 项测试通过。Windows 隔离目录热启动首张采样已有背景与字标，损坏新图时旧图保留。连续换图 30 次均成功，210 个采样无底色。弱网、全部缩放与性能档、真实存档变更未穷尽。见 `evidence/qa/home-startup.md`。 |
+| HOME-01 | 主页首屏预览、后台校验和换图 | `home_preview`, `render_home_backdrop`, `BoundedImageCache` | PARTIAL | 2026-12-23，主页、图片缓存和更新状态 60 项测试通过。Windows 隔离目录热启动首张采样已有背景与字标，损坏新图时旧图保留。连续换图 30 次均成功，210 个采样无底色。弱网、全部缩放与性能档、真实存档变更未穷尽。见 `evidence/qa/home-startup.md`。 2026-12-25，窗口实测离线从游戏库切换三款游戏，首次换图期间保留上一张背景，再次切回 CK3 的约 400 ms 采样已显示对应背景和字标。见 `evidence/qa/home-art-speed.md`。CS2 官方缓存背景对照复测，调整前 1.5 秒仍是旧背景，调整后 1 秒采样已显示完整官方背景。随后加入游戏库预加载与首页同步呈现。Windows 对照中首次切入 CS2 约 390 ms 的采样已同时显示字标与背景，预选后约 134 ms。继续保留部分验收，详见 `docs/acceptance/HOME-ART-PERFORMANCE.md`。 |
 | HOME-02 | 首页启动区移除更多菜单 | `page_home`, `home_action_layout` | PASS | 2026-12-23，宽窗点击旧按钮位置无菜单，缩到最小窗口仍居中。100% 与 200% 文字缩放布局测试通过。截图见 `evidence/screenshots/home-verified/`。 |
 | LAUNCH-01 | 构建启动计划、官方/用户参数与失败提示 | `launch::build_plan`, `launch::launch` | PARTIAL | `tests/games_playsets.rs` 验证计划与无害 helper 进程；真实游戏 exe 未启动。 |
 | LAUNCH-02 | 继续存档、启动前对齐活动播放集、替代 exe 与参数编辑 | `launch_active_with`, `launch::checked::run` | PARTIAL | 隔离目录和替代进程实测首页、游戏库跨游戏启动 CK3，补建 4 份注册文件后 17 项顺序一致。模拟缺两项，取消保留原配置，确认仅写 15 项，播放集仍启用 17 项。games_playsets 24 项通过，覆盖继续参数、全禁用及 Victoria 3 启动失败恢复。CK3 实机结果见 LAUNCH-03。继续按钮和参数编辑界面未测。 |
@@ -45,18 +45,23 @@
 | MOD-02 | 打开本地目录、Steam 页面、工坊详情与安装状态 | `page_mod_library`, `workshop` | PARTIAL | 目录、工坊详情与浏览器入口已接。HOI4 隔离缓存图片在列表和详情一致，缺图回退来源图标。一代在线预览未取得，真实 Steam 下载状态未验证。 |
 | MOD-FILTER-UI | Mod 库来源分段筛选与游戏库样式统一 | `shared_page::segmented_choice` | PARTIAL | 一代 85 项，工坊筛选、表头与大小单位、选中与悬停、说明换行、窄窗收起保持选中通过。Windows 150%，应用缩放 100% / 125%。HOI4 列表 ↑↓ 通过。分段键盘切换、其他系统 DPI 未测，超长名自适应行高未实现。见 evidence/qa/modlib-inventory.md。 |
 | MOD-03 | 方案 B：Mod 库只做库存管理与加入目标本地播放集 | `page_mod_library`, `PlaySetService::add_mods` | PARTIAL | HOI4 隔离实测可从未激活本地集选择目标，单项加入不激活，加载文件哈希不变。停用成员与去重经单测覆盖，批量加入 UI 未实现。工坊往返位置未测。一代纯资产仅查看，代码插件可加入，未写 Skyve。见 evidence/qa/modlib-inventory.md。 |
+| MOD-03-TARGET | Mod 库顶部目标播放集 | 官方 Select、Mod 库列表缓存与成员索引 | PARTIAL | HOI4 隔离实测通过鼠标及键盘切换、目标集内筛选、行与详情刷新、单项加入和 125% 字号缩放下的窄窗切换。截图中的真实 CK3 库存耗时未测。见 evidence/qa/modlib-target-playset.md。 |
 | WS-01 | 工坊浏览、搜索、筛选、排序、详情与依赖 | `workshop::online::{browse,detail,comments,changelog}`, `src/ui/pages/workshop/**` | PASS | 本地扫描、缓存、六档排序、依赖树与详情；`tests/workshop_studio_ui.rs` 7/7。联机浏览、搜索、详情、依赖、评论与更新日志由 `tests/workshop_live.rs` 独立 smoke 实测通过（CS1 与 V3 在线 + 断网缓存回落）。 |
+| WS-COVER-PERF | 工坊封面按显示尺寸解码 | Steam 创意工坊 → 工坊视图 | PASS（Steam 离线夹具） | Release 实测网格、紧凑和详细列表。8 页夹具第 8 页专用工作集从 154.4 MiB 降至 86.3–86.4 MiB。Paradox Mods 卡片实测 NOT_RUN。见 [验收记录](../../evidence/qa/launcher-memory.md)。 |
 | WS-02 | 缓存封面与元数据、离线回落 | `workshop::load_cached_workshop_items`, `refresh_workshop_page` | PASS | 真实缓存扫描与合并；`tests/steam_workshop.rs` 13/13；curl 手动代理已接并脱敏。 |
+| WS-MEM | 工坊列表封面缓存回收 | Steam 创意工坊、共享图片缓存 | PASS | Windows 调试构建用 8 页、240 张离线封面对照。512 MB 档第 8 页的专用工作集从 85.8 MiB 降到 54.3 MiB，专用提交量从 206.5 MiB 降到 147.0 MiB。切换 128 MB 档后可返回第 8 页并逐页翻回第一页，封面正常显示。Release 新版和 Paradox Mods 桌面入口未复测。见 [验收记录](../../evidence/qa/launcher-memory.md)。 |
 | WS-03 | Steamworks 订阅、取消订阅与下载状态回流 | `workshop::subscription::{status,subscribe,unsubscribe}`, `--steam-host workshop_*` | PARTIAL | 短命宿主已接通 Steamworks：CS1（app 255710）实机读回 `stateBits=5`（已订阅+已安装）。真实订阅/取消订阅写入与下载状态回流**未执行**（会改用户账号状态）；V3 取接口路径已修但未复测。旧的 `workshop-actions.json` 本地队列已从代码中移除，页面直接调用 Steamworks 宿主并按读回状态显示订阅、安装、等待与下载。 |
 | WS-04 | 统一下载管理、历史和失败提示 | 创意工坊 → 下载管理 | PARTIAL | 隔离实测两种平台任务、活动数量、搜索和错误重试。模拟 Steam 等待项启动后恢复。Steam 由客户端管理下载，Paradox SDK 宿主尚未提供传输字节和速度。真实 Steam 下载及逐款回归未测。 |
 | PDX-01 | Paradox Mods 匿名目录、详情、来源切换与缓存 | 创意工坊 | PARTIAL | 都市 II 实测单来源目录和详情，CK3 实测双来源切换、Paradox 搜索与分页、Steam 默认目录和已安装列表。缓存回落和时间单测通过，桌面断网未测。逐款目录证据见 [能力核查](PARADOX-MODS-CAPABILITIES.md)。 |
-| PDX-02 | 隔离 SDK 启动、搜索、关闭与重启 | `--probe-paradox-sdk` | FAIL | Windows 本机宿主两次启动并关闭成功，SDK 对 CS2 匿名目录查询两次返回 `Forbidden`。同游戏公开 HTTP 目录可读。SDK DLL 未打包。 |
-| PDX-02A | 登录后只读查询都市 II 云端播放集 | AccountService → SDK List | FAIL | 2026-12-24 真实会话通过 SDK 校验，待确认法律文件为 0。在线列表接口返回 forbidden-access，SDK 外层将其包装成成功加错误。宿主现在保留拒绝访问错误，创建和订阅未执行。 |
+| PDX-02 | 隔离 SDK 启动、搜索、关闭与重启 | `--probe-paradox-sdk` | PASS | SDK 2.5.0 独立宿主以两个独立目录启动，均成功读取匿名目录并关闭。双 SDK 开发包另见 SDK-01。 |
+| SDK-01 | 安装版与便携版内置 Steam 与 Paradox SDK | Inno 安装器、便携 ZIP、Steam 宿主、Paradox 宿主 | PARTIAL | 本地开发包的 199 项应用文件在两种交付方式均通过 SHA-256 校验。Paradox 自包含宿主报告 SDK 2.5.0 并完成都市 II 匿名目录查询和关闭。用本地 Valve 签名 DLL 运行 12 个不同的 Steam App ID，9 个初始化并完成读取，859580、203770、42960 返回初始化失败。正式 SDK 输入、干净 Windows 镜像和账号写操作未验收。 |
+| SDK-02 | SDK 随完整软件更新与回滚 | 关于 → 更新，退出后更新助手 | PARTIAL | 实际便携 ZIP 更新核对了 199 项文件。隔离 Windows PowerShell 更新助手测试覆盖旧运行时清理、文件占用回退和中断后从更新记录恢复，核对旧文件、数据目录和便携标记。当前用户安装版用隔离 Inno 安装替换了一份故意损坏的 SDK，核对新包 199 项文件、安装模式和数据。便携 ZIP 下载、持久化和就绪恢复测试通过。全局安装权限提示及真实账户下的更新后操作未实测。 |
+| PDX-02A | 登录后只读查询都市 II 云端播放集 | AccountService → SDK List | PASS | SDK 1.31.0 携带版本及都市 II 游戏标识时返回 HTTP 403。独立宿主迁移至 SDK 2.5.0 后，真实账号读到两个云端播放集并核对成员。 |
 | PDX-02B | Paradox 法律文件 | 设置 → 账号 → 查看法律文件，云端播放集提示 | PARTIAL | 按账号、游戏和文件版本保存记录。58 项模块测试、宿主自测及隔离模拟提交、回查、重开和换号通过。2026-12-24 复现并修复确认最后一份文件时两条提示的无障碍节点 ID 重复导致的崩溃。模拟账号实际点击确认、关闭、重开通过。用户本人确认后，两代都市的 SDK 待确认数均为 0，修复版真实账号页复核通过。云端播放集提示入口未测。 |
-| PDX-03 | 播放集缺失项预览、批量下载与重试 | 播放集 → 云端播放集 → 核对缺失项 | PARTIAL | 100% 字体缩放 2 项和 150% 字体缩放 39 项通过实际点击。实测全选、取消全选、单选和滚动。独立模拟宿主覆盖创建、部分失败、重开恢复、重试与安装读回。真实接口拒绝访问，服务端下载与其他游戏的落盘格式未验收。见 [下载验收](../../evidence/qa/downloads-2026-12-24.md)。 |
-| PDX-03A | 导出都市 II 已启用的缺失项到 Skyve | 播放集 → 补齐缺失 Mod → 导出到 Skyve | PARTIAL | 隔离构建实点导出 39 项并核对 JSON。真实 SDK 列表再次返回 forbidden，Skyve 本人导入及下载未执行。见 [Skyve 对照](CS2-SKYVE-DOWNLOADS.md)。 |
+| PDX-03 | 播放集缺失项预览、批量下载与重试 | 播放集 → 云端播放集 → 核对缺失项 | PARTIAL | 100% 字体缩放 2 项和 150% 字体缩放 39 项通过实际点击。实测全选、取消全选、单选和滚动。独立模拟宿主覆盖创建、部分失败、重开恢复、重试与安装读回。SDK 2.5.0 使用真实账号完成一项已订阅 Mod 的预览、修复下载、隔离安装及扫描读回。真实新订阅和其他游戏安装格式未验收。见 [新版 SDK 核查](CS2-SKYVE-DOWNLOADS.md)。 |
+| PDX-03A | 导出都市 II 已启用的缺失项到 Skyve | 播放集 → 补齐缺失 Mod → 导出到 Skyve | PARTIAL | 隔离构建实点导出 39 项并核对 JSON。Skyve 导入及代为下载未执行。见 [Skyve 对照](CS2-SKYVE-DOWNLOADS.md)。 |
 | PDX-04 | 混合播放集双向同步、冲突暂停和保留选择 | 播放集 → 云端播放集 | PARTIAL | 已接绑定、冲突差异、应用本地结果及成功基线持久化。模拟两端覆盖陈旧选择、账号切换、跨端部分失败与重复同步。当前 SDK Setter 没有可验证的条件写入接口，需要修改云端的选择禁用。真实云端读回未测。 |
-| PDX-05 | 逐款完成订阅、下载、排序并验证游戏内加载 | 游戏库 → 创意工坊 → 播放集 | NOT_RUN | 缺授权测试账号与播放集，SDK 匿名目录验证受阻。真实账号、订阅及游戏配置保持只读。 |
+| PDX-05 | 逐款完成订阅、下载、排序并验证游戏内加载 | 游戏库 → 创意工坊 → 播放集 | NOT_RUN | 目前只完成都市 II 已订阅 Mod 的真实下载验证。逐款订阅、排序及游戏内加载待测。 |
 | STUDIO-01 | 按游戏创建本地 Mod 草稿与描述符 | `mod_studio::create_draft`, `page_mod_studio_real` | PASS | 真实创建 legacy 与 metadata 草稿；`tests/workshop_studio_ui.rs`、`tests/dlc_studio.rs`。 |
 | STUDIO-02 | 编辑草稿、标签、可见性、描述与 YouTube | `save_draft`, `StudioUi` 表单 | PARTIAL | 名称、版本、支持版本、标签、描述、YouTube、可见性保存回读可用；多语言、附件和截图完整编辑未实现。 |
 | STUDIO-03 | 绑定工坊条目与发布字段预览 | `bind_workshop_id`, `preview_publish` | PASS | 本地 sidecar 绑定与发布载荷预览可用；`tests/workshop_studio_ui.rs`。 |
@@ -71,12 +76,15 @@
 | SAVE-02 | 存档备份到独立 data root 与配额提示 | `saves::backup` | PASS | `tests/saves_achievements_crash.rs`；UI 双栏备份页。 |
 | SAVE-03 | 恢复副本、移入回收区、清理旧与孤儿备份 | `saves::{restore,trash,cleanup}` | PASS | `tests/saves_achievements_crash.rs`；UI 有动作。 |
 | SAVE-04 | 继续游戏与恢复后启动 | `launch_active_with(true)`, Home 继续按钮 | PARTIAL | 继续按钮传 `--continuelastsave` 并连接保存状态；真实继续游戏内验证 NOT_RUN。 |
+| SAVE-05 | 存档排序工具栏与右键菜单 | `saves::render`, `saves::interactions` | PARTIAL | 2026-12-25，Windows 隔离数据根下从侧栏进入 CK3 存档，验证宽窄布局、鼠标与键盘排序、Esc、整行和空态右键、更多、刷新与 F5、清除搜索、复制名称和备份路径、备份、清理临时文件和取消永久删除。存档页单测 18 项通过。打开目录的资源管理器结果、恢复与移入回收站的执行未验证。截图见 `evidence/screenshots/saves-page-menu.png` 与 `evidence/screenshots/saves-row-menu.png`。 |
 | ACH-01 | 本地化成就名、描述与图标 | `achievements::load_achievements` | PASS | 真实本地化 218、298、226、152 等；`tests/saves_achievements_crash.rs`。 |
 | ACH-02 | 解锁状态、时间、全球比例、筛选搜索 | `achievements::steamworks`, `achievements::steam_cache` | PASS | 短命宿主进程实机读回真实 Steam 客户端数据：CS1 135/22、V3 152/27、CK3 218/55，含解锁时间与全球比例，缓存路径一致；`tests/achievements_steam.rs`（真实数据为 `#[ignore]` 独立 smoke）+ fixture 单测。页面级 GUI 交互未实测（无可交互桌面）。 |
 | CRASH-01 | 日志定位、候选 Mod 关联与多候选证据 | `crash::analyze_crashes` | PARTIAL | 真实日志扫描与候选发现可用，`tests/saves_achievements_crash.rs`；候选跳转和事件日志未实现。 |
 | DIAG-01 | 日志、缓存、网络、启动耗时与脱敏报告 | `diagnostics::collect` | PASS | `tests/diagnostics.rs`；`evidence/qa/settings-mcp-diagnostics.json`；UI `evidence/screenshots/history/v3/v3-diagnostics.png`。实时性能和缓存清理未实现。 |
+| DIAG-MEM | 启动器专用工作集与进程内存详情 | 诊断 → 性能与缓存 → 启动器 | PASS | Release 实测同一 PID。图表读专用工作集，详情另列总工作集与专用提交量。见 [验收记录](../../evidence/qa/launcher-memory.md)。 |
 | SET-01 | 语言、紧凑列表、代理与更新日志等 UI | `settings::{load,save}`, `Route::Settings` | PARTIAL | 常用开关与代理地址保存可用；主题、背景、翻译等大量字段仍只读或部分无消费者。 |
 | SET-02 | 持久化与凭据脱敏 | `SettingsStore`, `effective_proxy` | PASS | `tests/settings_mcp_diagnostics.rs`、`tests/runtime_integration_fixes.rs`；代理透传并脱敏。 |
+| SET-MEM | 缓存预算及降档回收 | 设置 → 性能与动效 → 缓存预算 | PASS | Release 工坊夹具实测 512 → 128 档，受管缓存从 97.3 MiB 降到 31.8 MiB。返回工坊第 8 页仍可用。见 [验收记录](../../evidence/qa/launcher-memory.md)。 |
 | ACC-01 | Steam 状态、Paradox 登录与本地会话 | 设置 → 账号 | PARTIAL | Paradox 登录、续期、切换与本地退出已接入。使用模拟账号响应验证 DPAPI 恢复、过期阻断、退出与旧租约失效。待授权账号验证服务端登录、续期与撤销。 |
 | MCP-01 | 客户端配置、密钥管理、只读与读写模式 | `mcp`, `pdxnext-mcp` | PASS | `evidence/qa/mcp-smoke.json`；错误密钥、禁用、审计、明文密钥不外泄。 |
 | MCP-02 | 工具清单、授权拒绝与调用记录 | `handle_request` | PASS | 9 只读、22 授权工具、白名单写、审计落盘；每密钥能力和有效期未实现。 |
@@ -88,6 +96,7 @@
 | UI-03 | 单一 36 DIP 自绘窗口栏、Windows 外壳行为与 DPI | `src/ui/shell/**` | NOT_RUN | 规范：单一 36 DIP 窗口栏，全路由使用统一不透明 `TOPBAR`；无独立顶栏、路由页名与全局游戏选择器，左侧固定品牌。折叠键位于侧栏首行且展开/折叠两态均可点击；首页原画仅在顶栏下、侧栏右的内容容器内按实际宽高填充、居中并裁剪。拖动/双击/右键系统菜单/四边缩放/边缘贴靠/Win11 Snap Layouts/DWM 圆角投影/置顶/关闭悬停红待完整实机验收（100%/150%/200%）。 |
 | QA-01 | 回归测试、真实数据只读与写入验收 | `cargo test --locked`, 独立脚本 | PASS | `evidence/logs/test/integration-test-final.log` 全绿；真实探针 COMPLETE；可逆 HOI4 写入 PASS。 |
 | QA-02 | 同机 WinUI 与 Rust Release 帧级性能对照 | `tools/perf-bench.ps1` | NOT_RUN | `evidence/perf/results.md`：`PERF_RESULT=UNKNOWN`，无 PresentMon，未采集帧或滚动 p95。 |
+| QA-02A | Rust 子页面打开的可见响应和过渡 | Windows 输入与屏幕像素采样 | PARTIAL | 已测模组库存宽窄详情、主导航、Steam 工坊详情与标签、成就详情。库存文件探测和导航保存移到后台后，Debug 实测库存点选、宽窄详情、侧栏导航和重启恢复。Release 优化复测、真实 Present 帧时间及阶段归因待测。见 [子页面打开性能测量](../../evidence/qa/transition-performance.md)。 |
 | QA-03 | Release 无参数实机启动、逐页导航与打包 smoke | Release 与 installer | PARTIAL | 窗口级导航、创建播放集、搜索、滚动、安装烟测通过；GUI subsystem 验证只弹应用窗口。真实游戏进程与游戏内验证未跑。 |
 
 ## 游戏 × 能力矩阵
@@ -134,6 +143,11 @@ EU4、Imperator、Millennia、AoW4、Prison Architect 在本机未安装，仅�
 
 | 项目 | 状态 | 本轮证据 |
 | --- | --- | --- |
-| 创意工坊平台入口 | PASS | CK3 宽窗从「更多」打开 Paradox Mods，返回 Steam 后进入真实条目并回到浏览页。窄窗「更多」可见 Paradox 入口，点击「下载管理」进入统一下载页。都市 II 无 Steam 入口。 |
+| 创意工坊平台入口 | PASS | Windows 当前调试构建实测 CK3 目录顶部的 Steam 创意工坊和 Paradox Mods 同级标签。切换后两边分别保留搜索词、第 2 页和滚动位置，Paradox 标签筛选保留，两边详情均返回所属目录。Steam 宽窗没有「更多」，窄窗「选项」提供筛选、排序和视图，左侧「下载管理」可直接打开。都市 II 直接进入 Paradox Mods，没有平台选择。工坊相关单测 102 项通过。截图见 [平台入口验收](../../evidence/screenshots/workshop-source-tabs/)。 |
 | Paradox Mods 详情 | PARTIAL | 都市 II 的 Map Generator（168768）实测长 Markdown 简介、9 张图的前后切换、放大和还原、窄窗布局、返回目录。修正详情分区标题复用无障碍节点 ID 导致的闪退。有依赖条目、图片请求失败重试及实际订阅、取消订阅和下载未复测。 |
+| Paradox Mods 讨论与版本 | PARTIAL | 隔离 Windows 构建打开 Skyve（75804），实测真实讨论及第二页追加、展开 v1.4.0 日志、历史版本翻页和进入 v1.4.0 单独详情。版本 78 的 ZIP 从应用保存成功，大小 9,143,709 字节，读取归档内 Skyve.App.dll 版本为 1.4.0。Steam 用 CK3 原网格和真实条目复查了评论、更新日志及「更多」菜单。SDK 2.5 宿主构建及论坛引用格式测试通过。已关联账号的发帖与指定帖回复仍需在获准测试主题实测。 |
+| Paradox Mods 目录与详情对齐、内容翻译 | PASS | 当前 Windows 调试构建在隔离数据根实测 CK3 从 Steam「更多」切入、目录译名与翻页、键盘打开另一条目及译文隔离、HTML 简介和加载后的论坛补译。都市 II 直接进入并搜索 Skyve，窄窗验证单列详情和历史版本 v1.4.0 的译文。以缺少 API 配置的隔离设置验证失败时保留原文并可单段重试。工坊相关单测 45 项通过。截图见 [本轮验收](../../evidence/screenshots/paradox-ui-translation/)。 |
+| Steam 与 Paradox Mods 翻译目标语言 | PASS | 旧构建在隔离数据根中读到缓存目录的旧中文设置，英文界面选择跟随后仍得到中文。当前 Windows 调试构建以相同配置实测 CK3 Steam 的英文原文、中文条目英译，以及从「更多」进入 Paradox Mods 后将土耳其语条目译成英文。英文界面显式选中文后回到详情，旧英文译文已清除，再翻译得到中文。中文界面跟随设置译为中文。两平台均实测失败后保留原文、恢复服务后单段重试成功，并检查了 Paradox 历史版本日志的翻译入口。工坊相关单测 102 项通过。截图见 [翻译目标语言验收](../../evidence/screenshots/workshop-target-language/)。 |
+| Paradox Mods 整页翻译反馈 | PASS | Windows 调试构建在三个隔离数据根打开 CK3 的 Strategyturk 土耳其语补丁（11367），从简介正文右键执行「翻译本页」。关闭翻译时只显示一条设置提示，连接失败时保留原文并显示一个「重试翻译」按钮，点击可重新发起。开启 Google 翻译后在同一页看到简介和更新日志的中文译文。工坊相关单测 86 项通过。 |
 | 全站基础样式 | PARTIAL | 本轮开发构建和创意工坊相关 42 项测试通过，隔离数据根的 Windows 桌面进程导航 16 个路由并正常退出。共享空白、加载和错误组件已对齐，统一下载页去掉独立标题并采用共享状态。逐页宽窄窗、完整键盘路径和多 DPI 视觉验收待做。 |
+| 下拉菜单标准尺寸 | PARTIAL | Windows 150% 系统 DPI 下，应用字号 100% 宽窗和 125% 窄窗实测下载管理筛选、Mod 库排序、设置分类及字体搜索。下载管理搜索与筛选触发区等高，窄窗换行。隔离演示数据的 16 路由导航通过，定向单测 126 项通过。真实游戏数据的动态详情菜单及其他系统 DPI 未逐项实点。见 [下载管理窄窗](../../evidence/screenshots/dropdown-standard-downloads-125.png)、[设置窄窗](../../evidence/screenshots/dropdown-standard-settings-125.png) 和 [路由日志](../../evidence/logs/dropdown-standard-page-smoke.log)。 |

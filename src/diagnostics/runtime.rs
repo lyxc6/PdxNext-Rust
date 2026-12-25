@@ -98,6 +98,7 @@ pub fn probe_network(settings: &AppSettings) -> NetworkProbe {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ProcessSample {
     pub working_set: Option<u64>,
+    pub private_working_set: Option<u64>,
     pub private_bytes: Option<u64>,
     pub handles: Option<u32>,
     pub threads: Option<u32>,
@@ -489,6 +490,14 @@ unsafe fn sample_handle(
 
     #[repr(C)]
     #[derive(Default)]
+    struct ExtendedMemoryCounters {
+        base: MemoryCounters,
+        private_working_set: usize,
+        shared_commit: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
     struct IoCounters {
         read_operations: u64,
         write_operations: u64,
@@ -507,7 +516,7 @@ unsafe fn sample_handle(
         fn GetProcessIoCounters(process: windows_sys::Win32::Foundation::HANDLE, counters: *mut IoCounters) -> i32;
         fn GetExitCodeProcess(process: windows_sys::Win32::Foundation::HANDLE, code: *mut u32) -> i32;
         fn K32GetProcessMemoryInfo(process: windows_sys::Win32::Foundation::HANDLE,
-            counters: *mut MemoryCounters, size: u32) -> i32;
+            counters: *mut std::ffi::c_void, size: u32) -> i32;
     }
 
     let (mut created, mut exited, mut kernel, mut user) = (
@@ -527,18 +536,25 @@ unsafe fn sample_handle(
         return None;
     }
 
-    let mut memory = MemoryCounters {
-        size: std::mem::size_of::<MemoryCounters>() as u32,
-        ..Default::default()
+    let mut memory = ExtendedMemoryCounters::default();
+    let extended_size = std::mem::size_of::<ExtendedMemoryCounters>() as u32;
+    memory.base.size = extended_size;
+    let has_extended_memory = K32GetProcessMemoryInfo(
+        process, std::ptr::from_mut(&mut memory).cast(), extended_size,
+    ) != 0;
+    let has_memory = has_extended_memory || {
+        let base_size = std::mem::size_of::<MemoryCounters>() as u32;
+        memory.base.size = base_size;
+        K32GetProcessMemoryInfo(process, std::ptr::from_mut(&mut memory.base).cast(), base_size) != 0
     };
-    let has_memory = K32GetProcessMemoryInfo(process, &mut memory, memory.size) != 0;
     let mut handles = 0;
     let has_handles = GetProcessHandleCount(process, &mut handles) != 0;
     let mut io = IoCounters::default();
     let has_io = GetProcessIoCounters(process, &mut io) != 0;
     Some(ProcessSample {
-        working_set: has_memory.then_some(memory.working_set as u64),
-        private_bytes: has_memory.then_some(memory.private_bytes as u64),
+        working_set: has_memory.then_some(memory.base.working_set as u64),
+        private_working_set: has_extended_memory.then_some(memory.private_working_set as u64),
+        private_bytes: has_memory.then_some(memory.base.private_bytes as u64),
         handles: has_handles.then_some(handles),
         threads: {
             let pid = GetProcessId(process);

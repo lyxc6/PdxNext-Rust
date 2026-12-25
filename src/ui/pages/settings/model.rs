@@ -171,19 +171,21 @@ pub(crate) enum SettingsSection {
     Performance,
     Network,
     Language,
+    Shortcuts,
     Accounts,
     Mcp,
     Updates,
 }
 
 /// Visual order of the category navigation.
-pub(super) const SETTINGS_NAV_ORDER: [SettingsSection; 9] = [
+pub(super) const SETTINGS_NAV_ORDER: [SettingsSection; 10] = [
     SettingsSection::General,
     SettingsSection::Appearance,
     SettingsSection::Typography,
     SettingsSection::Performance,
     SettingsSection::Network,
     SettingsSection::Language,
+    SettingsSection::Shortcuts,
     SettingsSection::Accounts,
     SettingsSection::Mcp,
     SettingsSection::Updates,
@@ -199,15 +201,16 @@ impl SettingsSection {
             SettingsSection::Performance => 3,
             SettingsSection::Network => 4,
             SettingsSection::Language => 5,
-            SettingsSection::Accounts => 6,
-            SettingsSection::Mcp => 7,
-            SettingsSection::Updates => 8,
+            SettingsSection::Shortcuts => 6,
+            SettingsSection::Accounts => 7,
+            SettingsSection::Mcp => 8,
+            SettingsSection::Updates => 9,
         }
     }
 
     /// Whether the category renders inside the Settings route.
     pub(crate) fn is_local(self) -> bool {
-        self.index() < 6
+        self.index() < 7
     }
 
     pub(super) fn label(self, lang: Lang) -> &'static str {
@@ -218,6 +221,7 @@ impl SettingsSection {
             SettingsSection::Performance => pick(lang, "性能与动效", "Performance & motion"),
             SettingsSection::Network => pick(lang, "网络", "Network"),
             SettingsSection::Language => pick(lang, "语言", "Language"),
+            SettingsSection::Shortcuts => pick(lang, "快捷键", "Shortcuts"),
             SettingsSection::Accounts => pick(lang, "账号", "Accounts"),
             SettingsSection::Mcp => "AI / MCP",
             SettingsSection::Updates => pick(lang, "安装与更新", "Updates"),
@@ -234,6 +238,7 @@ impl SettingsSection {
             SettingsSection::Performance => IconName::Gauge,
             SettingsSection::Network => IconName::Globe,
             SettingsSection::Language => IconName::Languages,
+            SettingsSection::Shortcuts => IconName::Keyboard,
             SettingsSection::Accounts => IconName::User,
             SettingsSection::Mcp => IconName::Bot,
             SettingsSection::Updates => IconName::Download,

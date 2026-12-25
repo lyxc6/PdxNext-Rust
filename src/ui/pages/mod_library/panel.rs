@@ -7,8 +7,11 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::rc::Rc;
 
+use gpui_kit::component::empty::{
+    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, IconName};
@@ -40,21 +43,22 @@ fn package_label(entry: &ModEntry, lang: Lang) -> &'static str {
 }
 
 impl AppView {
-    pub(crate) fn modlib_b_list_panel(
+    pub(super) fn modlib_b_list_panel(
         &self,
         cx: &mut Context<Self>,
         game: &GameInstallation,
-        rows: Vec<ModEntry>,
+        rows: Rc<Vec<ModEntry>>,
         total: usize,
         query_empty: bool,
         filter: ModLibraryFilter,
         metrics: ModListMetrics,
-        translations: &HashMap<String, String>,
+        translations: &Rc<HashMap<String, String>>,
         selected_id: &Option<String>,
         workshop_app_id: Option<u32>,
-        thumbnails: &[(String, PathBuf)],
-        target: &Option<PlaySet>,
-        flags: &DerivedFlags,
+        thumbnails: &WorkshopThumbnails,
+        files: Option<Rc<HashMap<String, ModFiles>>>,
+        target: &Option<Rc<IndexedPlayset>>,
+        flags: &Rc<DerivedFlags>,
         list_width: f32,
     ) -> AnyElement {
         let lang = self.lang;
@@ -149,7 +153,26 @@ impl AppView {
                 .flex()
                 .flex_col()
                 .justify_center()
-                .child(empty_state("⌕", title, body, action))
+                .child(
+                    Empty::new()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(gpui::rgb(theme::BORDER_SOFT()))
+                        .bg(gpui::rgb(theme::SURFACE()))
+                        .header(
+                            EmptyHeader::new()
+                                .media(
+                                    EmptyMedia::new()
+                                        .with_variant(EmptyMediaVariant::Icon)
+                                        .child(Icon::new(IconName::Search)),
+                                )
+                                .title(EmptyTitle::new().child(title))
+                                .description(EmptyDescription::new().child(body)),
+                        )
+                        .when_some(action, |this, action| {
+                            this.content(EmptyContent::new().child(action))
+                        }),
+                )
                 .into_any_element();
         }
 
@@ -194,7 +217,7 @@ impl AppView {
         let action_w = columns.action;
         let rows_for_list = rows;
         let translations_for_rows = translations.clone();
-        let thumbnails_for_rows = thumbnails.to_vec();
+        let thumbnails_for_rows = thumbnails.clone();
         let selected_for_rows = selected_id.clone();
         let game_id = game.id.clone();
         let game_version = game.version.clone();
@@ -214,13 +237,10 @@ impl AppView {
                     .filter_map(|index| rows_for_list.get(index).map(|row| (index, row.clone())))
                     .map(|(index, entry)| {
                         let selected = selected_for_rows.as_deref() == Some(entry.id.as_str());
-                        let joined = target_for_rows
-                            .as_ref()
-                            .is_some_and(|set| member_of(set, &entry));
-                        let member_disabled = target_for_rows
-                            .as_ref()
-                            .and_then(|set| member_enabled(set, &entry))
-                            == Some(false);
+                        let membership = target_for_rows.as_ref()
+                            .and_then(|set| set.member_enabled(&entry));
+                        let joined = membership.is_some();
+                        let member_disabled = membership == Some(false);
                         let bg = if selected {
                             theme::ACCENT_SOFT()
                         } else {
@@ -254,7 +274,7 @@ impl AppView {
                         );
 
                         let thumbnail = mod_thumbnail(
-                            mod_thumbnail_source(&entry, &game_id_row, &thumbnails_for_rows),
+                            mod_thumbnail_source(&entry, files.as_deref(), &thumbnails_for_rows),
                             thumb,
                             thumb,
                             true,

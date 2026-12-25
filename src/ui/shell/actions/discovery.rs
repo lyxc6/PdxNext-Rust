@@ -151,6 +151,7 @@ impl AppView {
             }
         }
         self.mods.clear();
+        self.mod_inventory_changed();
         self.snapshot = None;
         self.loaded_once = false;
         self.selected_mod_id = None;
@@ -173,6 +174,7 @@ impl AppView {
         self.achievement_selected = None;
         self.achievement_icons.clear();
         self.reset_crash_page();
+        self.reset_workshop_for_game_change();
         self.start_load_active(cx);
         match self.route {
             Route::Home | Route::Saves => self.refresh_saves_auto(cx),
@@ -216,7 +218,6 @@ impl AppView {
                 this.apply_load(result);
                 this.refresh_playsets(cx);
                 if let Some(game) = this.active_game() {
-                    this.modlib_warm_derived(&game, cx);
                     if let Some(app_id) = game.app_id.or_else(|| crate::games::known_steam_app_id(&game.id)) {
                         crate::ui::pages::mod_library::ensure_workshop_thumbnails_warm(
                             this.data_root.clone(),
@@ -236,6 +237,7 @@ impl AppView {
         match result {
             Ok(snapshot) => {
                 self.mods = snapshot.rows.iter().map(data::mod_entry_from_row).collect();
+                self.mod_inventory_changed();
                 if self
                     .selected_mod_id
                     .as_ref()
@@ -253,9 +255,35 @@ impl AppView {
                 self.load_state = LoadState::Ready;
                 self.action_error = None;
                 self.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                if let Some(prev_count) = self.modlib_refresh_feedback_count.take() {
+                    let count = self.mods.len();
+                    let delta = count as isize - prev_count as isize;
+                    let message = match (self.lang, delta) {
+                        (Lang::Zh, 0) => format!("已重新扫描 Mod（共 {count} 项）"),
+                        (Lang::Zh, d) if d > 0 => format!("已重新扫描 Mod（共 {count} 项，+{d}）"),
+                        (Lang::Zh, d) => format!("已重新扫描 Mod（共 {count} 项，{d}）"),
+                        (Lang::En, 0) => format!("Rescanned mods ({count} total)"),
+                        (Lang::En, d) if d > 0 => format!("Rescanned mods ({count} total, +{d})"),
+                        (Lang::En, d) => format!("Rescanned mods ({count} total, {d})"),
+                    };
+                    self.toast = Some(ToastState {
+                        message,
+                        tone: Tone::Green,
+                    });
+                }
             }
             Err(error) => {
-                self.load_state = LoadState::Error(error.to_string());
+                let message = error.to_string();
+                self.load_state = LoadState::Error(message.clone());
+                if self.modlib_refresh_feedback_count.take().is_some() {
+                    self.toast = Some(ToastState {
+                        message: format!(
+                            "{} {message}",
+                            pick(self.lang, "重新扫描 Mod 失败：", "Mod rescan failed: ")
+                        ),
+                        tone: Tone::Red,
+                    });
+                }
             }
         }
     }
@@ -291,7 +319,6 @@ impl AppView {
                 this.apply_product_load(result);
                 this.refresh_playsets(cx);
                 if let Some(game) = this.active_game() {
-                    this.modlib_warm_derived(&game, cx);
                     if let Some(app_id) = game.app_id.or_else(|| crate::games::known_steam_app_id(&game.id)) {
                         crate::ui::pages::mod_library::ensure_workshop_thumbnails_warm(
                             this.data_root.clone(),
@@ -314,6 +341,7 @@ impl AppView {
         match result {
             Ok((mods, doc)) => {
                 self.mods = mods;
+                self.mod_inventory_changed();
                 if self
                     .selected_mod_id
                     .as_ref()
@@ -337,9 +365,35 @@ impl AppView {
                 self.load_state = LoadState::Ready;
                 self.action_error = None;
                 self.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                if let Some(prev_count) = self.modlib_refresh_feedback_count.take() {
+                    let count = self.mods.len();
+                    let delta = count as isize - prev_count as isize;
+                    let message = match (self.lang, delta) {
+                        (Lang::Zh, 0) => format!("已重新扫描 Mod（共 {count} 项）"),
+                        (Lang::Zh, d) if d > 0 => format!("已重新扫描 Mod（共 {count} 项，+{d}）"),
+                        (Lang::Zh, d) => format!("已重新扫描 Mod（共 {count} 项，{d}）"),
+                        (Lang::En, 0) => format!("Rescanned mods ({count} total)"),
+                        (Lang::En, d) if d > 0 => format!("Rescanned mods ({count} total, +{d})"),
+                        (Lang::En, d) => format!("Rescanned mods ({count} total, {d})"),
+                    };
+                    self.toast = Some(ToastState {
+                        message,
+                        tone: Tone::Green,
+                    });
+                }
             }
             Err(error) => {
-                self.load_state = LoadState::Error(error.to_string());
+                let message = error.to_string();
+                self.load_state = LoadState::Error(message.clone());
+                if self.modlib_refresh_feedback_count.take().is_some() {
+                    self.toast = Some(ToastState {
+                        message: format!(
+                            "{} {message}",
+                            pick(self.lang, "重新扫描 Mod 失败：", "Mod rescan failed: ")
+                        ),
+                        tone: Tone::Red,
+                    });
+                }
             }
         }
     }
@@ -352,5 +406,91 @@ impl AppView {
             self.start_discovery(cx);
         }
         cx.notify();
+    }
+
+    /// Manually rescan the active game's local and Workshop mods and report
+    /// the resulting count via toast once loading finishes.
+    pub(crate) fn reload_mod_library_with_feedback(&mut self, cx: &mut Context<Self>) {
+        self.modlib_refresh_feedback_count = Some(self.mods.len());
+        self.reload(cx);
+    }
+
+    /// Refresh whichever active page defines a meaningful reload action.
+    pub(crate) fn refresh_current_page(&mut self, cx: &mut Context<Self>) {
+        match self.route {
+            Route::ModLibrary => self.reload_mod_library_with_feedback(cx),
+            Route::Saves => self.refresh_saves_manually(cx),
+            Route::Workshop if self.paradox_workshop_active() => {
+                let page = self.workshop_ui.paradox.current_page();
+                self.load_paradox_catalog(page, false, true, cx);
+            }
+            Route::Workshop => {
+                let page = self.workshop_ui.current_page();
+                self.load_workshop_page(page, false, true, cx);
+            }
+            _ => {}
+        }
+    }
+
+    /// Focus the active page's primary search input when one exists.
+    pub(crate) fn focus_current_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.route {
+            Route::ModLibrary => {
+                self.search.update(cx, |input, cx| input.focus(window, cx));
+            }
+            Route::Workshop if self.paradox_workshop_active() => {
+                self.workshop_ui
+                    .paradox
+                    .focus_search(window, cx);
+            }
+            Route::Workshop => {
+                self.workshop_ui
+                    .search
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            Route::Playsets => {
+                self.playset_search_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            _ => {}
+        }
+    }
+
+    /// Match a global configurable shortcut and execute its action.
+    pub(crate) fn dispatch_global_shortcut(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::settings::{keybinding_matches, ShortcutAction};
+        let key = event.keystroke.key.as_str();
+        let mods = &event.keystroke.modifiers;
+        let matched = ShortcutAction::ALL.into_iter().find(|&action| {
+            keybinding_matches(
+                self.settings.keybindings.get(action),
+                key,
+                mods.control,
+                mods.alt,
+                mods.shift,
+                mods.platform,
+            )
+        });
+        let Some(action) = matched else {
+            return false;
+        };
+        match action {
+            ShortcutAction::Refresh => self.refresh_current_page(cx),
+            ShortcutAction::FocusSearch => self.focus_current_search(window, cx),
+            ShortcutAction::ToggleSidebar => self.set_sidebar_collapsed(!self.sidebar_collapsed, cx),
+            ShortcutAction::OpenSettings => self.goto(Route::Settings, window, cx),
+            ShortcutAction::GoHome => self.goto(Route::Home, window, cx),
+            ShortcutAction::GoLibrary => self.goto(Route::Library, window, cx),
+            ShortcutAction::GoPlaysets => self.goto(Route::Playsets, window, cx),
+            ShortcutAction::GoModLibrary => self.goto(Route::ModLibrary, window, cx),
+            ShortcutAction::GoWorkshop => self.goto(Route::Workshop, window, cx),
+            ShortcutAction::GoDownloads => self.goto(Route::Downloads, window, cx),
+        }
+        true
     }
 }

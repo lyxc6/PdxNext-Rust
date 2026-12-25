@@ -1,6 +1,8 @@
 //! Mod library page family.
 
 mod actions;
+mod cache;
+pub(crate) use cache::ModLibraryCache;
 mod selection_actions;
 pub(crate) mod cover;
 mod detail;

@@ -1,4 +1,6 @@
 use super::*;
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use super::detail_conditions::detail_line;
 use super::detail_conditions::condition_tree;
 use super::icons::achievement_icon;
@@ -93,7 +95,7 @@ pub(super) fn detail_panel(
 
     panel
         .id("achievement-detail-panel")
-        .overflow_y_scroll()
+        .overflow_y_scrollbar()
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
                 if cx.global::<AchievementsPage>().pending_reveal.is_some() {
@@ -203,14 +205,17 @@ pub(super) fn detail_panel(
                         }),
         )
         .when(masked, |this| {
-            this.child(info_banner(
-                pick(
-                    lang,
-                    "这是隐藏成就。名称、图标与说明在显式确认前保持遮蔽。",
-                    "This is a hidden achievement. Its name, icon and description stay covered until you confirm.",
-                ),
-                Tone::Gold,
-            ))
+            this.child(
+                Alert::warning(
+                    "achievement-hidden-warning",
+                    pick(
+                        lang,
+                        "这是隐藏成就。名称、图标与说明在显式确认前保持遮蔽。",
+                        "This is a hidden achievement. Its name, icon and description stay covered until you confirm.",
+                    ),
+                )
+                .w_full(),
+            )
             .child(if pending_reveal {
                 div()
                     .flex()

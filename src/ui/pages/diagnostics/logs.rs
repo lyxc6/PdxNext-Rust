@@ -1,4 +1,5 @@
 use super::prelude::*;
+use gpui_kit::component::alert::Alert;
 use super::helpers::*;
 use super::model::*;
 
@@ -451,10 +452,13 @@ impl AppView {
                     .child(filter_chip_row),
             );
         if let Some(error) = tail_error.clone() {
-            panel = panel.child(div().px_4().pt_2().child(info_banner(
-                format!("{} · {error}", pick(lang, "读取日志失败", "Log read failed")),
-                Tone::Red,
-            )));
+            panel = panel.child(div().px_4().pt_2().child(
+                Alert::error(
+                    "diagnostics-log-tail-error",
+                    format!("{} · {error}", pick(lang, "读取日志失败", "Log read failed")),
+                )
+                .w_full(),
+            ));
         }
         if let Some(last_error) = info.summary.last_error.clone() {
             panel = panel.child(
