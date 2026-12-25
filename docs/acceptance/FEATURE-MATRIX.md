@@ -65,6 +65,8 @@
 | DLC-02 | 已拥有、未拥有、未知与 Steam 离线表现 | `DlcEntry` | PARTIAL | 本地状态、未知所有权与离线只读展示可用；Steam 在线拥有权未接。 |
 | DLC-03 | DLC 开关并同步加载文件、重开读回 | `dlc::set_dlc_enabled` | PASS | 真实数据副本中 CK3、V3、Stellaris、HOI4 通过；`evidence/qa/real-copy-write.json`。 |
 | DLC-04 | DLC 补丁应用与恢复 | `dlc::apply_patch`, `apply_patch_confirmed`, `restore_patch`, `patch_status` | PASS（fixture，真实副本待测） | 状态区分原版/未验证原版/已应用/第三方补丁/Steam 覆盖；未知原版与应用均需确认；原子备份目标游戏自己的 DLL、拒绝覆盖第三方 ini、恢复原字节；`src/dlc/patch.rs` 3/3、`tests/dlc_studio.rs` 2/2。页面已接官方 AlertDialog、忙碌态与结果提示；真实游戏内加载未执行。 |
+| DLC-REFRESH | 通过 DLC 页右键重新读取清单 | `Route::Dlc`, `refresh_dlc_page` | PASS | Windows 隔离数据根实测 CK3 封面和筛选无结果的空白区域均能打开菜单。点击「刷新 DLC」后进入读取状态，回到 26 项并保留「未拥有」筛选。读取期间菜单项禁用。见 [右键菜单与刷新结果](../../evidence/screenshots/dlc-context-refresh/)。 |
+| DLC-TOOLBAR | DLC 页搜索、带数量的所有权筛选与授权状态 | `Route::Dlc` | PASS | Windows 隔离构建实测 CK3。宽窗单行，窄窗授权状态换行，中文 100% / 125% 和英文 200% 下筛选完整可见。搜索 Royal 仅显示 The Royal Court，筛选仍显示 26 / 26 / 0 / 0。右键刷新显示读取状态，完成后保留搜索词和当前筛选。见 [DLC 顶栏验收](../../evidence/screenshots/dlc-toolbar/)。 |
 | SAVE-01 | 按游戏定位存档并两段式摘要 | `saves::scan_saves`, `saves::container` | PASS | 真实数据探针覆盖多游戏存档；`tests/saves_achievements_crash.rs` 覆盖容器解析。 |
 | SAVE-02 | 存档备份到独立 data root 与配额提示 | `saves::backup` | PASS | `tests/saves_achievements_crash.rs`；UI 双栏备份页。 |
 | SAVE-03 | 恢复副本、移入回收区、清理旧与孤儿备份 | `saves::{restore,trash,cleanup}` | PASS | `tests/saves_achievements_crash.rs`；UI 有动作。 |

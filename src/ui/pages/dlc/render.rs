@@ -3,6 +3,7 @@
 use crate::ui::pages::shared_page::{segment_item, segmented_group};
 use crate::ui::pages::*;
 use gpui_kit::component::input::{Input};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -115,8 +116,7 @@ pub(crate) fn render(
     let owned_count = page.entries.iter().filter(|entry| entry.owned == Some(true)).count();
     let unowned_count = page.entries.iter().filter(|entry| entry.owned == Some(false)).count();
     let unknown_count = page.entries.iter().filter(|entry| entry.owned.is_none()).count();
-    let tools_busy = page.loading || page.checking_account || page.saving;
-    let refresh_label = pick(lang, "刷新", "Refresh");
+    let refresh_label = pick(lang, "刷新 DLC", "Refresh DLC");
     let field_width = 208.0 * theme::typography().scale();
     let dlc_suggest_items: Vec<SuggestItem> = page
         .entries
@@ -138,44 +138,47 @@ pub(crate) fn render(
         cx,
         None,
     );
-    let mut toolbar = div().flex().gap_2().flex_wrap().items_center()
+    let filters = [
+        (Filter::All, page.entries.len()),
+        (Filter::Owned, owned_count),
+        (Filter::NotOwned, unowned_count),
+        (Filter::Unknown, unknown_count),
+    ];
+    let controls = div()
+        .flex()
+        .flex_shrink_0()
+        .flex_wrap()
+        .max_w_full()
+        .items_center()
+        .gap_2()
         // Grow with the shared typography size instead of clipping at a fixed height.
         .child(
             div()
                 .w(px(field_width))
+                .max_w_full()
                 .child(
                     Input::new(&page.search)
                         .list(&dlc_suggest)
                         .w_full()
                         .min_h(px(theme::typography().control_height())),
                 ),
+        )
+        .child(
+            segmented_group("dlc-filters")
+                .children(filters.into_iter().enumerate().map(|(index, (filter, count))| {
+                    let label = format!("{} {count}", filter.label(lang));
+                    segment_item(("dlc-filter", index), page.filter == filter)
+                        .label(label.clone())
+                        .tooltip(label)
+                }))
+                .on_click(cx.listener(move |this, states: &Vec<bool>, _, cx| {
+                    let selected = states.iter().position(|checked| *checked);
+                    this.dlc_page.filter = selected
+                        .and_then(|index| filters.get(index))
+                        .map_or(Filter::All, |(filter, _)| *filter);
+                    cx.notify();
+                })),
         );
-    // One exclusive segmented Kit control owns the filter choice.
-    toolbar = toolbar.child(
-        segmented_group("dlc-filters")
-            .children(
-                [Filter::All, Filter::Owned, Filter::NotOwned, Filter::Unknown]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, filter)| {
-                        segment_item(("dlc-filter", index), page.filter == filter)
-                            .label(filter.label(lang))
-                            .tooltip(filter.label(lang))
-                    }),
-            )
-            .on_click(cx.listener(|this, states: &Vec<bool>, _, cx| {
-                // A single group can also hold no selection; treat that as
-                // "All" so the visible choice always matches the list.
-                let filter = match states.iter().position(|checked| *checked) {
-                    Some(1) => Filter::Owned,
-                    Some(2) => Filter::NotOwned,
-                    Some(3) => Filter::Unknown,
-                    _ => Filter::All,
-                };
-                this.dlc_page.filter = filter;
-                cx.notify();
-            })),
-    );
     let status = if page.loading {
         pick(lang, "读取本地清单…", "Reading local catalog…")
     } else if page.checking_account {
@@ -183,30 +186,23 @@ pub(crate) fn render(
     } else if page.account_verified {
         pick(lang, "本地授权信息", "Local ownership info")
     } else {
-        pick(lang, "授权未知", "Ownership unknown")
+        pick(lang, "授权状态未知", "Ownership status unknown")
     };
-    let refresh = crate::ui::shared::kit_button("dlc-refresh", crate::ui::shared::ButtonKind::Ghost)
-        .label(refresh_label)
-        .tooltip(refresh_label)
-        .disabled(tools_busy)
-        .on_click(cx.listener(|this, _, _, cx| this.refresh_dlc_page(cx)));
+    let toolbar = div()
+        .w_full()
+        .flex()
+        .gap_x_3()
+        .gap_y_2();
+    let toolbar = if app.narrow {
+        toolbar.flex_col().items_start()
+    } else {
+        toolbar.flex_wrap().items_center().justify_between()
+    };
+    let toolbar = toolbar
+        .child(controls)
+        .child(div().max_w_full().child(muted(status)));
     let mut content = div().w_full().flex().flex_col().gap_4().pb_6()
-        .child(page_heading(
-            "",
-            "DLC",
-            format!(
-                "{status} · {} {} · {} {} · {} {} · {} {}",
-                pick(lang, "共", "total"),
-                page.entries.len(),
-                Filter::Owned.label(lang),
-                owned_count,
-                Filter::NotOwned.label(lang),
-                unowned_count,
-                Filter::Unknown.label(lang),
-                unknown_count
-            ),
-            refresh,
-        ))
+        .min_h(px(app.content_height))
         .child(toolbar);
     if let Some(error) = &page.error {
         content = content.child(info_banner(error.clone(), Tone::Red));
@@ -220,7 +216,7 @@ pub(crate) fn render(
         let message = if !page.entries.is_empty() {
             pick(lang, "没有符合筛选条件的 DLC。", "No DLC match your filters.")
         } else if game.id == "cities_skylines_2" {
-            pick(lang, "连接 Steam 后刷新 DLC 清单。", "Connect Steam and refresh to load the DLC catalog.")
+            pick(lang, "连接 Steam 后，右键选择「刷新 DLC」。", "Connect Steam, then right-click and choose Refresh DLC.")
         } else {
             pick(lang, "没有发现本地 DLC。", "No local DLC found.")
         };
@@ -471,5 +467,22 @@ pub(crate) fn render(
                 .child(panel),
         );
     }
-    content.into_any_element()
+    let view = cx.entity().downgrade();
+    content
+        .context_menu(move |menu, _, cx| {
+            let Some(view) = view.upgrade() else {
+                return menu;
+            };
+            let page = &view.read(cx).dlc_page;
+            let busy = page.loading || page.checking_account || page.saving || page.patch_busy;
+            let view = view.downgrade();
+            menu.item(
+                PopupMenuItem::new(refresh_label)
+                    .disabled(busy)
+                    .on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| this.refresh_dlc_page(cx));
+                    }),
+            )
+        })
+        .into_any_element()
 }
