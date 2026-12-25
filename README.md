@@ -4,7 +4,7 @@ Windows x64 上的 Paradox 游戏启动器、播放集与 Mod 管理工具，使
 
 ## 当前版本与边界
 
-当前开发版本 `0.1.3`。逐项实现与验收证据见 [功能矩阵](docs/acceptance/FEATURE-MATRIX.md) 和 [验收说明](docs/acceptance/ACCEPTANCE.md)。本版改动见 [v0.1.3 发布说明](docs/releases/v0.1.3.md)。
+当前开发版本 `0.1.4`。逐项实现与验收证据见 [功能矩阵](docs/acceptance/FEATURE-MATRIX.md) 和 [验收说明](docs/acceptance/ACCEPTANCE.md)。本版改动见 [v0.1.4 发布说明](docs/releases/v0.1.4.md)。
 
 - 真实 Steam 多库与独立库发现、游戏详情与启动计划、加载文件格式 0/1/1.1/EU5/CS2。
 - 播放集创建/重命名/复制/删除/导入导出/激活、Mod 添加/启停/批量操作/排序、加载文件原子写与重开读回。
@@ -45,7 +45,7 @@ cargo build --release --locked --offline
 
 - `target\release\pdxnext-rust.exe`：GPUI 产品可执行文件。
 - `target\release\pdxnext-mcp.exe`：stdio JSON-RPC MCP 可执行文件。
-- `dist\installer\PdxNext-Setup-0.1.3.exe` 和 `PdxNext-Portable-0.1.3.zip`：随包提供 Steam 和 Paradox 运行时的正式包。
+- `dist\installer\PdxNext-Setup-0.1.4.exe` 和 `PdxNext-Portable-0.1.4.zip`：随包提供 Steam 和 Paradox 运行时的正式包。
 
 安装包与便携包通过 `cargo xtask package` 构建。构建机需要 Inno Setup、.NET 10 SDK 和经授权的固定版本 SDK 输入。见 [SDK 打包与发布](docs/planning/SDK-RUNTIME-RELEASE.md)。
 
