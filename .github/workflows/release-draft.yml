@@ -189,13 +189,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DRAFT_NAME: ${{ github.event.inputs.draft_name }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = [string]$env:RELEASE_TAG
+          $version = [string]$env:RELEASE_VERSION
           $files = @(
             (Join-Path (Get-Location) 'dist\installer\update.json')
             (Join-Path (Get-Location) 'dist\installer\SHA256SUMS.txt')
-          ) + @(Get-ChildItem dist\installer -File -Include *.exe,*.zip -Recurse | ForEach-Object { $_.FullName })
+            (Join-Path (Get-Location) "dist\installer\PdxNext-Setup-$version.exe")
+            (Join-Path (Get-Location) "dist\installer\PdxNext-Portable-$version.zip")
+          )
           foreach ($f in $files) {
             if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Draft upload file missing: $f" }
           }
@@ -210,6 +214,8 @@ jobs:
           } else {
             $title = [string]$env:DRAFT_NAME
             if ([string]::IsNullOrWhiteSpace($title)) { $title = "PdxNext-Rust $tag" }
-            gh release create $tag @files --draft --generate-notes --title $title
+            $notes = Join-Path (Get-Location) "docs\releases\$tag.md"
+            $notesArgs = if (Test-Path -LiteralPath $notes -PathType Leaf) { @('--notes-file', $notes) } else { @('--generate-notes') }
+            gh release create $tag @files --draft @notesArgs --title $title
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
           }

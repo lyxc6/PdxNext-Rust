@@ -4,23 +4,24 @@ Windows x64 上的 Paradox 游戏启动器、播放集与 Mod 管理工具，使
 
 ## 当前版本与边界
 
-版本 `0.1.2`。本仓库按 `docs/planning/IMPLEMENTATION-PLAN.md` 的全功能矩阵交付，逐项实现与证据见 `docs/acceptance/FEATURE-MATRIX.md` 和 `docs/acceptance/ACCEPTANCE.md`。当前已经打通的核心链路包括：
+当前开发版本 `0.1.3`。逐项实现与验收证据见 [功能矩阵](docs/acceptance/FEATURE-MATRIX.md) 和 [验收说明](docs/acceptance/ACCEPTANCE.md)。本版改动见 [v0.1.3 发布说明](docs/releases/v0.1.3.md)。
 
 - 真实 Steam 多库与独立库发现、游戏详情与启动计划、加载文件格式 0/1/1.1/EU5/CS2。
 - 播放集创建/重命名/复制/删除/导入导出/激活、Mod 添加/启停/批量操作/排序、加载文件原子写与重开读回。
 - 多来源 Mod 扫描、描述符解析与路径修复、自动排序依赖分析。
-- Steam 工坊本地缓存/描述符扫描、在线浏览与搜索、详情/依赖/评论/更新日志、离线缓存回落、订阅状态经短命 Steamworks 宿主读回、订阅动作本地队列、DLC 扫描与已拥有项开关。
+- Steam 工坊在线浏览、搜索、详情、依赖、评论和更新日志。官方 Steamworks 运行时提供订阅状态和操作入口。支持离线缓存、DLC 扫描及已拥有项开关。
+- Paradox Mods 目录、账号会话、云端播放集核对、下载管理和都市 II 的 Skyve 缺失项导出。
 - DLC 本地授权补丁：按状态检查 `steam_api64.dll` / `steam_api.dll`，显式确认后备份当前游戏自己的原版并应用 CreamAPI 式本地加载器与配置；可恢复原字节，只删除本应用生成的 `cream_api.ini`。
 - Mod 草稿创建/读取/保存、发布字段预览、工坊条目绑定与 ZIP 打包。
 - 存档摘要、备份/恢复副本/回收区/旧备份清理；本地化成就定义、过滤与详情，以及经 Steamworks 宿主读回的真实解锁状态、解锁时间与全球比例；日志摘要、崩溃候选 Mod 关联。
 - 诊断脱敏报告、设置与账号边界、MCP stdio 服务与访问密钥授权、安装器与本地更新清单校验。
 
-以下能力在没有官方 Steamworks 授权运行时不会伪报成功，界面和矩阵会明确标为未实现或未验证：
+仍需实机验收的场景如下。每项的覆盖状态见功能矩阵。
 
-- 真实 Steam 订阅/取消订阅写入与下载状态回流、Mod 发布；订阅状态读回已实机通过，写入未执行，当前只写本地队列并保留明确提示。
+- 真实 Steam 订阅、取消订阅、下载状态回流和 Mod 发布写入。
 - DLC 本地补丁只影响本机授权读取，不下载或提供 DLC 内容；真实游戏内加载仍需实机验证，Stellaris 等手工整合包状态不会被静默接管。
-- Paradox 账号登录；当前仅提供本地边界与 Steam 本地账号线索。
-- 退出后自动替换安装包的更新消费者；当前支持清单解析、SHA-256 校验、下载暂存与隔离安装覆盖。
+- Paradox 真实新订阅、账号授权后的讨论发帖和回复，以及其他游戏的安装格式。
+- 正式候选包的退出更新、整包替换和失败恢复。
 - 正式发布渠道、每机器安装与真实游戏内加载验证；需要对应环境或授权，按实际结果记录。
 
 ## 视觉基线
@@ -44,12 +45,12 @@ cargo build --release --locked --offline
 
 - `target\release\pdxnext-rust.exe`：GPUI 产品可执行文件。
 - `target\release\pdxnext-mcp.exe`：stdio JSON-RPC MCP 可执行文件。
-- `dist\installer\PdxNext-Setup-0.1.2.exe`：由 `tools\build-installer.ps1` 生成的自包含安装器。
+- `dist\installer\PdxNext-Setup-0.1.3.exe` 和 `PdxNext-Portable-0.1.3.zip`：随包提供 Steam 和 Paradox 运行时的正式包。
 
-构建安装器：
+安装包与便携包通过 `cargo xtask package` 构建。构建机需要 Inno Setup、.NET 10 SDK 和经授权的固定版本 SDK 输入。见 [SDK 打包与发布](docs/planning/SDK-RUNTIME-RELEASE.md)。
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File tools\build-installer.ps1
+cargo xtask package
 ```
 
 ## 启动
