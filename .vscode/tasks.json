@@ -13,6 +13,62 @@
             "group": { "kind": "build", "isDefault": true },
             "problemMatcher": [],
             "presentation": { "reveal": "always", "clear": true }
+        },
+        {
+            "label": "PdxNext: 启动预览 (xtask run)",
+            "type": "process",
+            "command": "cargo",
+            "args": ["xtask", "run"],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": { "CARGO_TARGET_DIR": "${workspaceFolder}/target" }
+            },
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "clear": true }
+        },
+        {
+            "label": "PdxNext: 清理检查 (中清 dry-run)",
+            "type": "process",
+            "command": "cargo",
+            "args": ["xtask", "clean", "--deep"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "clear": true }
+        },
+        {
+            "label": "PdxNext: 清理执行 (中清 --apply)",
+            "type": "process",
+            "command": "cargo",
+            "args": ["xtask", "clean", "--deep", "--apply"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "clear": true }
+        },
+        {
+            "label": "PdxNext: 清理检查 (重清 --all dry-run)",
+            "type": "process",
+            "command": "cargo",
+            "args": ["xtask", "clean", "--all"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "clear": true }
+        },
+        {
+            "label": "PdxNext: 清理执行 (重清 --all --apply)",
+            "type": "process",
+            "command": "cargo",
+            "args": ["xtask", "clean", "--all", "--apply"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "clear": true }
         }
     ]
 }

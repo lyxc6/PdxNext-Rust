@@ -33,5 +33,5 @@
 
 - 在仓库根目录用 dev 开发。按完整任务分批提交，只暂存明确路径。排除个人信息、密钥、运行数据、未审核 DLL 和补丁资产，保留本地文件。获明确授权才推 dev，禁止强推。main 仅接收完整验收的稳定版本。
 - 日常直接局部编辑，保持 UTF-8 和原换行。遇到并发修改先停下核对。高风险覆盖前按需备份受影响文件，批量改写或恢复见 docs/planning/CODE-EDIT-PROTOCOL.md。
-- 应用使用独立数据根（PDXNEXT_DATA_ROOT、--data-root 或 %LOCALAPPDATA%\PdxNext-Rust\data）。真实写入须隔离、备份并可回滚。不要移动使用中的数据根或 target。
-- 文档放 docs 对应分类，截图、验收记录和日志分别放 evidence/screenshots、evidence/qa、evidence/logs。临时文件和备份放 local-artifacts，临时或一次性脚本放 local-artifacts/scripts，不入库，不散落在根目录或重建 scripts/。
+- 应用使用独立数据根（PDXNEXT_DATA_ROOT、--data-root 或 %LOCALAPPDATA%\PdxNext-Rust\data）。日常调试用 F5 或 `cargo xtask run`（数据根 `local-artifacts/dev-data`）；隔离验证用 `--data-root local-artifacts/qa/<name>`。真实写入须隔离、备份并可回滚。不要移动使用中的数据根或 target。
+- 文档放 docs 对应分类，截图、验收记录和日志分别放 evidence/screenshots、evidence/qa、evidence/logs。`local-artifacts/` 分保留区（`dev-data`、`sdk`、`reference`、`backups`、`scripts`）与可清区（`preview`、`qa`、`logs`、`tmp`、`xtask`），不混放、不入库、不散落在根目录或重建 scripts/。清理统一走 `cargo xtask clean`（`--deep` 中清 / `--all` 重清，默认 dry-run，加 `--apply` 删除），详规见 `docs/planning/DEV-WORKFLOW.md`。

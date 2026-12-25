@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $TargetRoot) { $TargetRoot = $repoRoot }
-if (-not $BackupDir)  { $BackupDir  = Join-Path $repoRoot 'local-artifacts\edit-backups' }
+if (-not $BackupDir)  { $BackupDir  = Join-Path $repoRoot 'local-artifacts\backups\edit-backups' }
 $SnapshotDir = (Resolve-Path -LiteralPath $SnapshotDir).Path
 
 $manifestPath = Join-Path $SnapshotDir 'MANIFEST.sha256'

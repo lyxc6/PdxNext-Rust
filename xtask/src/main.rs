@@ -80,14 +80,22 @@ Commands (run in the order given):
   build      cargo build (debug) through the shared build lock
   run        build, publish a preview and start it once
   rollback   repoint the preview to the previous good build
-  clean      list stale preview builds (dry run; preview dir only)
-  clean --apply         remove them (keeps running, pending and rollback previews)
+  clean                 list stale preview builds (dry run; preview dir only)
+  clean --apply         remove stale preview builds (keeps running/rollback/pending)
+  clean --deep          also list deep-clean targets (keeps 3rd-party dep caches)
+  clean --all           also list release/xtask/installer/dist build outputs
+  clean --deep --apply  remove deep-clean targets (target/debug/build/pdxnext-rust,
+                        target/debug/incremental, local-artifacts/{qa,logs,tmp},
+                        evidence/screenshots/*)
+  clean --all --apply   remove deep + release + xtask/installer/dist outputs
   test       cargo test through the shared build lock
   package    delegate to the installer workstream (xtask/src/package.rs)
   release    cargo build --release through the shared build lock
 
 Options:
   --apply             clean: actually delete instead of listing
+  --deep              clean: include project debug caches, qa/logs/tmp and screenshots
+  --all               clean: include --deep plus release, xtask/installer/dist outputs
   --data-root <path>  isolated data root for the preview (default: dev-data)
   --release           build/run the release profile
   --debounce <secs>   watch/dev idle delay before rebuilding (default 30)
@@ -102,6 +110,8 @@ struct Options {
     commands: Vec<Command>,
     app_args: Vec<String>,
     clean_apply: bool,
+    clean_deep: bool,
+    clean_all: bool,
     release: bool,
     debounce_secs: u64,
     jobs: u32,
@@ -113,6 +123,8 @@ fn parse_args() -> Result<Options, String> {
         commands: Vec::new(),
         app_args: Vec::new(),
         clean_apply: false,
+        clean_deep: false,
+        clean_all: false,
         release: false,
         debounce_secs: 30,
         jobs: 2,
@@ -125,6 +137,8 @@ fn parse_args() -> Result<Options, String> {
                 options.app_args.extend(args.by_ref());
             }
             "--apply" => options.clean_apply = true,
+            "--deep" => options.clean_deep = true,
+            "--all" => options.clean_all = true,
             "--release" => options.release = true,
             "--debounce" => {
                 let value = args.next().ok_or("--debounce needs a number of seconds")?;
@@ -199,7 +213,16 @@ fn main() -> ExitCode {
             Command::Release => build::release(&context),
             Command::Run => run_once(&context, data_root.as_deref(), &options.app_args),
             Command::Rollback => rollback_once(&context),
-            Command::Clean => clean::clean(&context, options.clean_apply),
+            Command::Clean => {
+                let mode = if options.clean_all {
+                    clean::Mode::All
+                } else if options.clean_deep {
+                    clean::Mode::Deep
+                } else {
+                    clean::Mode::Preview
+                };
+                clean::clean(&context, mode, options.clean_apply)
+            }
             Command::Package => package::package(&context),
         };
         if let Err(error) = result {

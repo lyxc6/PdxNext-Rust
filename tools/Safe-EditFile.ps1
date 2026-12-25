@@ -26,7 +26,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\PdxSafety.ps1')
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-if (-not $BackupDir) { $BackupDir = Join-Path $repoRoot 'local-artifacts\edit-backups' }
+if (-not $BackupDir) { $BackupDir = Join-Path $repoRoot 'local-artifacts\backups\edit-backups' }
 $Path = (Resolve-Path -LiteralPath $Path).Path
 
 if ($ExpectedSha256 -and $SnapshotDir) {
