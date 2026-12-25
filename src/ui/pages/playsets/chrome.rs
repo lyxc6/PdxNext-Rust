@@ -3,7 +3,8 @@
 use crate::ui::shared::kit_select;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::contracts::*;
@@ -123,6 +124,7 @@ impl AppView {
         let typography = theme::typography();
         let narrow = self.narrow;
         let on_load_order = self.playset_page.view == PlaysetView::LoadOrder;
+        let cs2 = game.id == "cities_skylines_2";
         let selected_id = selected.map(|set| set.id.as_str());
         let mut row = div()
             .w_full()
@@ -141,6 +143,23 @@ impl AppView {
                 .child(self.playset_selector(playsets, selected_id, window, cx)),
         );
 
+        if let Some(set) = selected.filter(|_| on_load_order && cs2) {
+            let set_id = set.id.clone();
+            let cloud_label = pick(lang, "云端播放集", "Cloud playset");
+            row = row.child(div().flex_shrink_0().child(
+                playset_kit_button(
+                    "playset-paradox-cloud",
+                    if narrow { "" } else { cloud_label },
+                    PlaysetButtonTone::Ghost,
+                )
+                .icon(Icon::default().path("icons/cloud.svg"))
+                .tooltip(cloud_label)
+                .accessibility_label(cloud_label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_paradox_sync(&set_id, window, cx);
+                })),
+            ));
+        }
         if !on_load_order {
             row = row.child(
                 div().flex_shrink_0().child(playset_text_button(
@@ -257,12 +276,16 @@ impl AppView {
                 );
             } else {
                 row = row.child(
-                    div().w(px(240.0)).flex_shrink_0().child(
-                        Input::new(search_entity)
-                            .list(&toolbar_suggest)
-                            .w_full()
-                            .min_h(px(typography.control_height())),
-                    ),
+                    div()
+                        .w(px(240.0))
+                        .flex_shrink_0()
+                        .when(cs2 && on_load_order, |search| search.min_w(px(100.)).flex_shrink(1.0))
+                        .child(
+                            Input::new(search_entity)
+                                .list(&toolbar_suggest)
+                                .w_full()
+                                .min_h(px(typography.control_height())),
+                        ),
                 );
             }
         }
@@ -367,6 +390,8 @@ impl AppView {
         let selected_active = selected.is_some_and(|set| set.active);
         let cities = crate::mods::cities1::is_cities1(game);
         let read_only = self.config_read_only();
+        let supports_steam_collection = crate::workshop::workshop_app_id(game)
+            .is_some_and(crate::workshop::supports_workshop_app);
         playset_kit_button("playsets-more", pick(lang, "更多", "More"), PlaysetButtonTone::Secondary)
             .icon(IconName::Ellipsis)
             .tooltip(pick(lang, "管理播放集", "Manage playsets"))
@@ -398,6 +423,34 @@ impl AppView {
                                 }
                             }),
                     );
+                menu = menu.item(
+                    PopupMenuItem::new(pick(lang, "导入 JSON", "Import JSON")).on_click({
+                        let weak = weak.clone();
+                        move |_, window, app| {
+                            let _ = weak.update(app, |this, cx| {
+                                this.close_playset_sort_preview();
+                                this.playset_action = PlaysetAction::Import;
+                                this.playset_draft.clear();
+                                this.playset_input.update(cx, |state, cx| {
+                                    state.set_value("", window, cx);
+                                });
+                                this.playset_page.action_open = true;
+                                cx.notify();
+                            });
+                        }
+                    }),
+                );
+                if supports_steam_collection {
+                    let weak = weak.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(pick(lang, "导入 Steam 合集", "Import Steam collection"))
+                            .on_click(move |_, window, app| {
+                                let _ = weak.update(app, |this, cx| {
+                                    this.open_workshop_collection_dialog(window, cx);
+                                });
+                            }),
+                    );
+                }
                 if has_selected {
                     menu = menu
                         .item(
@@ -409,23 +462,6 @@ impl AppView {
                                     let _ = weak.update(app, |this, cx| {
                                         this.close_playset_sort_preview();
                                         this.playset_action = PlaysetAction::Rename(id);
-                                        this.playset_draft.clear();
-                                        this.playset_input.update(cx, |state, cx| {
-                                            state.set_value("", window, cx);
-                                        });
-                                        this.playset_page.action_open = true;
-                                        cx.notify();
-                                    });
-                                }
-                            }),
-                        )
-                        .item(
-                            PopupMenuItem::new(pick(lang, "导入 JSON", "Import JSON")).on_click({
-                                let weak = weak.clone();
-                                move |_, window, app| {
-                                    let _ = weak.update(app, |this, cx| {
-                                        this.close_playset_sort_preview();
-                                        this.playset_action = PlaysetAction::Import;
                                         this.playset_draft.clear();
                                         this.playset_input.update(cx, |state, cx| {
                                             state.set_value("", window, cx);
@@ -588,23 +624,6 @@ impl AppView {
                             }),
                         )
                     };
-                } else {
-                    menu = menu.item(
-                        PopupMenuItem::new(pick(lang, "导入 JSON", "Import JSON")).on_click({
-                            let weak = weak.clone();
-                            move |_, window, app| {
-                                let _ = weak.update(app, |this, cx| {
-                                    this.playset_action = PlaysetAction::Import;
-                                    this.playset_draft.clear();
-                                    this.playset_input.update(cx, |state, cx| {
-                                        state.set_value("", window, cx);
-                                    });
-                                    this.playset_page.action_open = true;
-                                    cx.notify();
-                                });
-                            }
-                        }),
-                    );
                 }
                 menu
             })
@@ -802,6 +821,7 @@ impl AppView {
         let lang = self.lang;
         let typography = theme::typography();
         let cities = crate::mods::cities1::is_supported_id(&set.game_id);
+        let cs2 = set.game_id == "cities_skylines_2";
         let enabled = set.mods.iter().filter(|item| item.enabled).count();
         let mod_diff = crate::playsets::diff_playset(
             &self.mods,
@@ -859,40 +879,29 @@ impl AppView {
                 (parts.join(" · "), color)
             }
         };
-        let mut strip = div()
-            .w_full()
+        let mut summary = div()
             .flex()
-            .flex_row()
             .flex_wrap()
             .items_center()
-            .justify_between()
-            .gap_3()
-            .px_1()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(playset_typography_label(
-                        format!("{enabled} / {}", set.mods.len()),
-                        typography.table(),
-                        &typography.mono_family,
-                        theme::TEXT(),
-                        true,
-                    ))
-                    .child(playset_typography_label(
-                        summary_text,
-                        typography.helper(),
-                        &typography.font_family,
-                        summary_color,
-                        false,
-                    )),
-            );
-        if crate::paradox_mods::catalog_game_id(&set.game_id).is_some() {
+            .gap_2()
+            .child(playset_typography_label(
+                format!("{enabled} / {}", set.mods.len()),
+                typography.table(),
+                &typography.mono_family,
+                theme::TEXT(),
+                true,
+            ))
+            .child(playset_typography_label(
+                summary_text,
+                typography.helper(),
+                &typography.font_family,
+                summary_color,
+                false,
+            ));
+        let mut actions = div().flex().flex_wrap().items_center().gap_2();
+        if !cs2 && crate::paradox_mods::catalog_game_id(&set.game_id).is_some() {
             let set_id = set.id.clone();
-            strip = strip.child(playset_text_button(
+            actions = actions.child(playset_text_button(
                 "playset-paradox-cloud",
                 pick(lang, "云端播放集", "Cloud playset"),
                 pick(lang, "绑定并核对 Paradox Mods 云端播放集", "Link and review a Paradox Mods cloud playset"),
@@ -900,17 +909,35 @@ impl AppView {
                 cx.listener(move |this, _, window, cx| this.open_paradox_sync(&set_id, window, cx)),
             ));
         }
+        if cs2 {
+            let set_id = set.id.clone();
+            let upload_label = pick(lang, "上传到 Paradox 云端", "Upload to Paradox cloud");
+            actions = actions.child(playset_text_button(
+                "playset-paradox-upload",
+                upload_label,
+                upload_label,
+                PlaysetButtonTone::Secondary,
+                cx.listener(move |this, _, window, cx| {
+                    this.open_paradox_upload(&set_id, window, cx);
+                }),
+            ));
+        }
         if !missing_paradox_members(&self.mods, set).is_empty() {
             let set_id = set.id.clone();
-            strip = strip.child(playset_text_button(
+            let download = playset_text_button(
                 "playset-paradox-missing-preview",
                 pick(lang, "补齐缺失 Mod", "Fill missing mods"),
                 pick(lang, "预览已启用的 Paradox 缺失项", "Preview missing enabled Paradox mods"),
                 PlaysetButtonTone::Secondary,
                 cx.listener(move |this, _, window, cx| this.open_paradox_missing_preview(&set_id, window, cx)),
-            ));
+            );
+            if cs2 {
+                summary = summary.child(download);
+            } else {
+                actions = actions.child(download);
+            }
         } else if mod_diff.missing > 0 {
-            strip = strip.child(playset_text_button(
+            actions = actions.child(playset_text_button(
                 "playset-diff-workshop",
                 pick(lang, "处理缺失项", "Resolve missing"),
                 pick(lang, "打开工坊查找缺失 Mod", "Open Workshop for missing mods"),
@@ -918,7 +945,17 @@ impl AppView {
                 cx.listener(|this, _, window, cx| this.goto(Route::Workshop, window, cx)),
             ));
         }
-        strip.into_any_element()
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_1()
+            .child(summary)
+            .child(actions)
+            .into_any_element()
     }
 
     #[allow(dead_code)]

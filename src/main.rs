@@ -168,6 +168,11 @@ fn run_steam_host(args: &[String]) -> i32 {
         return pdxnext_rust::achievements::steamworks::run_host(Vec::new());
     };
     match verb.as_str() {
+        pdxnext_rust::steam::cloud::VERB => {
+            let (line, ok) = pdxnext_rust::steam::cloud::run_host(args);
+            println!("{line}");
+            if ok { 0 } else { 1 }
+        }
         pdxnext_rust::dlc::ownership::VERB => {
             let (line, ok) = pdxnext_rust::dlc::ownership::run_host(args);
             println!("{line}");

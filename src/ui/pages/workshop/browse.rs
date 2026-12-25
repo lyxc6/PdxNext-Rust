@@ -23,6 +23,7 @@ impl AppView {
         ui.detail_history.clear();
         ui.detail_return = None;
         ui.paradox.invalidate_request();
+        self.workshop_collection_reset();
     }
 
     pub(crate) fn ensure_workshop(&mut self, cx: &mut Context<Self>) {

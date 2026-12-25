@@ -54,9 +54,13 @@ impl AppView {
         page.language = self.lang;
         page.error = None;
         page.account_verified = false;
+        page.ownership_stale = false;
+        page.ownership_offline = false;
         page.saving = false;
         if changed {
             page.patch_message = None;
+            page.confirmed = None;
+            page.confirmed_account = None;
         }
         for entry in &mut page.entries {
             entry.owned = None;
@@ -135,19 +139,43 @@ impl AppView {
                     patch,
                     can_write,
                     cache,
-                    local_steam.as_ref().is_some_and(|steam| !steam.owned.is_empty()),
+                    local_steam,
                 )
             }).await;
-            let (entries, patch, can_write, cache, local_verified) = local;
+            let (entries, patch, can_write, cache, local_steam) = local;
             let scan_ok = entries.is_ok();
+            let requested_ids = entries
+                .as_ref()
+                .ok()
+                .map(|(entries, _, _, _)| {
+                    entries
+                        .iter()
+                        .filter_map(ownership::entry_app_id)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let local_account = local_steam.as_ref().map(|steam| steam.account).filter(|id| *id != 0);
             if !this.update(cx, |this, cx| {
                 let page = &mut this.dlc_page;
                 if page.generation != generation { return false; }
                 page.loading = false;
                 page.patch = Some(patch);
                 page.can_write = can_write;
-                page.checking_account = false;
-                page.account_verified = scan_ok && local_verified;
+                if let Some(account) = local_account {
+                    if page.confirmed_account.is_none_or(|confirmed| confirmed != account) {
+                        page.confirmed = None;
+                        page.confirmed_account = None;
+                    }
+                } else if page.confirmed_account.is_some_and(|account| {
+                    crate::achievements::steamworks::active_account_id().is_some_and(|current| {
+                        crate::achievements::steamworks::account_id_of(account) != current
+                    })
+                }) {
+                    page.confirmed = None;
+                    page.confirmed_account = None;
+                }
+                page.checking_account = scan_ok;
+                page.account_verified = scan_ok && page.confirmed.is_some();
                 match &entries {
                     Ok((
                         entries,
@@ -159,6 +187,11 @@ impl AppView {
                         page.localized_names.clone_from(localized_names);
                         page.localized_descriptions.clone_from(localized_descriptions);
                         page.official_names.clone_from(official_names);
+                        ownership::merge_owned(
+                            &mut page.entries,
+                            local_steam.as_ref(),
+                            page.confirmed_account.zip(page.confirmed.as_ref()),
+                        );
                     }
                     Err(error) => {
                         page.error = Some(error.to_string());
@@ -169,6 +202,72 @@ impl AppView {
                 scan_ok
             }).unwrap_or(false) { return; }
             let Ok((entries, _, _, _)) = entries else { return; };
+
+            if !requested_ids.is_empty() {
+                let live_game = game.clone();
+                let live_requested = requested_ids.clone();
+                let (result, registry_account) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        (
+                            ownership::live_query(&live_game, &live_requested),
+                            crate::achievements::steamworks::active_account_id(),
+                        )
+                    })
+                    .await;
+                if !this.update(cx, |this, cx| {
+                    let page = &mut this.dlc_page;
+                    if page.generation != generation {
+                        return false;
+                    }
+                    page.checking_account = false;
+                    match result {
+                        Ok(snapshot) => {
+                            let account_matches =
+                                ownership::account_matches(snapshot.account, registry_account);
+                            let same_local_account = match local_account {
+                                Some(account) => account == snapshot.account,
+                                None => true,
+                            };
+                            if account_matches && same_local_account {
+                                page.confirmed_account = Some(snapshot.account);
+                                page.confirmed = Some(snapshot);
+                                page.account_verified = true;
+                                page.ownership_stale = false;
+                                page.ownership_offline = false;
+                            } else {
+                                page.confirmed = None;
+                                page.confirmed_account = None;
+                                page.account_verified = false;
+                                page.ownership_stale = true;
+                            }
+                        }
+                        Err(ownership::CheckError::AccountChanged) => {
+                            page.confirmed = None;
+                            page.confirmed_account = None;
+                            page.account_verified = false;
+                            page.ownership_stale = true;
+                        }
+                        Err(error) => {
+                            page.account_verified = page.confirmed.is_some();
+                            page.ownership_stale = true;
+                            page.ownership_offline = error.is_offline();
+                        }
+                    }
+                    ownership::merge_owned(
+                        &mut page.entries,
+                        local_steam.as_ref(),
+                        page.confirmed_account.zip(page.confirmed.as_ref()),
+                    );
+                    cx.notify();
+                    true
+                }).unwrap_or(false) { return; }
+            } else {
+                let _ = this.update(cx, |this, cx| {
+                    this.dlc_page.checking_account = false;
+                    cx.notify();
+                });
+            }
 
             let media = {
                 let root = data_root.clone();

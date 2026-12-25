@@ -147,13 +147,14 @@ impl AppView {
             Tone::Blue,
             cx,
         );
+        let selection = self.settings.launch_args_selection.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
                     let store = crate::app_data::shared_store(&data_root)?;
                     let service = crate::playsets::PlaySetService::from_store(data_root, store);
-                    checked::run(&game, &service, &extra, continue_save, accepted.as_ref())
+                    checked::run_with_selection(&game, &service, &selection, &extra, continue_save, accepted.as_ref())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

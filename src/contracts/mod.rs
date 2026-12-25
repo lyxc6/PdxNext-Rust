@@ -425,16 +425,18 @@ pub enum Route {
     Mcp,
     Updates,
     Downloads,
+    Multiplayer,
 }
 
 impl Route {
-    pub const ALL: [Route; 16] = [
+    pub const ALL: [Route; 17] = [
         Route::Home,
         Route::Library,
         Route::Playsets,
         Route::ModLibrary,
         Route::Workshop,
         Route::Downloads,
+        Route::Multiplayer,
         Route::ModStudio,
         Route::Dlc,
         Route::Saves,
@@ -455,6 +457,7 @@ impl Route {
             Self::ModLibrary => "Mod 库",
             Self::Workshop => "创意工坊",
             Self::Downloads => "下载管理",
+            Self::Multiplayer => "联机",
             Self::ModStudio => "Mod 创作",
             Self::Dlc => "DLC",
             Self::Saves => "存档",

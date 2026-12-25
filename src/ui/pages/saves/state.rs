@@ -11,7 +11,10 @@ use crate::ui::motion;
 use crate::ui::shell::{AppView};
 use crate::ui::shared::{pick, Lang};
 use crate::contracts::{PlaySet, SaveEntry};
-use crate::saves::{BackupRecord, BackupUsage, SaveAnalysis, SaveScanState};
+use crate::saves::{
+    BackupRecord, BackupUsage, SaveAnalysis, SaveScanState, SteamCloudStatus,
+};
+use crate::steam::cloud::LiveCloudSnapshot;
 use super::rows::*;
 
 
@@ -204,6 +207,12 @@ pub(crate) struct SavesPage {
     pub(super) sort: SortKey,
     pub(super) files: Vec<SaveEntry>,
     pub(super) scan_state: SaveScanState,
+    /// Read-only Steam client metadata for the active game and signed-in
+    /// account. This is local cache evidence, never a sync guarantee.
+    pub(super) steam_cloud: Option<SteamCloudStatus>,
+    pub(super) steam_cloud_live: Option<LiveCloudSnapshot>,
+    pub(super) steam_cloud_live_loading: bool,
+    pub(super) steam_cloud_live_error: Option<String>,
     /// Resolved save folder, computed off the UI thread during a refresh.
     pub(super) location: Option<PathBuf>,
     pub(super) backups: Vec<BackupRecord>,
@@ -287,6 +296,10 @@ impl SavesPage {
             sort: SortKey::default(),
             files: Vec::new(),
             scan_state: SaveScanState::default(),
+            steam_cloud: None,
+            steam_cloud_live: None,
+            steam_cloud_live_loading: false,
+            steam_cloud_live_error: None,
             location: None,
             backups: Vec::new(),
             usage: None,
@@ -328,6 +341,10 @@ impl SavesPage {
         self.sort = SortKey::default();
         self.files.clear();
         self.scan_state = SaveScanState::default();
+        self.steam_cloud = None;
+        self.steam_cloud_live = None;
+        self.steam_cloud_live_loading = false;
+        self.steam_cloud_live_error = None;
         self.location = None;
         self.backups.clear();
         self.usage = None;

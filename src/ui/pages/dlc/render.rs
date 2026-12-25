@@ -191,9 +191,15 @@ pub(crate) fn render(
     let status = if page.loading {
         pick(lang, "读取本地清单…", "Reading local catalog…")
     } else if page.checking_account {
-        pick(lang, "读取本地授权…", "Reading local ownership…")
+        pick(lang, "正在向 Steam 核验授权…", "Checking ownership with Steam…")
+    } else if page.ownership_stale && page.ownership_offline && page.account_verified {
+        pick(lang, "离线，显示上次确认的授权", "Offline, showing last confirmed ownership")
+    } else if page.ownership_stale && page.ownership_offline {
+        pick(lang, "离线，仅显示本地授权证据", "Offline, showing local ownership evidence only")
+    } else if page.ownership_stale {
+        pick(lang, "Steam 授权暂不可用，显示已确认或本地证据", "Steam ownership unavailable, showing confirmed or local evidence")
     } else if page.account_verified {
-        pick(lang, "本地授权信息", "Local ownership info")
+        pick(lang, "Steam 在线授权已确认", "Steam ownership confirmed")
     } else {
         pick(lang, "授权状态未知", "Ownership status unknown")
     };

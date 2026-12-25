@@ -9,6 +9,7 @@ pub mod analysis;
 pub mod backup;
 pub mod container;
 pub mod playset;
+pub mod steam_cloud;
 pub(crate) mod zip;
 
 pub use analysis::{analyze_save, AnalysisValue, SaveAnalysis};
@@ -20,6 +21,9 @@ pub use backup::{
 };
 pub use container::{
     read_save_mods, SaveContainerKind, SaveModEntry, SaveModList, SaveSummary,
+};
+pub use steam_cloud::{
+    formatted_remote_time, local_cloud_status, SteamCloudState, SteamCloudStatus, SteamSyncOutcome,
 };
 
 use crate::contracts::{AppError, AppResult, ErrorKind, GameInstallation, SaveEntry};

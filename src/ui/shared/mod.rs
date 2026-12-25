@@ -385,10 +385,12 @@ pub fn kit_switch<F>(
 where
     F: Fn(&bool, &mut Window, &mut App) + 'static,
 {
+    use gpui_kit::component::FocusableExt as _;
     gpui_kit::component::switch::Switch::new(id)
         .accessibility_label(label.into())
         .checked(checked)
         .color(gpui::rgb(theme::ACCENT()))
+        .focus_ring(false)
         .on_change(on_change)
         .into_any_element()
 }
@@ -402,9 +404,11 @@ pub fn switch<F>(id: impl Into<ElementId>, checked: bool, on_change: F) -> AnyEl
 where
     F: Fn(&bool, &mut Window, &mut App) + 'static,
 {
+    use gpui_kit::component::FocusableExt as _;
     gpui_kit::component::switch::Switch::new(id)
         .checked(checked)
         .color(gpui::rgb(theme::ACCENT()))
+        .focus_ring(false)
         .on_change(on_change)
         .into_any_element()
 }

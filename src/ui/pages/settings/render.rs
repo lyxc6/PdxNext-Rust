@@ -38,7 +38,7 @@ impl AppView {
                             ),
                             Input::new(&self.settings_fields.executable)
                                 .w_full()
-                                .h(px(32.))
+                                .h(px(self.typography.control_height()))
                                 .into_any_element(),
                             form_narrow,
                         ))
@@ -52,20 +52,100 @@ impl AppView {
                         locale("应用于所有游戏。含空格的参数请加双引号。", "Applies to all games. Quote arguments that contain spaces."),
                         Input::new(&self.settings_fields.args)
                             .w_full()
-                            .h(px(32.))
+                            .h(px(self.typography.control_height()))
+                            .into_any_element(),
+                        form_narrow,
+                    ));
+                let mut general = div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .child(launch);
+                for extra_group in self.launch_args_groups(form_narrow, window, cx) {
+                    general = general.child(extra_group);
+                }
+                general.into_any_element()
+            }
+            SettingsSection::Storage => {
+                let (image_used, image_limit) = self.image_cache.read(cx).memory_usage();
+                let (translation_used, translation_limit) =
+                    crate::settings::translation_cache_memory_usage();
+                let (page_used, page_limit) =
+                    self.workshop_ui.page_cache_memory_usage(&settings.performance);
+                let used = (image_used as u64 + translation_used + page_used) as f64 / 1_048_576.0;
+                let limit = (image_limit as u64 + translation_limit + page_limit) / 1_048_576;
+                let cache_usage = format!(
+                    "{} {used:.1} / {limit} MiB. {}",
+                    locale("受管缓存", "Managed caches"),
+                    locale("降档会回收可淘汰的内容。", "Lower tiers evict unused content."),
+                );
+                let memory_cache = group(locale("内存缓存", "Memory cache")).child(row(
+                    locale("缓存预算", "Cache budget"),
+                    cache_usage,
+                    self.settings_dropdown(
+                        "setting-performance-memory",
+                        Choice::PerformanceMemory,
+                        vec![
+                            ChoiceOption::new("128 MB", "128"),
+                            ChoiceOption::new("256 MB", "256"),
+                            ChoiceOption::new("512 MB", "512"),
+                        ],
+                        window,
+                        cx,
+                    ),
+                    form_narrow,
+                ));
+                let cover_cache = group(locale("工坊封面缓存", "Workshop cover cache"))
+                    .child(row(
+                        locale("下载在线封面", "Download online covers"),
+                        "",
+                        self.settings_switch(
+                            "setting-online-images",
+                            locale("下载在线封面", "Download online covers"),
+                            settings.online_images_enabled,
+                            Choice::OnlineImages,
+                            cx,
+                        ),
+                        form_narrow,
+                    ))
+                    .child(row(
+                        locale("保留天数", "Retention in days"),
+                        locale("工坊封面 · 1–3650 天", "Workshop covers · 1–3650 days"),
+                        Input::new(&self.settings_fields.retention)
+                            .w_full()
+                            .h(px(self.typography.control_height()))
                             .into_any_element(),
                         form_narrow,
                     ))
                     .child(row(
-                        locale("启动耗时记录", "Startup timing"),
-                        locale("记录冷启动到发现游戏的耗时，下次启动开始生效。", "Measure cold start until game discovery begins with the next launch."),
-                        self.settings_switch(
-                            "setting-startup-logging",
-                            locale("启动耗时记录", "Startup timing"),
-                            settings.startup_logging,
-                            Choice::StartupLogging,
-                            cx,
+                        locale("过期封面", "Expired covers"),
+                        locale(
+                            "仅清理超过保留天数的已下载封面。",
+                            "Clear downloaded covers older than the retention period.",
                         ),
+                        action_button(
+                            "cache-remove-expired",
+                            locale("清理过期封面", "Clear expired"),
+                            ButtonKind::Ghost,
+                            cx.listener(|this, _, _, cx| this.clear_expired_covers(cx)),
+                        )
+                        .into_any_element(),
+                        form_narrow,
+                    ))
+                    .child(row(
+                        locale("全部缓存", "All cached files"),
+                        locale(
+                            "工坊封面、翻译与在线元数据。",
+                            "Workshop covers, translations and online metadata.",
+                        ),
+                        action_button(
+                            "cache-clear-all",
+                            locale("清理全部", "Clear all"),
+                            ButtonKind::Ghost,
+                            cx.listener(|this, _, _, cx| this.clear_all_caches(cx)),
+                        )
+                        .into_any_element(),
                         form_narrow,
                     ));
                 let backup_desc = self
@@ -104,94 +184,15 @@ impl AppView {
                         ),
                         form_narrow,
                     ));
-                let workshop_mode = crate::settings::WorkshopHostMode::parse(
-                    &settings.workshop_host_mode,
-                );
-                let daemon_apps = self.active_workshop_daemon_apps();
-                let workshop_desc = match workshop_mode {
-                    crate::settings::WorkshopHostMode::ShortLived => locale(
-                        "仅在订阅/取消订阅时短暂调用 Steam，不增加游戏时长、不修改在线状态；下载进度通过本地目录估算，排队或校验阶段可能无精确百分比。",
-                        "Calls Steam briefly only when subscribing or unsubscribing. No playtime or status changes. Progress is estimated from local folders.",
-                    ),
-                    crate::settings::WorkshopHostMode::Persistent => locale(
-                        "可获取 Steam 原生实时字节数与精确进度。已知问题：Steam 会将对应游戏显示为「正在运行」并持续累计游玩时长，好友可见；在 Steam 中点「停止游戏」会关闭该后台进程（不影响启动器）。",
-                        "Gets live Steam download bytes. Known issues: Steam marks the game as running and accumulates playtime (visible to friends); clicking Stop in Steam terminates the helper process (not the launcher).",
-                    ),
-                };
-                let mut workshop = group(locale("Steam 创意工坊", "Steam Workshop"))
-                    .child(row(
-                        locale("Steam 进程模式", "Steam host mode"),
-                        workshop_desc,
-                        self.settings_segmented(
-                            "setting-workshop-host-mode",
-                            Choice::WorkshopHostMode,
-                            vec![
-                                ChoiceOption::new(
-                                    locale("短寿命（推荐）", "Short-lived (recommended)"),
-                                    "short_lived",
-                                ),
-                                ChoiceOption::new(
-                                    locale("常驻进程", "Persistent"),
-                                    "persistent",
-                                ),
-                            ],
-                            cx,
-                        ),
-                        form_narrow,
-                    ));
-                if workshop_mode == crate::settings::WorkshopHostMode::Persistent
-                    || !daemon_apps.is_empty()
-                {
-                    let status_text = if daemon_apps.is_empty() {
-                        locale(
-                            "当前没有运行中的常驻进程（发起订阅或查询时按需启动）。",
-                            "No persistent helper is currently running (started on demand).",
-                        )
-                        .to_string()
-                    } else {
-                        let list = daemon_apps
-                            .iter()
-                            .map(|id| id.to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        format!(
-                            "{}: {list}",
-                            locale("运行中的常驻进程 AppID", "Running persistent helper AppIDs")
-                        )
-                    };
-                    workshop = workshop.child(row(
-                        locale("常驻进程状态", "Persistent helper status"),
-                        status_text,
-                        action_button(
-                            "setting-workshop-daemon-stop",
-                            locale("停止常驻进程", "Stop helper processes"),
-                            ButtonKind::Secondary,
-                            cx.listener(|this, _, _, cx| {
-                                this.stop_workshop_daemons(cx);
-                                this.notify_toast(
-                                    pick(
-                                        this.lang,
-                                        "已停止 Steam Workshop 常驻进程",
-                                        "Stopped persistent Steam Workshop helpers",
-                                    ),
-                                    Tone::Neutral,
-                                    cx,
-                                );
-                            }),
-                        )
-                        .into_any_element(),
-                        form_narrow,
-                    ));
-                }
-                let general = div()
+                div()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .child(launch)
+                    .child(memory_cache)
+                    .child(cover_cache)
                     .child(backup)
-                    .child(workshop);
-                general.into_any_element()
+                    .into_any_element()
             }
             SettingsSection::Appearance => {
                 let mut appearance = group(locale("外观", "Appearance")).child(row(
@@ -254,19 +255,19 @@ impl AppView {
                             cx,
                         ),
                         form_narrow,
-                    ))
-                    .child(row(
-                        locale("窗口置顶", "Always on top"),
-                        locale("在其他窗口上方显示 PdxNext。", "Keep PdxNext above other windows."),
-                        self.settings_switch(
-                            "setting-already-on-top",
-                            locale("窗口置顶", "Always on top"),
-                            settings.window_always_on_top,
-                            Choice::AlwaysOnTop,
-                            cx,
-                        ),
-                        form_narrow,
                     ));
+                let window_group = group(locale("窗口", "Window")).child(row(
+                    locale("窗口置顶", "Always on top"),
+                    locale("在其他窗口上方显示 PdxNext。", "Keep PdxNext above other windows."),
+                    self.settings_switch(
+                        "setting-already-on-top",
+                        locale("窗口置顶", "Always on top"),
+                        settings.window_always_on_top,
+                        Choice::AlwaysOnTop,
+                        cx,
+                    ),
+                    form_narrow,
+                ));
                 let accent_custom = settings.accent_mode == "custom";
                 let accent_group = group(locale("强调色", "Accent color"))
                     .child(row(
@@ -304,6 +305,7 @@ impl AppView {
                     .gap_6()
                     .child(appearance)
                     .child(accent_group)
+                    .child(window_group)
                     .into_any_element()
             }
             SettingsSection::Typography => {
@@ -417,17 +419,7 @@ impl AppView {
                 typography.into_any_element()
             }
             SettingsSection::Performance => {
-                let (image_used, image_limit) = self.image_cache.read(cx).memory_usage();
-                let (translation_used, translation_limit) = crate::settings::translation_cache_memory_usage();
-                let (page_used, page_limit) = self.workshop_ui.page_cache_memory_usage(&settings.performance);
-                let used = (image_used as u64 + translation_used + page_used) as f64 / 1_048_576.0;
-                let limit = (image_limit as u64 + translation_limit + page_limit) / 1_048_576;
-                let cache_usage = format!(
-                    "{} {used:.1} / {limit} MiB. {}",
-                    locale("受管缓存", "Managed caches"),
-                    locale("降档会回收可淘汰的内容。", "Lower tiers evict unused content."),
-                );
-                let performance = group(locale("性能与渲染", "Performance & rendering"))
+                let performance = group(locale("性能预设与刷新", "Performance preset & refresh"))
                     .child(row(
                         locale("性能预设", "Performance preset"),
                         locale(
@@ -442,22 +434,6 @@ impl AppView {
                                 ChoiceOption::new(locale("均衡", "Balanced"), "balanced"),
                                 ChoiceOption::new(locale("高性能", "High"), "high"),
                                 ChoiceOption::new(locale("自定义", "Custom"), "custom"),
-                            ],
-                            window,
-                            cx,
-                        ),
-                        form_narrow,
-                    ))
-                    .child(row(
-                        locale("缓存预算", "Cache budget"),
-                        cache_usage,
-                        self.settings_dropdown(
-                            "setting-performance-memory",
-                            Choice::PerformanceMemory,
-                            vec![
-                                ChoiceOption::new("128 MB", "128"),
-                                ChoiceOption::new("256 MB", "256"),
-                                ChoiceOption::new("512 MB", "512"),
                             ],
                             window,
                             cx,
@@ -512,7 +488,7 @@ impl AppView {
                             locale("例如 http://127.0.0.1:7890", "For example, http://127.0.0.1:7890"),
                             Input::new(&self.settings_input)
                                 .w_full()
-                                .h(px(32.))
+                                .h(px(self.typography.control_height()))
                                 .into_any_element(),
                             form_narrow,
                         ))
@@ -530,60 +506,112 @@ impl AppView {
                         .into_any_element(),
                         form_narrow,
                     ));
-                let cache = group(locale("工坊缓存", "Workshop cache"))
-                    .child(row(
-                        locale("下载在线封面", "Download online covers"),
-                        "",
-                        self.settings_switch(
-                            "setting-online-images",
-                            locale("下载在线封面", "Download online covers"),
-                            settings.online_images_enabled,
-                            Choice::OnlineImages,
-                            cx,
-                        ),
-                        form_narrow,
-                    ))
-                    .child(row(
-                        locale("保留天数", "Retention in days"),
-                        locale("工坊封面 · 1–3650 天", "Workshop covers · 1–3650 days"),
-                        Input::new(&self.settings_fields.retention)
-                            .w_full()
-                            .h(px(32.))
-                            .into_any_element(),
-                        form_narrow,
-                    ))
-                    .child(row(
-                        locale("过期封面", "Expired covers"),
-                        locale("仅清理超过保留天数的已下载封面。", "Clear downloaded covers older than the retention period."),
-                        action_button(
-                            "cache-remove-expired",
-                            locale("清理过期封面", "Clear expired"),
-                            ButtonKind::Ghost,
-                            cx.listener(|this, _, _, cx| this.clear_expired_covers(cx)),
+                let workshop_mode =
+                    crate::settings::WorkshopHostMode::parse(&settings.workshop_host_mode);
+                let daemon_apps = self.active_workshop_daemon_apps();
+                let workshop_desc = match workshop_mode {
+                    crate::settings::WorkshopHostMode::ShortLived => locale(
+                        "仅在订阅/取消订阅时短暂调用 Steam，不增加游戏时长、不修改在线状态；下载进度通过本地目录估算，排队或校验阶段可能无精确百分比。",
+                        "Calls Steam briefly only when subscribing or unsubscribing. No playtime or status changes. Progress is estimated from local folders.",
+                    ),
+                    crate::settings::WorkshopHostMode::Persistent => locale(
+                        "可获取 Steam 原生实时字节数与精确进度。已知问题：Steam 会将对应游戏显示为「正在运行」并持续累计游玩时长，好友可见；在 Steam 中点「停止游戏」会关闭该后台进程（不影响启动器）。",
+                        "Gets live Steam download bytes. Known issues: Steam marks the game as running and accumulates playtime (visible to friends); clicking Stop in Steam terminates the helper process (not the launcher).",
+                    ),
+                };
+                let mut workshop = group(locale("Steam 创意工坊", "Steam Workshop")).child(row(
+                    locale("Steam 进程模式", "Steam host mode"),
+                    workshop_desc,
+                    self.settings_segmented(
+                        "setting-workshop-host-mode",
+                        Choice::WorkshopHostMode,
+                        vec![
+                            ChoiceOption::new(
+                                locale("短寿命（推荐）", "Short-lived (recommended)"),
+                                "short_lived",
+                            ),
+                            ChoiceOption::new(
+                                locale("常驻进程", "Persistent"),
+                                "persistent",
+                            ),
+                        ],
+                        cx,
+                    ),
+                    form_narrow,
+                ));
+                if workshop_mode == crate::settings::WorkshopHostMode::Persistent
+                    || !daemon_apps.is_empty()
+                {
+                    let status_text = if daemon_apps.is_empty() {
+                        locale(
+                            "当前没有运行中的常驻进程（发起订阅或查询时按需启动）。",
+                            "No persistent helper is currently running (started on demand).",
                         )
-                        .into_any_element(),
-                        form_narrow,
-                    ))
-                    .child(row(
-                        locale("全部缓存", "All cached files"),
-                        locale("工坊封面、翻译与在线元数据。", "Workshop covers, translations and online metadata."),
+                        .to_string()
+                    } else {
+                        let list = daemon_apps
+                            .iter()
+                            .map(|id| id.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!(
+                            "{}: {list}",
+                            locale("运行中的常驻进程 AppID", "Running persistent helper AppIDs")
+                        )
+                    };
+                    workshop = workshop.child(row(
+                        locale("常驻进程状态", "Persistent helper status"),
+                        status_text,
                         action_button(
-                            "cache-clear-all",
-                            locale("清理全部", "Clear all"),
-                            ButtonKind::Ghost,
-                            cx.listener(|this, _, _, cx| this.clear_all_caches(cx)),
+                            "setting-workshop-daemon-stop",
+                            locale("停止常驻进程", "Stop helper processes"),
+                            ButtonKind::Secondary,
+                            cx.listener(|this, _, _, cx| {
+                                this.stop_workshop_daemons(cx);
+                                this.notify_toast(
+                                    pick(
+                                        this.lang,
+                                        "已停止 Steam Workshop 常驻进程",
+                                        "Stopped persistent Steam Workshop helpers",
+                                    ),
+                                    Tone::Neutral,
+                                    cx,
+                                );
+                            }),
                         )
                         .into_any_element(),
                         form_narrow,
                     ));
-                let network = div()
+                }
+                let downloads = group(locale("下载设置", "Downloads")).child(row(
+                    locale("下载并发", "Download concurrency"),
+                    locale(
+                        "同时进行的工坊与在线图片传输数量（最多 16）。",
+                        "Concurrent Workshop and online image transfers, up to 16.",
+                    ),
+                    self.settings_dropdown(
+                        "setting-performance-downloads",
+                        Choice::PerformanceDownloads,
+                        vec![
+                            ChoiceOption::new("3", "3"),
+                            ChoiceOption::new("6", "6"),
+                            ChoiceOption::new("10", "10"),
+                            ChoiceOption::new("16", "16"),
+                        ],
+                        window,
+                        cx,
+                    ),
+                    form_narrow,
+                ));
+                div()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap_6()
                     .child(network)
-                    .child(cache);
-                network.into_any_element()
+                    .child(workshop)
+                    .child(downloads)
+                    .into_any_element()
             }
             SettingsSection::Language => {
                 let language = div()

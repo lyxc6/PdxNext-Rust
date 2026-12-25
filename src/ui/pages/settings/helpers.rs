@@ -1,7 +1,9 @@
 use crate::ui::shared::kit_select;
 use super::prelude::*;
 use super::model::*;
-use gpui_kit::component::sidebar::{Sidebar, SidebarCollapsible, SidebarMenu, SidebarMenuItem};
+use gpui_kit::component::sidebar::{
+    Sidebar, SidebarCollapsible, SidebarGroup, SidebarMenu, SidebarMenuItem,
+};
 /// The official Kit category navigation for wide windows.
 ///
 /// Entries that live on the Settings route switch the local category; the
@@ -14,42 +16,7 @@ pub(super) fn settings_category_nav(
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let weak = cx.weak_entity();
-    let mut menu = SidebarMenu::new().gap_1();
-    for section in SETTINGS_NAV_ORDER {
-        let weak = weak.clone();
-        let is_active = is_category_active(section, active, route);
-        menu = menu.child(
-            SidebarMenuItem::new(section.label(lang))
-                .accessibility_label(section.label(lang))
-                .active(is_active)
-                .px(px(12.0))
-                .h(px(theme::typography().nav_row_height().max(36.0)))
-                .rounded(px(6.0))
-                .justify_start()
-                .text_size(px(13.0))
-                .text_color(gpui::rgb(if is_active {
-                    theme::TEXT()
-                } else {
-                    theme::MUTED()
-                }))
-                .bg(if is_active {
-                    gpui::rgb(theme::SELECTED())
-                } else {
-                    gpui::transparent_black().into()
-                })
-                .when(is_active, |item| {
-                    item.border_l_2()
-                        .border_color(gpui::rgb(theme::ACCENT()))
-                        .font_semibold()
-                })
-                .on_click(move |_, window, app| {
-                    let _ = weak.update(app, |this: &mut AppView, cx| {
-                        this.open_settings_section(section, window, cx)
-                    });
-                }),
-        );
-    }
-    Sidebar::new("settings-categories")
+    let mut sidebar = Sidebar::new("settings-categories")
         .collapsible(SidebarCollapsible::None)
         .w(px(SETTINGS_NAV_WIDTH))
         .max_w(px(SETTINGS_NAV_WIDTH))
@@ -58,9 +25,56 @@ pub(super) fn settings_category_nav(
         .min_h_0()
         .bg(gpui::transparent_black())
         .border_r_0()
-        .pr_2()
-        .child(menu)
-        .into_any_element()
+        .pr_2();
+    let mut idx = 0;
+    while idx < SETTINGS_NAV_ORDER.len() {
+        let group = SETTINGS_NAV_ORDER[idx].nav_group();
+        let mut menu = SidebarMenu::new().gap_1();
+        while idx < SETTINGS_NAV_ORDER.len() && SETTINGS_NAV_ORDER[idx].nav_group() == group {
+            let section = SETTINGS_NAV_ORDER[idx];
+            let weak = weak.clone();
+            let is_active = is_category_active(section, active, route);
+            let typography = theme::typography();
+            let nav_text_size = typography.table();
+            let nav_row_height = typography
+                .nav_row_height()
+                .max(nav_text_size + 20.0)
+                .max(36.0);
+            menu = menu.child(
+                SidebarMenuItem::new(section.label(lang))
+                    .accessibility_label(section.label(lang))
+                    .active(is_active)
+                    .px(px(12.0))
+                    .h(px(nav_row_height))
+                    .rounded(px(6.0))
+                    .justify_start()
+                    .text_size(px(nav_text_size))
+                    .text_color(gpui::rgb(if is_active {
+                        theme::TEXT()
+                    } else {
+                        theme::MUTED()
+                    }))
+                    .bg(if is_active {
+                        gpui::rgb(theme::SELECTED())
+                    } else {
+                        gpui::transparent_black().into()
+                    })
+                    .when(is_active, |item| {
+                        item.border_l_2()
+                            .border_color(gpui::rgb(theme::ACCENT()))
+                            .font_semibold()
+                    })
+                    .on_click(move |_, window, app| {
+                        let _ = weak.update(app, |this: &mut AppView, cx| {
+                            this.open_settings_section(section, window, cx)
+                        });
+                    }),
+            );
+            idx += 1;
+        }
+        sidebar = sidebar.child(SidebarGroup::new(group.label(lang)).child(menu));
+    }
+    sidebar.into_any_element()
 }
 
 /// The narrow-window replacement for the category column, built on GPUI Kit `Select`.
@@ -341,8 +355,8 @@ pub(super) fn path_info_row(
                         .id(format!("settings-path-{label}"))
                         .w_full()
                         .min_w_0()
-                        .font_family(theme::FONT_MONO.to_string())
-                        .text_size(px(12.0))
+                        .font_family(theme::typography().mono().to_string())
+                        .text_size(px(theme::typography().helper()))
                         .text_color(gpui::rgb(theme::MUTED()))
                         .truncate(),
                 ),

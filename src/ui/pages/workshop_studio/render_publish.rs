@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use gpui_kit::component::input::{Input, InputState, Textarea};
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
@@ -10,6 +11,7 @@ use super::super::*;
 use super::actions_edit::visibility_label;
 use super::state::studio_control_height;
 use crate::ui::theme;
+use crate::mod_studio::paradox_publish::{ParadoxPublishPreflight, ParadoxPublishProgress};
 
 impl AppView {
     pub(super) fn studio_description_editor(&self, cx: &mut Context<Self>) -> Div {
@@ -149,6 +151,94 @@ pub(super) fn studio_publish_preview(preview: &PublishPreview, lang: Lang, cx: &
         )
 }
 
+pub(super) fn studio_paradox_preview(preview: &ParadoxPublishPreflight, lang: Lang, cx: &App) -> Div {
+    let typography = theme::typography();
+    let status = if preview.can_publish {
+        pick(lang, "可以发布", "Ready to publish")
+    } else {
+        pick(lang, "需要修正", "Needs attention")
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .text_size(px(typography.body()))
+                .child(div().font_semibold().min_w_0().child(preview.title.clone()))
+                .child(div().text_color(if preview.can_publish { cx.theme().muted_foreground } else { cx.theme().danger }).child(status))
+                .child(
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(match (preview.update, preview.mod_id, lang) {
+                            (true, Some(id), Lang::Zh) => format!("更新 Mod #{id}"),
+                            (true, Some(id), Lang::En) => format!("Update Mod #{id}"),
+                            (_, _, Lang::Zh) => "首次发布".to_string(),
+                            (_, _, Lang::En) => "First publish".to_string(),
+                        }),
+                )
+                .child(
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(if lang == Lang::Zh {
+                            format!("{} 个资源 · {} 张截图 · {} 个依赖", preview.asset_count, preview.screenshots.len(), preview.dependencies.len())
+                        } else {
+                            format!("{} assets · {} screenshots · {} dependencies", preview.asset_count, preview.screenshots.len(), preview.dependencies.len())
+                        }),
+                ),
+        )
+        .children(preview.warnings.iter().map(|warning| {
+            div()
+                .text_size(px(typography.body()))
+                .text_color(cx.theme().warning)
+                .child(warning.clone())
+        }))
+        .child(
+            div()
+                .w_full()
+                .max_h(px(200.0))
+                .rounded_md()
+                .border_1()
+                .border_color(cx.theme().border)
+                .overflow_y_scrollbar()
+                .p_2()
+                .font_family(typography.mono())
+                .text_size(px(typography.helper()))
+                .child(preview.payload_json.clone()),
+        )
+}
+
+pub(super) fn studio_paradox_progress(progress: &ParadoxPublishProgress, cx: &App) -> Div {
+    let typography = theme::typography();
+    let detail = progress
+        .processed_bytes
+        .zip(progress.total_bytes)
+        .map(|(done, total)| format!("{} / {}", human_bytes(done), human_bytes(total)))
+        .unwrap_or_else(|| format!("{}%", progress.fraction));
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .text_size(px(typography.helper()))
+        .text_color(cx.theme().muted_foreground)
+        .child(detail)
+        .child(format!("{}, {}%", progress.stage, progress.fraction))
+}
+
+fn human_bytes(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 pub(super) fn draft_picture_path(draft: &ModDraft) -> Option<PathBuf> {
     let picture = draft.picture.as_deref()?.trim();
     if picture.is_empty() {
@@ -178,6 +268,21 @@ pub(super) fn studio_input_field(
                 .aria_label(label)
                 .w_full()
                 .h(px(studio_control_height())),
+        )
+}
+
+pub(super) fn studio_changelog_field(
+    label: &'static str,
+    input: &Entity<TextareaState>,
+    cx: &App,
+) -> Div {
+    studio_field(label, cx)
+        .w_full()
+        .child(
+            Textarea::new(input)
+                .aria_label(label)
+                .w_full()
+                .h(px(96.0)),
         )
 }
 

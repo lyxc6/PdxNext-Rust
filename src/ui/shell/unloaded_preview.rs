@@ -12,13 +12,14 @@ use super::AppView;
 
 pub(crate) const PREVIEW_BAR_HEIGHT: f32 = 36.0;
 
-pub(crate) const ALL_PREVIEW_ROUTES: [Route; 16] = [
+pub(crate) const ALL_PREVIEW_ROUTES: [Route; 17] = [
     Route::Home,
     Route::Library,
     Route::Playsets,
     Route::ModLibrary,
     Route::Workshop,
     Route::Downloads,
+    Route::Multiplayer,
     Route::ModStudio,
     Route::Dlc,
     Route::Saves,
@@ -333,7 +334,7 @@ mod tests {
     fn preview_routes_cover_all_unique_routes() {
         let unique: HashSet<Route> = ALL_PREVIEW_ROUTES.into_iter().collect();
         assert_eq!(unique.len(), ALL_PREVIEW_ROUTES.len());
-        assert_eq!(ALL_PREVIEW_ROUTES.len(), 16);
+        assert_eq!(ALL_PREVIEW_ROUTES.len(), 17);
     }
 
     #[::core::prelude::v1::test]

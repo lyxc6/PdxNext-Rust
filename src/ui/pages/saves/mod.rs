@@ -2,6 +2,7 @@
 
 mod actions;
 mod analysis;
+mod cloud;
 mod interactions;
 mod preview;
 mod render;

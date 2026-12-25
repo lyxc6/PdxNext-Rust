@@ -93,6 +93,15 @@ pub(crate) struct StudioUi {
     pub(crate) studio_publishing: bool,
     pub(crate) studio_publish_task: Option<Task<()>>,
     pub(crate) studio_published_id: Option<String>,
+    pub(crate) paradox_settings: crate::mod_studio::paradox_publish::ParadoxPublishSettings,
+    pub(crate) paradox_preview:
+        Option<crate::mod_studio::paradox_publish::ParadoxPublishPreflight>,
+    pub(crate) paradox_publish_pending: bool,
+    pub(crate) paradox_publishing: bool,
+    pub(crate) paradox_publish_task: Option<Task<()>>,
+    pub(crate) paradox_progress: Option<crate::mod_studio::paradox_publish::ParadoxPublishProgress>,
+    pub(crate) paradox_outcome:
+        Option<crate::mod_studio::paradox_publish::ParadoxPublishOutcome>,
     pub(crate) studio_attachments: Option<Vec<PathBuf>>,
     pub(crate) studio_ownership: Option<crate::mod_studio::WorkshopOwnership>,
     pub(crate) studio_ownership_checking: bool,
@@ -124,6 +133,11 @@ pub(crate) struct StudioUi {
     pub(crate) tags_input: Entity<InputState>,
     pub(crate) description_input: Entity<TextareaState>,
     pub(crate) youtube_input: Entity<InputState>,
+    pub(crate) changelog_input: Entity<TextareaState>,
+    pub(crate) dependency_input: Entity<InputState>,
+    pub(crate) dlc_dependency_input: Entity<InputState>,
+    pub(crate) screenshot_input: Entity<InputState>,
+    pub(crate) paradox_mod_id_input: Entity<InputState>,
     pub(crate) workshop_id_input: Entity<InputState>,
     #[allow(dead_code)]
     pub(crate) draft_scroll: UniformListScrollHandle,
@@ -152,6 +166,13 @@ impl StudioUi {
             studio_publishing: false,
             studio_publish_task: None,
             studio_published_id: None,
+            paradox_settings: Default::default(),
+            paradox_preview: None,
+            paradox_publish_pending: false,
+            paradox_publishing: false,
+            paradox_publish_task: None,
+            paradox_progress: None,
+            paradox_outcome: None,
             studio_attachments: None,
             studio_ownership: None,
             studio_ownership_checking: false,
@@ -181,6 +202,11 @@ impl StudioUi {
             tags_input: studio_input(window, cx, "", ""),
             description_input: cx.new(|cx| TextareaState::new(window, cx)),
             youtube_input: studio_input(window, cx, "https://www.youtube.com/…", ""),
+            changelog_input: cx.new(|cx| TextareaState::new(window, cx)),
+            dependency_input: studio_input(window, cx, "Mod ID", ""),
+            dlc_dependency_input: studio_input(window, cx, "DLC 名称", ""),
+            screenshot_input: studio_input(window, cx, "截图文件名，用逗号分隔", ""),
+            paradox_mod_id_input: studio_input(window, cx, "已有 Mod ID", ""),
             workshop_id_input: studio_input(window, cx, "", ""),
             draft_scroll: UniformListScrollHandle::new(),
             feedback_motion: MotionSlot::new("studio-feedback"),
@@ -193,6 +219,10 @@ impl StudioUi {
             studio_ui.supported_input.clone(),
             studio_ui.tags_input.clone(),
             studio_ui.youtube_input.clone(),
+            studio_ui.dependency_input.clone(),
+            studio_ui.dlc_dependency_input.clone(),
+            studio_ui.screenshot_input.clone(),
+            studio_ui.paradox_mod_id_input.clone(),
             studio_ui.workshop_id_input.clone(),
         ] {
             cx.subscribe_in(&input, window, |this, _, event, _, cx| {
@@ -202,6 +232,14 @@ impl StudioUi {
         }
         cx.subscribe_in(
             &studio_ui.description_input,
+            window,
+            |this, _, event, _, cx| {
+                this.studio_input_changed(event, cx);
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &studio_ui.changelog_input,
             window,
             |this, _, event, _, cx| {
                 this.studio_input_changed(event, cx);
@@ -267,6 +305,22 @@ impl StudioUi {
         self.set_input(&self.youtube_input, &draft.youtube_url, window, cx);
         let workshop_id = draft.workshop_id.clone().unwrap_or_default();
         self.set_input(&self.workshop_id_input, &workshop_id, window, cx);
+        let paradox = crate::mod_studio::paradox_publish::ParadoxPublishSettings::load(&draft.path)
+            .unwrap_or_default();
+        let changelog = paradox.changelog.clone();
+        self.changelog_input.update(cx, |state, cx| {
+            state.set_value(changelog, window, cx);
+        });
+        self.paradox_settings = paradox;
+        self.set_input(&self.screenshot_input, "", window, cx);
+        let mod_id = self.paradox_settings.mod_id.clone().unwrap_or_default();
+        self.set_input(&self.paradox_mod_id_input, &mod_id, window, cx);
+        self.paradox_preview = None;
+        self.paradox_publish_pending = false;
+        self.paradox_publishing = false;
+        self.paradox_publish_task = None;
+        self.paradox_progress = None;
+        self.paradox_outcome = None;
         self.studio_visibility = normalize_visibility_choice(&draft.visibility).to_string();
         self.studio_dirty = false;
         self.populating = false;

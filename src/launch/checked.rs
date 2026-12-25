@@ -1,5 +1,5 @@
 //! UI launches use a fresh, game-specific inventory. Never persist a partial playset.
-use super::{align_and_launch, build_plan, launch, session};
+use super::{align_and_launch_with_selection, build_plan_with_selection, launch, session};
 use crate::contracts::{
     AppError, AppResult, ErrorKind, GameInstallation, LaunchOutcome, ModEntry, PlaySet,
 };
@@ -153,7 +153,26 @@ pub fn run(
     resume: bool,
     accepted: Option<&Review>,
 ) -> AppResult<ResultState> {
-    let plan = build_plan(game, extra, resume)?;
+    run_with_selection(
+        game,
+        service,
+        &super::args::LaunchArgsSelection::default(),
+        extra,
+        resume,
+        accepted,
+    )
+}
+
+/// Run a checked launch with structured launch options layered with `extra`.
+pub fn run_with_selection(
+    game: &GameInstallation,
+    service: &PlaySetService,
+    selection: &super::args::LaunchArgsSelection,
+    extra: &[String],
+    resume: bool,
+    accepted: Option<&Review>,
+) -> AppResult<ResultState> {
+    let plan = build_plan_with_selection(game, selection, extra, resume)?;
     let kind = loadfile::format_for_game(game);
     if !game.capabilities.playsets
         || mods::cities1::is_cities1(game)
@@ -167,7 +186,7 @@ pub fn run(
         } else {
             vec![]
         };
-        return align_and_launch(game, service, &rows, extra, resume)
+        return align_and_launch_with_selection(game, service, &rows, selection, extra, resume)
             .map(|o| ResultState::Started(o, None));
     }
     let repo = service

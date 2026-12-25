@@ -141,6 +141,10 @@ pub struct AppSettings {
     pub preferred_exe_paths: Vec<String>,
     pub game_executables: BTreeMap<String, PathBuf>,
     pub launch_extra_args: String,
+    /// Structured launch flags / mutually exclusive backend choices.
+    /// Composed on top of `game.exe_args` without overwriting them.
+    #[serde(default)]
+    pub launch_args_selection: crate::launch::args::LaunchArgsSelection,
     pub auto_check_updates: bool,
     pub update_manifest_url: String,
     pub thumbnail_cache_days: u32,
@@ -213,6 +217,7 @@ impl Default for AppSettings {
             preferred_exe_paths: Vec::new(),
             game_executables: BTreeMap::new(),
             launch_extra_args: String::new(),
+            launch_args_selection: crate::launch::args::LaunchArgsSelection::default(),
             auto_check_updates: default_true(),
             update_manifest_url: default_update_manifest(),
             thumbnail_cache_days: default_thumbnail_cache_days(),
@@ -311,6 +316,7 @@ impl AppSettings {
         self.workshop_host_mode = WorkshopHostMode::parse(&self.workshop_host_mode)
             .key()
             .to_string();
+        self.launch_args_selection = self.launch_args_selection.clone().normalized();
         self.thumbnail_cache_days = self.thumbnail_cache_days.clamp(1, 3650);
         self.max_log_bytes = self.max_log_bytes.clamp(64 * 1024, 256 * 1024 * 1024);
         self.proxy_url = self.proxy_url.trim().trim_matches('"').to_string();
@@ -680,5 +686,21 @@ mod tests {
         .normalized();
         assert_eq!(custom.accent_mode, "custom");
         assert_eq!(custom.accent_color, "#aabbcc");
+    }
+
+    #[test]
+    fn launch_args_selection_defaults_for_legacy_files_and_round_trips() {
+        let legacy: AppSettings = serde_json::from_str(r#"{"launch_extra_args":"-windowed"}"#).unwrap();
+        assert_eq!(legacy.launch_extra_args, "-windowed");
+        assert!(legacy.launch_args_selection.is_empty());
+
+        let mut settings = legacy.normalized();
+        settings.launch_args_selection.set_toggle("debug_mode", true);
+        settings.launch_args_selection.set_choice("network", "nakama");
+        let bytes = serde_json::to_vec(&settings).unwrap();
+        let loaded = serde_json::from_slice::<AppSettings>(&bytes).unwrap().normalized();
+        assert_eq!(loaded.launch_extra_args, "-windowed");
+        assert!(loaded.launch_args_selection.is_toggle_enabled("debug_mode"));
+        assert_eq!(loaded.launch_args_selection.choice("network"), "nakama");
     }
 }

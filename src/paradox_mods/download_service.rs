@@ -4,14 +4,14 @@ use super::{
     account::AccountSnapshot,
     download_runner::{
         BackendError, DownloadRunner, DriveOutcome, ModDownloadBackend, Progress, RemoteMod,
-        RunReport, StoreFile,
+        QueueControl, RunReport, StoreFile,
     },
     downloads::{
         self, DownloadStore, MissingPlan, MissingPlanRequest, ModKey, PlaysetMember,
         SubscriptionState, TargetKey, UnsubscribePlayset,
     },
     install,
-    sdk::{Action, Sdk, StagedMod, Target},
+    sdk::{Action, Sdk, Target},
     service::{client, numeric_id, target_set},
     source_id,
     sync::SyncBinding,
@@ -138,6 +138,7 @@ pub fn execute(
     binding: &SyncBinding,
     presented: &MissingPlan,
     allow_new: bool,
+    control: QueueControl,
 ) -> AppResult<RunReport> {
     let selected: Vec<_> = presented
         .selected()
@@ -160,6 +161,7 @@ pub fn execute(
     }
     let mut backend = Backend::new(root, game, account, binding)?;
     let path = file(root, &current.target)?;
+    backend.control = Some(control.clone());
     let mut queue = if path.is_file() {
         DownloadStore::load_from_path(&path)?
     } else {
@@ -168,7 +170,7 @@ pub fn execute(
     queue.ensure_account(&account.user_id)?;
     queue.queue.enqueue_plan(&current)?;
     queue.commit_to_path(&path)?;
-    DownloadRunner::new(&mut backend, StoreFile(&path)).run_selected(Some(&selected))
+    DownloadRunner::new(&mut backend, StoreFile(&path)).with_control(control).run_selected(Some(&selected))
 }
 
 pub fn retry_failed(
@@ -176,17 +178,20 @@ pub fn retry_failed(
     game: &GameInstallation,
     account: &AccountSnapshot,
     binding: &SyncBinding,
+    control: QueueControl,
 ) -> AppResult<RunReport> {
     let mut backend = Backend::new(root, game, account, binding)?;
     let path = file(root, &backend.target)?;
-    DownloadRunner::new(&mut backend, StoreFile(&path)).retry_failed(None)
+    backend.control = Some(control.clone());
+    DownloadRunner::new(&mut backend, StoreFile(&path)).with_control(control).retry_failed(None)
 }
 
-pub fn resume_task(root: &Path, game: &GameInstallation, account: &AccountSnapshot, binding: &SyncBinding, key: ModKey, queued: bool) -> AppResult<RunReport> {
+pub fn resume_tasks(root: &Path, game: &GameInstallation, account: &AccountSnapshot, binding: &SyncBinding, keys: &[ModKey], queued: bool, control: QueueControl) -> AppResult<RunReport> {
     let mut backend = Backend::new(root, game, account, binding)?;
     let path = file(root, &backend.target)?;
-    let mut runner = DownloadRunner::new(&mut backend, StoreFile(&path));
-    if queued { runner.run_selected(Some(&[key])) } else { runner.retry_failed(Some(&[key])) }
+    backend.control = Some(control.clone());
+    let mut runner = DownloadRunner::new(&mut backend, StoreFile(&path)).with_control(control);
+    if queued { runner.run_selected(Some(keys)) } else { runner.retry_failed(Some(keys)) }
 }
 
 pub fn history(root: &Path, account: &str) -> AppResult<Vec<downloads::DownloadTask>> {
@@ -347,6 +352,7 @@ struct Backend<'a> {
     game: &'a GameInstallation,
     target: TargetKey,
     playset: i32,
+    control: Option<QueueControl>,
 }
 
 impl<'a> Backend<'a> {
@@ -379,6 +385,7 @@ impl<'a> Backend<'a> {
             game,
             target: TargetKey::new(&account.user_id, &game.id, &binding.cloud_playset_id)?,
             playset: target_set(&binding.cloud_playset_id)?.playset_id,
+            control: None,
         })
     }
 
@@ -397,22 +404,26 @@ impl<'a> Backend<'a> {
         version: Option<&str>,
     ) -> Result<(), BackendError> {
         self.check(target)?;
-        let staged = self
-            .sdk
-            .call::<StagedMod>(
-                Action::Download,
+        let staged = self.sdk.download(
                 Target {
                     playset_id: self.playset,
                     mod_id: numeric_id(&key.mod_id).map_err(map_error)?,
                     version,
                     ..Target::default()
                 },
-            )
-            .map_err(map_error)?;
+                self.control.as_ref().map(|control| (control, key)),
+            );
+        if let Some(control) = &self.control {
+            control.update_transfer(key, None);
+        }
+        let staged = staged.map_err(map_error)?.ok_or(BackendError::Paused)?;
         let staged = self
             .sdk
             .validate_stage(self.playset, staged)
             .map_err(map_error)?;
+        if self.control.as_ref().is_some_and(QueueControl::stopping) {
+            return Err(BackendError::Paused);
+        }
         install::install(self.game, &key.mod_id, &staged.version, &staged.path).map_err(map_error)
     }
 }

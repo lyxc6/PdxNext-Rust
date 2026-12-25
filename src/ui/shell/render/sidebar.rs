@@ -21,13 +21,14 @@ struct NavRowPlacement {
     height: f32,
 }
 
-const MAIN_NAV_ROUTES: [Route; 10] = [
+const MAIN_NAV_ROUTES: [Route; 11] = [
     Route::Home,
     Route::Library,
     Route::Playsets,
     Route::ModLibrary,
     Route::Workshop,
     Route::Downloads,
+    Route::Multiplayer,
     Route::ModStudio,
     Route::Dlc,
     Route::Saves,

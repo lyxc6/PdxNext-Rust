@@ -9,6 +9,7 @@ pub(crate) mod workshop;
 pub(crate) mod workshop_studio;
 pub(crate) mod achievements;
 pub(crate) mod mcp;
+pub(crate) mod multiplayer;
 pub(crate) mod dlc;
 pub(crate) mod updates;
 pub(crate) mod saves;
@@ -92,6 +93,14 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         updates::render(self, window, cx)
+    }
+
+    pub(crate) fn page_multiplayer(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        multiplayer::render(self, _window, cx)
     }
 }
 

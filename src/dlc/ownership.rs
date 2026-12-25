@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
 use std::path::Path;
+use std::time::Duration;
 
 pub const VERB: &str = "dlc-ownership";
 const MAX_DLC: i32 = 512;
@@ -16,7 +17,7 @@ pub(crate) struct Listing {
     pub name: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Snapshot {
     pub listing: Vec<Listing>,
     pub owned: BTreeMap<u32, bool>,
@@ -27,6 +28,27 @@ pub(crate) struct Snapshot {
     /// Declared entries whose display name was empty.
     #[serde(default)]
     pub unnamed: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CheckError {
+    SteamNotRunning,
+    NoAccount,
+    AccountChanged,
+    Unsupported,
+    MissingLibrary,
+    AccountDataUnavailable,
+    Timeout,
+    InvalidData,
+}
+
+impl CheckError {
+    pub(crate) fn is_offline(self) -> bool {
+        matches!(
+            self,
+            Self::SteamNotRunning | Self::NoAccount | Self::Timeout
+        )
+    }
 }
 
 /// A passive ownership snapshot for display and prefetch.
@@ -83,6 +105,116 @@ fn local_owned(
         }
     }
     owned
+}
+
+/// Read the current account's owned DLC from a short-lived Steamworks host.
+///
+/// The answer is authoritative for the account it names. It must never be
+/// merged into an older account's rows; account changes are rejected both
+/// before and after Steam answers.
+pub(crate) fn live_query(
+    game: &GameInstallation,
+    requested: &[u32],
+) -> Result<Snapshot, CheckError> {
+    let app = crate::steam::app_id_for_game(game).ok_or(CheckError::Unsupported)?;
+    if !steam::is_steam_running() {
+        return Err(CheckError::SteamNotRunning);
+    }
+    let library = host::locate_steam_api().map_err(|_| CheckError::MissingLibrary)?;
+    let mut ids: Vec<u32> = requested.iter().copied().filter(|id| *id != 0).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.truncate(MAX_DLC as usize);
+    let joined = ids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let expected_account = current_account64();
+    let output = host::run_host_process(VERB, app, &library, &[&joined]).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::TimedOut {
+            CheckError::Timeout
+        } else {
+            CheckError::InvalidData
+        }
+    })?;
+    let value = output.result_json().ok_or(CheckError::InvalidData)?;
+    if value.get("code").is_some() && value.get("ok").and_then(serde_json::Value::as_bool) == Some(false) {
+        return Err(host_error(&value));
+    }
+    let snapshot: Snapshot =
+        serde_json::from_value(value).map_err(|_| CheckError::InvalidData)?;
+    if snapshot.account == 0 {
+        return Err(CheckError::NoAccount);
+    }
+    if expected_account.is_some_and(|account| account != snapshot.account)
+        || current_account64().is_some_and(|account| account != snapshot.account)
+    {
+        return Err(CheckError::AccountChanged);
+    }
+    Ok(with_requested_verdicts(snapshot, &ids))
+}
+
+fn host_error(value: &serde_json::Value) -> CheckError {
+    match value
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+    {
+        "steamNotRunning" => CheckError::SteamNotRunning,
+        "noAccount" => CheckError::NoAccount,
+        "missingLibrary" => CheckError::MissingLibrary,
+        "unsupported" => CheckError::Unsupported,
+        "timeout" => CheckError::Timeout,
+        "invalidData" | "badRequest" => CheckError::InvalidData,
+        _ => CheckError::AccountDataUnavailable,
+    }
+}
+
+pub(crate) fn account_matches(snapshot_account: u64, registry_account: Option<u32>) -> bool {
+    registry_account.is_none_or(|current| {
+        crate::achievements::steamworks::account_id_of(snapshot_account) == current
+    })
+}
+
+fn with_requested_verdicts(mut snapshot: Snapshot, requested: &[u32]) -> Snapshot {
+    let requested_set: BTreeSet<u32> = requested.iter().copied().collect();
+    snapshot.owned = requested
+        .iter()
+        .filter_map(|id| snapshot.owned.get(id).map(|owned| (*id, *owned)))
+        .collect();
+    let known_count = snapshot.owned.len();
+    let listing_count = snapshot
+        .listing
+        .iter()
+        .filter(|item| requested_set.contains(&item.id))
+        .count();
+    snapshot.listing.retain(|item| requested_set.contains(&item.id));
+    snapshot.unnamed = snapshot
+        .unnamed
+        .min(known_count.saturating_sub(listing_count));
+    snapshot.total = snapshot.total.min(requested_set.len());
+    snapshot.total = snapshot.total.max(listing_count + snapshot.unnamed);
+    snapshot
+}
+
+/// Combine live-confirmed answers with passive evidence for the requested
+/// rows. A live verdict replaces the passive verdict for that app; the
+/// passive snapshot fills any ids the live host did not report.
+pub(crate) fn merge_owned(
+    entries: &mut [DlcEntry],
+    local: Option<&Snapshot>,
+    confirmed: Option<(u64, &Snapshot)>,
+) {
+    for entry in entries {
+        let Some(id) = entry_app_id(entry) else {
+            entry.owned = None;
+            continue;
+        };
+        entry.owned = confirmed
+            .and_then(|(_, snapshot)| snapshot.owned.get(&id).copied())
+            .or_else(|| local.and_then(|snapshot| snapshot.owned.get(&id).copied()));
+    }
 }
 
 /// The account Steam last used, from `loginusers.vdf`. This is a passive file
@@ -143,6 +275,7 @@ pub(crate) fn entry_app_id(entry: &DlcEntry) -> Option<u32> {
 }
 
 pub fn run_host(args: &[String]) -> (String, bool) {
+    start_watchdog();
     let result = (|| {
         let app = args.get(1)?.parse().ok()?;
         let library = Path::new(args.get(2)?.as_str());
@@ -157,6 +290,13 @@ pub fn run_host(args: &[String]) -> (String, bool) {
             host::HostErrorCode::AccountDataUnavailable, "Steam DLC ownership unavailable",
         )), false),
     }
+}
+
+fn start_watchdog() {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(45));
+        std::process::exit(host::EXIT_FAILURE);
+    });
 }
 
 const USER_VERSIONS: &[&str] = &[
@@ -289,13 +429,9 @@ fn read(library: &Path, app: u32, mut ids: BTreeSet<u32>) -> Option<Snapshot> {
     unsafe {
         let logged_on: UserStatus = std::mem::transmute(session.export("SteamAPI_ISteamUser_BLoggedOn")?);
         let get_account: AccountId = std::mem::transmute(session.export("SteamAPI_ISteamUser_GetSteamID")?);
-        let subscribed: Option<Entitlement> = session.export("SteamAPI_ISteamApps_BIsSubscribedApp")
-            .map(|address| std::mem::transmute::<*mut c_void, Entitlement>(address));
-        let installed: Option<Entitlement> = session.export("SteamAPI_ISteamApps_BIsDlcInstalled")
-            .map(|address| std::mem::transmute::<*mut c_void, Entitlement>(address));
-        if subscribed.is_none() && installed.is_none() {
-            return None;
-        }
+        let subscribed: Entitlement = std::mem::transmute(
+            session.export("SteamAPI_ISteamApps_BIsSubscribedApp")?,
+        );
         if logged_on(user) == 0 {
             return None;
         }
@@ -327,9 +463,7 @@ fn read(library: &Path, app: u32, mut ids: BTreeSet<u32>) -> Option<Snapshot> {
             }
         }
         let owned = ids.into_iter().map(|id| {
-            let owned = subscribed.is_some_and(|is_subscribed| is_subscribed(apps, id) != 0)
-                || installed.is_some_and(|is_installed| is_installed(apps, id) != 0);
-            (id, owned)
+            (id, subscribed(apps, id) != 0)
         }).collect();
         Some(Snapshot { listing, owned, account, total, unnamed })
     }
@@ -338,6 +472,7 @@ fn read(library: &Path, app: u32, mut ids: BTreeSet<u32>) -> Option<Snapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn entry(steam_id: Option<&str>) -> DlcEntry {
         DlcEntry {
@@ -431,6 +566,72 @@ mod tests {
         let without_owner = local_owned(&installed, &disabled, false);
         assert!(without_owner.is_empty(), "another account's install is not ownership");
         assert_eq!(without_owner.get(&12), None, "disabledDLC needs the matching owner");
+    }
+
+    #[test]
+    fn confirmed_live_answer_replaces_local_evidence_per_app() {
+        let mut entries = vec![entry(Some("10")), entry(Some("11")), entry(None)];
+        entries[0].owned = Some(true);
+        entries[1].owned = Some(true);
+        let local = Snapshot {
+            listing: Vec::new(),
+            owned: BTreeMap::from([(10, true), (11, true)]),
+            account: 10,
+            total: 0,
+            unnamed: 0,
+        };
+        let live = Snapshot {
+            listing: Vec::new(),
+            owned: BTreeMap::from([(10, false)]),
+            account: 10,
+            total: 0,
+            unnamed: 0,
+        };
+        merge_owned(&mut entries, Some(&local), Some((10, &live)));
+        assert_eq!(entries[0].owned, Some(false), "live denial replaces local proof");
+        assert_eq!(entries[1].owned, Some(true), "local proof remains when live has no verdict");
+        assert_eq!(entries[2].owned, None, "no Steam id remains unknown");
+    }
+
+    #[test]
+    fn account_change_and_offline_errors_are_distinct() {
+        assert!(CheckError::SteamNotRunning.is_offline());
+        assert!(CheckError::NoAccount.is_offline());
+        assert!(CheckError::Timeout.is_offline());
+        assert!(!CheckError::AccountChanged.is_offline());
+        assert!(!CheckError::InvalidData.is_offline());
+    }
+
+    #[test]
+    fn live_request_keeps_only_requested_verdicts() {
+        let snapshot = Snapshot {
+            listing: vec![Listing { id: 10, name: "ten".into() }, Listing { id: 11, name: "eleven".into() }],
+            owned: BTreeMap::from([(10, true), (11, false), (12, true)]),
+            account: 10,
+            total: 3,
+            unnamed: 1,
+        };
+        let filtered = with_requested_verdicts(snapshot, &[10, 11, 12]);
+        assert_eq!(filtered.owned, BTreeMap::from([(10, true), (11, false), (12, true)]));
+        assert_eq!(filtered.listing.len(), 2);
+        let narrowed = with_requested_verdicts(filtered, &[10]);
+        assert_eq!(narrowed.owned, BTreeMap::from([(10, true)]));
+    }
+
+    #[test]
+    fn host_failure_codes_map_to_ownership_states() {
+        assert_eq!(
+            host_error(&json!({"ok": false, "code": "steamNotRunning"})),
+            CheckError::SteamNotRunning
+        );
+        assert_eq!(
+            host_error(&json!({"ok": false, "code": "noAccount"})),
+            CheckError::NoAccount
+        );
+        assert_eq!(
+            host_error(&json!({"ok": false, "code": "accountDataUnavailable"})),
+            CheckError::AccountDataUnavailable
+        );
     }
 
 }

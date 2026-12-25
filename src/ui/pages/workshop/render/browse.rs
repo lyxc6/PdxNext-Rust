@@ -13,6 +13,7 @@ use gpui_kit::component::empty::{
     Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use crate::workshop::{self, WorkshopSort};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -815,6 +816,7 @@ impl AppView {
             .child(page_size_button);
 
         let filter_panel = ui.filters_open.then(|| self.workshop_filter_panel(lang, cx));
+        let collection_view = cx.entity().downgrade();
         let mut root = div()
             .w_full()
             .h_full()
@@ -825,7 +827,16 @@ impl AppView {
             .gap_2()
             .py_3()
             .children(self.workshop_source_tabs(cx))
-            .child(div().flex_shrink_0().w_full().child(toolbar));
+            .child(div().flex_shrink_0().w_full().child(toolbar))
+            .context_menu(move |menu, _, _| {
+                let view = collection_view.clone();
+                menu.item(PopupMenuItem::new(pick(lang, "导入 Steam 合集", "Import Steam collection"))
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.open_workshop_collection_dialog(window, cx);
+                        });
+                    }))
+            });
         if scope == Scope::Installed {
             let installed = ui.installed_filter;
             let updates = ui.result.as_ref().map_or(0, |result| result.update_count);

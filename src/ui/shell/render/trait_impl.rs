@@ -82,6 +82,7 @@ impl Render for AppView {
         let page = self.render_page(viewport, window, cx);
         let page = self.animate_page_change(page, cx);
         let scroll_page = !(self.route == Route::Library && !self.narrow)
+            && self.route != Route::Downloads
             && self.route != Route::Saves
             && self.route != Route::ModStudio
             && self.route != Route::Achievements;

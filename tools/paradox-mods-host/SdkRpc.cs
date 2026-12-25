@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Diagnostics;
 using PDX.SDK;
 using PDX.SDK.Contracts;
 using PDX.SDK.Contracts.Configuration;
@@ -18,11 +19,18 @@ internal static class SdkRpc
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private sealed record Request(string Action, string AccountId, string SessionToken, int PlaysetId,
+    internal sealed record Request(string Action, string AccountId, string SessionToken, int PlaysetId,
         int ModId, string? Version, bool? Enabled, int[]? Order, string? DocumentKey,
-        Receipt[]? Receipts, string? PlaysetName, int ThreadId, int Page, int Limit, string? Message);
-    private sealed record Receipt(string Title, string Kind, string Key);
-    private sealed record Member(int Id, bool Enabled, string? Version, int Order, string Name);
+        Receipt[]? Receipts, string? PlaysetName, int ThreadId, int Page, int Limit, string? Message,
+        string? UploadRoot, string? FinalName, bool? AllowCreate,
+        SdkPlaysetUpload.UploadItem[]? UploadItems,
+        string? Creator, string? Description, string? SourceName, string? SourceVersion)
+    {
+        [System.Text.Json.Serialization.JsonExtensionData]
+        public Dictionary<string, JsonElement> Payload { get; init; } = [];
+    }
+    internal sealed record Receipt(string Title, string Kind, string Key);
+    internal sealed record Member(int Id, bool Enabled, string? Version, int Order, string Name);
 
     public static async Task<int> Run(string game, string suppliedRoot)
     {
@@ -37,11 +45,14 @@ internal static class SdkRpc
             if (request is null || string.IsNullOrWhiteSpace(request.AccountId)
                 || string.IsNullOrWhiteSpace(request.SessionToken) || request.SessionToken.Length > 16_384)
                 throw new RpcFailure("invalid_request");
+            if (request.Action == SdkPublishing.Action)
+                SdkPublishing.ValidateEnvelope(
+                    JsonSerializer.SerializeToElement(request.Payload, JsonOptions), request.UploadRoot);
             var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(suppliedRoot));
             if (Path.GetPathRoot(root) == root)
                 throw new RpcFailure("invalid_root");
             Directory.CreateDirectory(root);
-            using var disk = new PrivateDiskIo(root);
+            using var disk = new PrivateDiskIo(root, preserveDownloadArchives: true);
             _ = disk.PathExists(root);
             // Check prior explicit confirmations against the current document contents.
             var receipts = request.Receipts ?? [];
@@ -97,7 +108,7 @@ internal static class SdkRpc
                 {
                     if (pending is { Count: > 0 })
                         throw new RpcFailure("legal_documents_pending");
-                    reply = new { ok = true, data = await Dispatch(context, request) };
+                    reply = new { ok = true, data = await Dispatch(context, request, disk) };
                 }
             }
             finally
@@ -138,7 +149,7 @@ internal static class SdkRpc
         return matches[0];
     }
 
-    private static async Task<object> Dispatch(IContext context, Request request)
+    private static async Task<object> Dispatch(IContext context, Request request, PrivateDiskIo disk)
     {
         var mods = context.Mods;
         var playset = request.PlaysetId.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -171,7 +182,17 @@ internal static class SdkRpc
                 var lists = await mods.ListAllPlaysets(includeOnline: true, includeShared: false);
                 Require(lists);
                 return lists.AllPlaysets.Where(set => set.Ownership == PlaysetOwnership.OwnedByCurrentUser)
-                    .Select(set => new { id = NumericId(set.Id), name = set.Name, count = set.ModsCount }).ToArray();
+                    .Select(set => new {
+                        id = NumericId(set.Id),
+                        name = set.Name ?? "",
+                        count = set.ModsCount,
+                        version = set.Version ?? "",
+                        latestPublicVersion = set.LatestPublicVersion ?? "",
+                        state = set.State.ToString(),
+                        ownership = set.Ownership.ToString(),
+                        description = set.Description ?? "",
+                        author = set.Author ?? "",
+                    }).ToArray();
             case "create_playset":
                 if (request.PlaysetName is not { Length: > 0 and <= 100 } name
                     || string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl))
@@ -191,8 +212,7 @@ internal static class SdkRpc
                     || (request.Version is not null && subscribed.Version != request.Version))
                     throw new RpcFailure("not_found");
                 var subscribedMod = new PdxModBase(modId, subscribed.Version);
-                Require(await mods.RetryDownload(subscribedMod));
-                return await InstalledPath(context, subscribedMod);
+                return await Download(context, subscribedMod, disk);
             case "subscribe":
                 CheckMod(request);
                 await PrepareMutation(context);
@@ -234,6 +254,25 @@ internal static class SdkRpc
                     LoadOrder = index
                 }).ToList(), playset));
                 return true;
+            case SdkPublishing.Action:
+                return await SdkPublishing.DispatchAsync(
+                    context,
+                    JsonSerializer.Deserialize<SdkPublishing.Request>(
+                        JsonSerializer.Serialize(request.Payload, JsonOptions), JsonOptions)
+                    ?? throw new RpcFailure("invalid_request"),
+                    request.UploadRoot);
+            case "upload_apply":
+                return await SdkPlaysetUpload.Apply(context, request);
+            case "rename_playset":
+                return await SdkPlaysetManage.Rename(context, request);
+            case "delete_playset":
+                return await SdkPlaysetManage.Delete(context, request);
+            case "share_playset":
+                return await SdkPlaysetManage.Share(context, request);
+            case "import_playset":
+                return await SdkPlaysetManage.Import(context, request);
+            case "shared_by_creator":
+                return await SdkPlaysetManage.SharedByCreator(context, request);
             default:
                 throw new RpcFailure("invalid_request");
         }
@@ -261,7 +300,7 @@ internal static class SdkRpc
         Require(synced);
     }
 
-    private static async Task<Member[]> ReadMembers(IContext context, string playset, bool online)
+    internal static async Task<Member[]> ReadMembers(IContext context, string playset, bool online)
     {
         var ids = new HashSet<int>();
         var rows = new List<Member>();
@@ -287,20 +326,109 @@ internal static class SdkRpc
         throw new RpcFailure("incomplete_readback");
     }
 
-    private static async Task<object> InstalledPath(IContext context, PdxModBase mod)
+    private static async Task CheckDownloadStop(IContext context, string? stopFile)
     {
-        for (var attempt = 0; attempt < 225; attempt++)
+        if (stopFile is null || !File.Exists(stopFile))
+            return;
+        await context.Mods.PauseDownloads().WaitAsync(TimeSpan.FromSeconds(5));
+        throw new RpcFailure("paused");
+    }
+
+    private static async Task<object> Download(IContext context, PdxModBase mod, PrivateDiskIo disk)
+    {
+        var stopFile = Environment.GetEnvironmentVariable("PDXNEXT_PARADOX_DOWNLOAD_STOP_FILE");
+        int[] reconnectDelays = [2, 5, 10];
+        var reconnects = 0;
+        var restartedArchive = false;
+        while (true)
         {
-            var installed = context.Mods.GetLocalModData(mod);
-            if (installed?.LocalData is { FolderAbsolutePath.Length: > 0 } local && installed.Version == mod.Version
-                && Directory.Exists(local.FolderAbsolutePath))
-                return new { path = local.FolderAbsolutePath, version = installed.Version };
-            if (context.Mods.TryGetDownloadStatus(mod, out var status) &&
-                status.Stage is ModDownloadStage.Failed or ModDownloadStage.Canceled)
-                throw new RpcFailure(ErrorCode(status.Error));
-            await Task.Delay(TimeSpan.FromSeconds(1));
+            await CheckDownloadStop(context, stopFile);
+            if (LocalDownload(context, mod) is { } installed)
+                return installed;
+            try
+            {
+                disk.BeginDownloadAttempt();
+                // The SDK reopens this version's partial archive in the same staging root.
+                // Its manifest and integrity checks still gate installation.
+                Require(await context.Mods.RetryDownload(mod));
+                await CheckDownloadStop(context, stopFile);
+                await context.Mods.ResumeDownloads();
+                return await InstalledPath(context, mod, stopFile);
+            }
+            catch (RpcFailure failure) when (failure.Code == "archive_invalid" && !restartedArchive)
+            {
+                await CheckDownloadStop(context, stopFile);
+                if (!disk.DiscardResumedArchive())
+                    throw;
+                restartedArchive = true;
+            }
+            catch (RpcFailure failure) when (failure.Code == "network_interrupted" && reconnects < reconnectDelays.Length)
+            {
+                Console.Error.WriteLine("pdxnext-transfer reconnect");
+                var delay = Stopwatch.StartNew();
+                var wait = TimeSpan.FromSeconds(reconnectDelays[reconnects++]);
+                while (delay.Elapsed < wait)
+                {
+                    await CheckDownloadStop(context, stopFile);
+                    await Task.Delay(200);
+                }
+                Console.Error.WriteLine("pdxnext-transfer end");
+            }
         }
-        throw new RpcFailure("timeout");
+    }
+
+    private static object? LocalDownload(IContext context, PdxModBase mod)
+    {
+        var installed = context.Mods.GetLocalModData(mod);
+        if (installed?.LocalData is { FolderAbsolutePath.Length: > 0 } local && installed.Version == mod.Version
+            && Directory.Exists(local.FolderAbsolutePath))
+            return new { path = local.FolderAbsolutePath, version = installed.Version };
+        return null;
+    }
+
+    private static async Task<object> InstalledPath(IContext context, PdxModBase mod, string? stopFile)
+    {
+        var transferring = false;
+        var idle = Stopwatch.StartNew();
+        (ModDownloadStage Stage, ulong Bytes, float StageProgress)? lastProgress = null;
+        var lastSample = TimeSpan.Zero;
+        var elapsed = Stopwatch.StartNew();
+        while (idle.Elapsed < TimeSpan.FromSeconds(90))
+        {
+            await CheckDownloadStop(context, stopFile);
+            if (LocalDownload(context, mod) is { } installed)
+                return installed;
+            if (context.Mods.TryGetDownloadStatus(mod, out var status))
+            {
+                if (status.Stage is ModDownloadStage.Failed or ModDownloadStage.Canceled)
+                    throw new RpcFailure(ErrorCode(status.Error));
+                var progress = (status.Stage, status.DownloadedBytes, status.StageProgress);
+                if (progress != lastProgress)
+                {
+                    lastProgress = progress;
+                    idle.Restart();
+                }
+                if (status.Stage == ModDownloadStage.Downloading)
+                {
+                    if (!transferring || elapsed.Elapsed - lastSample >= TimeSpan.FromSeconds(1))
+                    {
+                        Console.Error.WriteLine(FormattableString.Invariant(
+                            $"pdxnext-transfer {status.DownloadedBytes} {status.TotalBytesToDownload}"));
+                        transferring = true;
+                        lastSample = elapsed.Elapsed;
+                    }
+                }
+                else if (transferring)
+                {
+                    Console.Error.WriteLine("pdxnext-transfer end");
+                    transferring = false;
+                }
+            }
+            await Task.Delay(200);
+        }
+        await context.Mods.PauseDownloads().WaitAsync(TimeSpan.FromSeconds(5));
+        await CheckDownloadStop(context, stopFile);
+        throw new RpcFailure("network_interrupted");
     }
 
     private static int NumericId(string id) =>
@@ -324,23 +452,32 @@ internal static class SdkRpc
     private static bool ValidGame(string game) =>
         game.Length is > 0 and <= 64 && game.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_');
 
-    private static string ErrorCode(IError? error)
+    internal static string ErrorCode(IError? error)
     {
         if (error?.Code == IOErrorCode.DiskFull)
             return "disk_full";
+        if (error?.Code == NetworkErrorCode.NetworkError)
+            return "network_interrupted";
+        if (error?.Code == IOErrorCode.IOError && error.Message.Contains("did not pass the integrity check", StringComparison.Ordinal))
+            return "archive_invalid";
         if (error is IBackendError backend)
-            return backend.Category switch
+            return backend.StatusCode switch
+            {
+                416 => "archive_invalid",
+                408 or 429 or 500 or 502 or 503 or 504 => "network_interrupted",
+                _ => backend.Category switch
             {
                 BaseCategory.Forbidden => "forbidden",
                 BaseCategory.NotAuthorized => "account_unverified",
                 BaseCategory.NotFound => "not_found",
                 _ => "sdk_rejected"
+                }
             };
         return error?.Code == ModErrorCode.ModNotFound || error?.Code == ModErrorCode.PlaysetNotFound
             ? "not_found" : "sdk_rejected";
     }
 
-    private static void Require(IResult? result)
+    internal static void Require(IResult? result)
     {
         if (result?.Success != true || result.Error is not null)
             throw new RpcFailure(ErrorCode(result?.Error));
@@ -394,7 +531,7 @@ internal static class SdkRpc
         }
     }
 
-    private sealed class RpcFailure(string code) : Exception
+    internal sealed class RpcFailure(string code) : Exception
     {
         public string Code => code;
     }

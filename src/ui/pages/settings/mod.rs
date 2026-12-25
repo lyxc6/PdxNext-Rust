@@ -5,6 +5,7 @@ mod controls;
 mod form;
 mod helpers;
 mod inputs;
+mod launch_args_ui;
 mod model;
 mod prelude;
 mod performance_controls;

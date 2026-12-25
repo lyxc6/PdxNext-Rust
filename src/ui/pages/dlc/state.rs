@@ -131,6 +131,10 @@ pub(crate) struct DlcPage {
     pub(super) loading: bool,
     pub(super) checking_account: bool,
     pub(super) account_verified: bool,
+    pub(super) ownership_stale: bool,
+    pub(super) ownership_offline: bool,
+    pub(super) confirmed_account: Option<u64>,
+    pub(super) confirmed: Option<crate::dlc::ownership::Snapshot>,
     pub(super) saving: bool,
     pub(super) patch_busy: bool,
     pub(super) patch_message: Option<(String, Tone)>,
@@ -165,6 +169,7 @@ impl DlcPage {
         Self {
             search, focus, filter: Filter::All, selected: None, entries: Vec::new(), game: None, language: lang,
             generation: 0, loading: false, checking_account: false, account_verified: false,
+            ownership_stale: false, ownership_offline: false, confirmed_account: None, confirmed: None,
             saving: false, patch_busy: false, patch_message: None,
             can_write: false, error: None, patch: None, show_patch: false,
             details_motion: motion::MotionSlot::new("dlc-details"),
@@ -218,6 +223,9 @@ impl DlcPage {
     pub(crate) fn set_preview_loading(&mut self, loading: bool, game: Option<GameInstallation>) {
         self.loading = loading;
         self.checking_account = false;
+        self.ownership_stale = false;
+        self.ownership_offline = false;
+        self.confirmed = None;
         self.entries.clear();
         self.selected = None;
         self.error = None;

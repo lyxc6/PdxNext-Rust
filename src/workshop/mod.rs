@@ -3,6 +3,7 @@
 mod cache;
 pub(crate) mod catalog;
 mod catalog_data;
+pub mod collection;
 mod images;
 pub mod local_progress;
 mod metadata;

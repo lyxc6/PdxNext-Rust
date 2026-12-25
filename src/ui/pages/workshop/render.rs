@@ -1,4 +1,5 @@
 mod browse;
+mod collection;
 mod comments;
 mod detail;
 mod media;

@@ -106,6 +106,19 @@ pub fn status(data_root: &Path) -> AccountStatus {
     }
 }
 
+/// The account id of a confirmed running Steam client, when signed in.
+///
+/// Account-scoped cache readers must not infer an account from a "most
+/// recent" login entry or another user's userdata directory.
+pub fn active_steam_account_id() -> Option<u32> {
+    let client = steam_client::client();
+    client
+        .running
+        .then_some(client.account)
+        .flatten()
+        .filter(|account| *account != 0)
+}
+
 /// Decides what the page shows about the Steam client.
 fn steam_state(client: &steam_client::Client, root: Option<&Path>) -> SteamStatus {
     if !client.registry_ok {

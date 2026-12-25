@@ -83,7 +83,7 @@ impl AppView {
                         locale("https://api.example.com/v1", "https://api.example.com/v1"),
                         Input::new(&self.settings_fields.translation_base)
                             .w_full()
-                            .h(px(32.))
+                            .h(px(self.typography.control_height()))
                             .into_any_element(),
                         form_narrow,
                     ))
@@ -95,7 +95,7 @@ impl AppView {
                         ),
                         Input::new(&self.settings_fields.translation_key)
                             .w_full()
-                            .h(px(32.))
+                            .h(px(self.typography.control_height()))
                             .into_any_element(),
                         form_narrow,
                     ))
@@ -107,7 +107,7 @@ impl AppView {
                         ),
                         Input::new(&self.settings_fields.translation_model)
                             .w_full()
-                            .h(px(32.))
+                            .h(px(self.typography.control_height()))
                             .into_any_element(),
                         form_narrow,
                     ))

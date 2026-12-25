@@ -34,6 +34,7 @@ use crate::ui::shell::AppView;
 use crate::ui::theme;
 
 use super::analysis::*;
+use super::cloud;
 use super::interactions::*;
 use super::preview::*;
 use super::state::*;
@@ -135,6 +136,17 @@ pub(crate) fn render(
     let reduced_motion = motion_resolution != motion::MotionResolution::Animate;
     let error = app.saves_page.error.clone();
     let usage = app.saves_page.usage.clone();
+    let steam_cloud_live = app.saves_page.steam_cloud_live.clone();
+    let steam_cloud_live_error = app.saves_page.steam_cloud_live_error.clone();
+    let steam_cloud = cloud::cloud_status_alert(
+        app.saves_page.steam_cloud.as_ref(),
+        loading,
+        app.saves_page.steam_cloud_live_loading,
+        steam_cloud_live.as_ref(),
+        steam_cloud_live_error.as_deref(),
+        lang,
+        cx,
+    );
     let rows = app.save_rows(cx);
     let query = app.saves_page.input.read(cx).value().to_string();
     let selected_row = app
@@ -1226,6 +1238,7 @@ pub(crate) fn render(
             .flex_col()
             .gap_3()
             .child(toolbar)
+            .when_some(steam_cloud, |this, cloud| this.child(cloud))
             .when_some(message, |this, message| this.child(message))
             .child(workspace)
             .child(status_bar)

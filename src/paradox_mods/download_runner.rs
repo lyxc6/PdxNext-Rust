@@ -10,13 +10,131 @@ use super::downloads::{
     UnsubscribePlayset, UnsubscribePreview,
 };
 use crate::contracts::{AppError, AppResult, ErrorKind};
-use std::path::Path;
+use std::{collections::HashSet, path::Path, sync::Arc, time::{Duration, Instant}};
+
+#[derive(Clone, Debug, Default)]
+pub struct QueueControl(Arc<parking_lot::Mutex<QueueControlState>>);
+
+#[derive(Debug, Default)]
+struct QueueControlState {
+    stop: bool,
+    paused: HashSet<ModKey>,
+    selected: Option<HashSet<ModKey>>,
+    current: Option<ModKey>,
+    transfer: Option<TransferReading>,
+    reconnecting: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TransferReading {
+    pub downloaded: u64,
+    pub total: u64,
+    pub speed_bps: Option<u64>,
+    sampled_at: Instant,
+}
+
+impl QueueControl {
+    pub fn stop(&self) {
+        self.0.lock().stop = true;
+    }
+
+    pub fn stopping(&self) -> bool {
+        self.0.lock().stop
+    }
+
+    pub fn pause(&self, key: &ModKey) -> bool {
+        let mut state = self.0.lock();
+        if state.current.as_ref() == Some(key) {
+            return false;
+        }
+        state.paused.insert(key.clone());
+        true
+    }
+
+    pub fn resume(&self, keys: Option<&[ModKey]>) {
+        let mut state = self.0.lock();
+        state.stop = false;
+        state.selected = keys.map(|keys| keys.iter().cloned().collect());
+        if let Some(keys) = keys {
+            for key in keys {
+                state.paused.remove(key);
+            }
+        } else {
+            state.paused.clear();
+        }
+    }
+
+    pub fn status(&self, key: &ModKey) -> (bool, bool, bool) {
+        let state = self.0.lock();
+        let selected = state.selected.as_ref().is_none_or(|keys| keys.contains(key));
+        (state.current.as_ref() == Some(key), state.paused.contains(key) || (selected && state.stop), selected)
+    }
+
+    pub(crate) fn transfer(&self, key: &ModKey) -> Option<TransferReading> {
+        let state = self.0.lock();
+        state.transfer.filter(|reading| {
+            state.current.as_ref() == Some(key) && reading.sampled_at.elapsed() < Duration::from_secs(3)
+        })
+    }
+
+    pub(crate) fn reconnecting(&self, key: &ModKey) -> bool {
+        let state = self.0.lock();
+        state.current.as_ref() == Some(key) && state.reconnecting
+    }
+
+    pub(super) fn mark_reconnecting(&self, key: &ModKey) {
+        let mut state = self.0.lock();
+        if state.current.as_ref() == Some(key) {
+            state.transfer = None;
+            state.reconnecting = true;
+        }
+    }
+
+    pub(super) fn update_transfer(&self, key: &ModKey, sample: Option<(u64, u64)>) {
+        self.update_transfer_at(key, sample, Instant::now());
+    }
+
+    fn update_transfer_at(&self, key: &ModKey, sample: Option<(u64, u64)>, now: Instant) {
+        let mut state = self.0.lock();
+        if state.current.as_ref() != Some(key) {
+            return;
+        }
+        state.reconnecting = false;
+        state.transfer = sample.map(|(downloaded, total)| {
+            let speed_bps = state.transfer.filter(|previous| previous.total == total)
+                .and_then(|previous| {
+                    let bytes = downloaded.checked_sub(previous.downloaded)?;
+                    let seconds = now.checked_duration_since(previous.sampled_at)?.as_secs_f64();
+                    (0.25..3.).contains(&seconds).then(|| (bytes as f64 / seconds).round() as u64)
+                });
+            TransferReading { downloaded, total, speed_bps, sampled_at: now }
+        });
+    }
+
+    fn begin(&self, key: &ModKey) -> bool {
+        let mut state = self.0.lock();
+        if state.stop || state.paused.contains(key) {
+            return false;
+        }
+        state.current = Some(key.clone());
+        state.transfer = None;
+        true
+    }
+
+    fn finish(&self) {
+        let mut state = self.0.lock();
+        state.current = None;
+        state.transfer = None;
+        state.reconnecting = false;
+    }
+}
 
 #[cfg(test)]
 use super::downloads::PlanStatus;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackendError {
+    Paused,
     Network(String),
     DiskFull(String),
     VersionUnavailable(String),
@@ -29,6 +147,7 @@ pub enum BackendError {
 impl BackendError {
     fn message(&self) -> &str {
         match self {
+            Self::Paused => "下载已暂停",
             Self::Network(message)
             | Self::DiskFull(message)
             | Self::VersionUnavailable(message)
@@ -176,6 +295,7 @@ pub struct DownloadRunner<'a, B: ModDownloadBackend, F: QueueFile> {
     backend: &'a mut B,
     file: F,
     store: Option<DownloadStore>,
+    control: QueueControl,
 }
 
 impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
@@ -184,7 +304,13 @@ impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
             backend,
             file,
             store: None,
+            control: QueueControl::default(),
         }
+    }
+
+    pub fn with_control(mut self, control: QueueControl) -> Self {
+        self.control = control;
+        self
     }
 
     /// Executes unfinished tasks in queue order. Each state change is saved
@@ -229,7 +355,13 @@ impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
             .collect();
 
         for (index, key) in pending.iter().enumerate() {
-            match self.run_one(active, target, key) {
+            if !self.control.begin(key) {
+                report.skipped.push(key.clone());
+                continue;
+            }
+            let result = self.run_one(active, target, key);
+            self.control.finish();
+            match result {
                 Ok(true) => report.installed.push(key.clone()),
                 Ok(false) => report.skipped.push(key.clone()),
                 Err(failure) => {
@@ -496,6 +628,9 @@ impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
             Ok(observed) => observed,
             Err(error) => return Err(self.fail_task(active, target, key, error)),
         };
+        if self.control.stopping() && observed.installed_bytes.is_none() {
+            return Ok(false);
+        }
         if observed.installed_bytes.is_some() {
             if !observed.subscribed {
                 return Err(self.fail_task(
@@ -540,6 +675,11 @@ impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
         let result = write();
         match result {
             Ok(()) => {}
+            Err(BackendError::Paused) => {
+                self.advance(active, target, key, DownloadState::WaitingDownload, 0)
+                    .map_err(RunFailure::Queue)?;
+                return Ok(false);
+            }
             Err(error) if error.may_have_written() => {
                 if self.account_confirmed(active).is_err() {
                     self.store = None;
@@ -618,6 +758,7 @@ impl<'a, B: ModDownloadBackend, F: QueueFile> DownloadRunner<'a, B, F> {
         }
         match result {
             Ok(()) => {}
+            Err(BackendError::Paused) => return Ok(false),
             Err(error) if error.may_have_written() => {
                 if self.account_confirmed(active).is_err() {
                     self.store = None;
@@ -904,7 +1045,7 @@ fn backend_error(error: BackendError) -> AppError {
         BackendError::DiskFull(_) => ErrorKind::Io,
         BackendError::Unauthenticated(_) => ErrorKind::Permission,
         BackendError::Network(_) => ErrorKind::Network,
-        BackendError::NotSubscribed(_)
+        BackendError::Paused | BackendError::NotSubscribed(_)
         | BackendError::WriteNotAcknowledged(_)
         | BackendError::Rejected(_)
         | BackendError::VersionUnavailable(_) => ErrorKind::Conflict,
@@ -997,6 +1138,7 @@ mod tests {
         playsets: Vec<UnsubscribePlayset>,
         calls: Vec<String>,
         subscribes: HashMap<String, VecDeque<Result<(), BackendError>>>,
+        repairs: HashMap<String, VecDeque<Result<(), BackendError>>>,
         drives: HashMap<String, VecDeque<DriveOutcome>>,
         progress: HashMap<String, Vec<Progress>>,
         switch_account_on_second_check: bool,
@@ -1100,7 +1242,7 @@ mod tests {
         ) -> Result<(), BackendError> {
             self.writes += 1;
             self.calls.push(format!("repair:{}", key.mod_id));
-            Ok(())
+            self.repairs.get_mut(&key.mod_id).and_then(VecDeque::pop_front).unwrap_or(Ok(()))
         }
 
         fn update(
@@ -1191,6 +1333,70 @@ mod tests {
         assert_eq!(backend.subscribes.get("1").unwrap().len(), 0);
         assert_eq!(backend.writes, 2);
         let _ = backend.prepared();
+    }
+
+    #[test]
+    fn measures_current_task_speed_and_clears_on_stage_change() {
+        let control = QueueControl::default();
+        let task = key("1");
+        let start = Instant::now();
+        assert!(control.begin(&task));
+        control.update_transfer_at(&task, Some((100, 1024)), start);
+        assert_eq!(control.transfer(&task).unwrap().speed_bps, None);
+        control.update_transfer_at(&task, Some((600, 1024)), start + Duration::from_secs(1));
+        assert_eq!(control.transfer(&task).unwrap().speed_bps, Some(500));
+        assert!(control.transfer(&key("2")).is_none());
+        control.update_transfer_at(&task, Some((70, 1024)), start + Duration::from_secs(2));
+        assert_eq!(control.transfer(&task).unwrap().speed_bps, None);
+        control.update_transfer_at(&task, None, start + Duration::from_secs(3));
+        assert!(control.transfer(&task).is_none());
+    }
+
+    #[test]
+    fn stop_skips_pending_items_even_if_current_work_has_already_completed() {
+        let mut file = initial_store(vec![missing("1", true, 0), missing("2", true, 1), missing("3", true, 2)]);
+        let mut backend = FakeBackend::new(&[("1", true, 0), ("2", true, 1), ("3", true, 2)], true);
+        let control = QueueControl::default();
+        assert!(control.pause(&key("1")));
+        let stop = control.clone();
+        backend.on_drive = Some(Box::new(move |_| {
+            assert!(!stop.pause(&key("2")));
+            stop.stop();
+        }));
+        let report = DownloadRunner::new(&mut backend, &mut file).with_control(control.clone()).run().unwrap();
+        assert_eq!(report.installed, vec![key("2")]);
+        assert_eq!(report.skipped, vec![key("1"), key("3")]);
+        assert_eq!(file.load().unwrap().queue.task(&key("3")).unwrap().state, DownloadState::WaitingDownload);
+
+        backend.on_drive = None;
+        control.resume(Some(&[key("3")]));
+        let report = DownloadRunner::new(&mut backend, &mut file).with_control(control.clone()).run().unwrap();
+        assert_eq!(report.installed, vec![key("3")]);
+        assert_eq!(report.skipped, vec![key("1")]);
+
+        control.resume(None);
+        let report = DownloadRunner::new(&mut backend, &mut file).with_control(control).run().unwrap();
+        assert_eq!(report.installed, vec![key("1")]);
+        assert!(file.load().unwrap().queue.tasks.iter().all(|task| task.state == DownloadState::Installed));
+    }
+
+    #[test]
+    fn stopped_transfer_stays_pending_and_can_resume_without_resubscribing() {
+        let mut file = initial_store(vec![missing("1", true, 0), missing("2", true, 1)]);
+        let mut backend = FakeBackend::new(&[("1", true, 0), ("2", true, 1)], true);
+        backend.repairs.insert("1".into(), [Err(BackendError::Paused)].into());
+        let control = QueueControl::default();
+        let stopped = DownloadRunner::new(&mut backend, &mut file)
+            .with_control(control.clone()).run_selected(Some(&[key("1")])).unwrap();
+        assert!(stopped.failed.is_empty());
+        assert_eq!(stopped.skipped, vec![key("1")]);
+        assert_eq!(file.load().unwrap().queue.task(&key("1")).unwrap().state, DownloadState::WaitingDownload);
+
+        let resumed = DownloadRunner::new(&mut backend, &mut file)
+            .with_control(control).run_selected(Some(&[key("1")])).unwrap();
+        assert_eq!(resumed.installed, vec![key("1")]);
+        assert!(!backend.calls.iter().any(|call| call.starts_with("subscribe:")));
+        assert!(!backend.calls.contains(&"repair:2".to_owned()));
     }
 
     #[test]

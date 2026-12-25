@@ -13,6 +13,7 @@ use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::list::ListItem;
+use gpui_kit::component::progress::Progress;
 use gpui_kit::component::menu::{
     ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
 };
@@ -36,8 +37,10 @@ use crate::ui::theme;
 
 use super::super::*;
 use super::actions_edit::{normalize_visibility_choice, split_tags, visibility_label};
+use super::actions_publish::studio_publish_platform_available;
 use super::render_publish::{
-    draft_picture_path, studio_field, studio_input_field, studio_publish_preview, studio_row,
+    draft_picture_path, studio_changelog_field, studio_field, studio_input_field,
+    studio_paradox_preview, studio_paradox_progress, studio_publish_preview, studio_row,
 };
 use super::state::{studio_control_height, studio_row_height, StudioDetailTab, StudioDraftFilter};
 
@@ -150,11 +153,14 @@ impl AppView {
             "studio-feedback",
             (
                 self.studio_ui.studio_publishing,
+                self.studio_ui.paradox_publishing,
+                self.studio_ui.paradox_progress.as_ref().map(|value| value.fraction),
                 self.studio_ui.studio_error.as_deref(),
             ),
         );
-        let has_feedback =
-            self.studio_ui.studio_publishing || self.studio_ui.studio_error.is_some();
+        let has_feedback = self.studio_ui.studio_publishing
+            || self.studio_ui.paradox_publishing
+            || self.studio_ui.studio_error.is_some();
         if has_feedback
             && (self.studio_ui.feedback_motion_key != feedback_key
                 || !self.studio_ui.feedback_visible)
@@ -177,6 +183,41 @@ impl AppView {
                         .text_color(cx.theme().muted_foreground)
                         .when(!reduced_motion, |row| row.child(Spinner::new()))
                         .child(pick(lang, "正在上传到 Steam…", "Uploading to Steam…")),
+                );
+            }
+            if self.studio_ui.paradox_publishing {
+                let progress = self.studio_ui.paradox_progress.as_ref();
+                let fraction = progress.map(|value| value.fraction as f32 / 100.0).unwrap_or(0.02);
+                let label = match progress.map(|value| value.stage.as_str()) {
+                    Some("packaging") => pick(lang, "正在打包 Paradox Mod…", "Packaging Paradox Mod…"),
+                    Some("uploading") => pick(lang, "正在上传到 Paradox Mods…", "Uploading to Paradox Mods…"),
+                    Some("processing") => pick(lang, "Paradox 正在处理版本…", "Paradox is processing the version…"),
+                    Some("prepared") => pick(lang, "正在准备 Paradox 上传…", "Preparing the Paradox upload…"),
+                    Some("confirmed") => pick(lang, "Paradox 已确认发布", "Paradox confirmed the publish"),
+                    _ => pick(lang, "正在连接 Paradox Mods…", "Connecting to Paradox Mods…"),
+                };
+                panel = panel.child(
+                    div()
+                        .id("studio-paradox-publishing")
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(px(typography.helper()))
+                                .text_color(cx.theme().muted_foreground)
+                                .when(!reduced_motion, |row| row.child(Spinner::new()))
+                                .child(label),
+                        )
+                        .child(
+                            Progress::new("studio-paradox-progress")
+                                .w_full()
+                                .h(px(4.0))
+                                .value(fraction.clamp(0.0, 1.0)),
+                        ),
                 );
             }
             if let Some(error) = self.studio_ui.studio_error.clone() {
@@ -754,6 +795,8 @@ impl AppView {
                 Some(mod_studio::WorkshopOwnership::OtherAccount)
                     | Some(mod_studio::WorkshopOwnership::OtherApp)
             );
+        let publish_platform_available =
+            studio_publish_platform_available(&draft.game_id, update_blocked);
         let studio = &self.studio_ui;
 
         let cover_button = crate::ui::shared::kit_button("studio-cover-pick", crate::ui::shared::ButtonKind::Ghost)
@@ -983,14 +1026,17 @@ impl AppView {
                     .child(div().flex_1().min_w(px(8.0)))
                     .child(
                         crate::ui::shared::kit_button("studio-publish", crate::ui::shared::ButtonKind::Primary)
-                            .disabled(update_blocked)
+                            .disabled(
+                                studio.studio_publishing
+                                    || studio.paradox_publishing
+                                    || studio.studio_ownership_checking
+                                    || !publish_platform_available,
+                            )
                             .tab_stop(true)
-                            .label(if bound {
-                                pick(lang, "更新到 Steam", "Update on Steam")
-                            } else {
-                                pick(lang, "上传到 Steam", "Upload to Steam")
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| this.request_studio_publish(cx))),
+                            .label(pick(lang, "发布…", "Publish…"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.publish_studio_draft(window, cx)
+                            })),
                     ),
             )
             .when(studio.studio_publish_pending, |footer| {
@@ -1248,11 +1294,278 @@ impl AppView {
                     }),
             );
 
+        let paradox_settings = &studio.paradox_settings;
+        let paradox_group = GroupBox::new()
+            .outline()
+            .title(pick(lang, "Paradox Mods 发布目标", "Paradox Mods Destination"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        studio_field(pick(lang, "已有 Mod ID（可选）", "Existing Mod ID (optional)"), cx)
+                            .w(px(180.0))
+                            .max_w(relative(1.0))
+                            .child(
+                                Input::new(&studio.paradox_mod_id_input)
+                                    .aria_label(pick(lang, "已有 Mod ID", "Existing Mod ID"))
+                                    .w_full()
+                                    .h(px(studio_control_height())),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(typography.helper()))
+                            .text_color(muted)
+                            .child(pick(
+                                lang,
+                                "留空表示首次发布；填写已发布的 Paradox Mod ID 后作为新版本更新。封面、截图与描述沿用当前草稿。",
+                                "Leave empty for a first publish. Enter an existing Paradox Mod ID to add a new version. Cover, screenshots and description reuse this draft.",
+                            )),
+                    )
+                    .child(
+                        studio_field(pick(lang, "截图文件", "Screenshot files"), cx)
+                            .child(
+                                studio_row()
+                                    .items_start()
+                                    .child(
+                                        div().min_w(px(240.0)).max_w(relative(1.0)).flex_grow(1.0).child(
+                                            Input::new(&studio.screenshot_input)
+                                                .aria_label(pick(lang, "截图文件", "Screenshot files"))
+                                                .w_full()
+                                                .h(px(studio_control_height())),
+                                        ),
+                                    )
+                                    .child(
+                                        crate::ui::shared::kit_button(
+                                            "studio-paradox-screenshots",
+                                            crate::ui::shared::ButtonKind::Secondary,
+                                        )
+                                        .small()
+                                        .tab_stop(true)
+                                        .label(pick(lang, "应用列表", "Apply list"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.set_paradox_screenshots(window, cx)
+                                        })),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(typography.helper()))
+                                    .text_color(muted)
+                                    .child(if paradox_settings.screenshot_files.is_empty() {
+                                        pick(lang, "未手动指定时，自动使用草稿媒体中的图片。", "When empty, images already in draft media are used.")
+                                    } else {
+                                        pick(lang, "以文件夹内文件名指定，逗号分隔。", "Use file names inside the mod folder, separated by commas.")
+                                    }),
+                            ),
+                    )
+                    .child(
+                        studio_field(pick(lang, "依赖", "Dependencies"), cx).child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    studio_row()
+                                        .items_start()
+                                        .child(
+                                            div().min_w(px(120.0)).max_w(px(180.0)).flex_grow(1.0).child(
+                                                Input::new(&studio.dependency_input)
+                                                    .aria_label(pick(lang, "依赖 Mod ID", "Dependency Mod ID"))
+                                                    .w_full()
+                                                    .h(px(studio_control_height())),
+                                            ),
+                                        )
+                                        .child(
+                                            crate::ui::shared::kit_button(
+                                                "studio-paradox-dep-add",
+                                                crate::ui::shared::ButtonKind::Secondary,
+                                            )
+                                            .small()
+                                            .tab_stop(true)
+                                            .label(pick(lang, "添加 Mod 依赖", "Add mod dependency"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.add_paradox_mod_dependency(window, cx)
+                                            })),
+                                        )
+                                        .child(
+                                            div().min_w(px(140.0)).max_w(px(220.0)).flex_grow(1.0).child(
+                                                Input::new(&studio.dlc_dependency_input)
+                                                    .aria_label(pick(lang, "DLC 名称", "DLC name"))
+                                                    .w_full()
+                                                    .h(px(studio_control_height())),
+                                            ),
+                                        )
+                                        .child(
+                                            crate::ui::shared::kit_button(
+                                                "studio-paradox-dlc-add",
+                                                crate::ui::shared::ButtonKind::Secondary,
+                                            )
+                                            .small()
+                                            .tab_stop(true)
+                                            .label(pick(lang, "添加 DLC 依赖", "Add DLC dependency"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.add_paradox_dlc_dependency(window, cx)
+                                            })),
+                                        ),
+                                )
+                                .when(!paradox_settings.dependencies.is_empty(), |list| {
+                                    list.child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .gap_2()
+                                            .children(paradox_settings.dependencies.iter().enumerate().map(
+                                                |(index, dependency)| {
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .rounded_md()
+                                                        .bg(cx.theme().secondary)
+                                                        .px_2()
+                                                        .py_1()
+                                                        .text_size(px(typography.helper()))
+                                                        .child(dependency.label())
+                                                        .child(
+                                                            crate::ui::shared::kit_button(
+                                                                ("studio-paradox-dep-remove", index),
+                                                                crate::ui::shared::ButtonKind::Ghost,
+                                                            )
+                                                            .small()
+                                                            .tab_stop(true)
+                                                            .label(pick(lang, "移除", "Remove"))
+                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                this.remove_paradox_dependency(index, cx)
+                                                            })),
+                                                        )
+                                                },
+                                            )),
+                                    )
+                                }),
+                        ),
+                    )
+                    .child(studio_changelog_field(
+                        pick(lang, "更新日志", "Changelog"),
+                        &studio.changelog_input,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                crate::ui::shared::kit_button(
+                                    "studio-paradox-preview",
+                                    crate::ui::shared::ButtonKind::Secondary,
+                                )
+                                .small()
+                                .disabled(studio.paradox_publishing)
+                                .tab_stop(true)
+                                .label(pick(lang, "检查 Paradox 发布", "Check Paradox publish"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.preview_paradox_publish(cx)
+                                })),
+                            )
+                            .child(
+                                crate::ui::shared::kit_button(
+                                    "studio-paradox-publish",
+                                    crate::ui::shared::ButtonKind::Primary,
+                                )
+                                .small()
+                                .disabled(studio.paradox_publishing)
+                                .tab_stop(true)
+                                .label(
+                                    if studio
+                                        .paradox_preview
+                                        .as_ref()
+                                        .is_some_and(|item| item.update)
+                                    {
+                                        pick(lang, "更新到 Paradox Mods", "Update on Paradox Mods")
+                                    } else {
+                                        pick(lang, "发布到 Paradox Mods", "Publish to Paradox Mods")
+                                    },
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.request_paradox_publish(cx)
+                                })),
+                            ),
+                    )
+                    .when(studio.paradox_publish_pending, |panel| {
+                        panel.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div().flex_1().min_w(px(200.0)).child(
+                                        Alert::warning(
+                                            "studio-paradox-pending",
+                                            pick(
+                                                lang,
+                                                "这会把上传写入已登录的 Paradox Mods 账号。确认继续？",
+                                                "This will write to the signed-in Paradox Mods account. Continue?",
+                                            ),
+                                        )
+                                        .banner(),
+                                    ),
+                                )
+                                .child(
+                                    crate::ui::shared::kit_button(
+                                        "studio-paradox-confirm",
+                                        crate::ui::shared::ButtonKind::Primary,
+                                    )
+                                    .small()
+                                    .tab_stop(true)
+                                    .label(pick(lang, "确认发布", "Publish now"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_paradox_publish(cx)
+                                    })),
+                                )
+                                .child(
+                                    crate::ui::shared::kit_button(
+                                        "studio-paradox-cancel",
+                                        crate::ui::shared::ButtonKind::Secondary,
+                                    )
+                                    .small()
+                                    .tab_stop(true)
+                                    .label(pick(lang, "取消", "Cancel"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cancel_paradox_publish(cx)
+                                    })),
+                                ),
+                        )
+                    })
+                    .when_some(studio.paradox_progress.as_ref(), |panel, progress| {
+                        panel.child(studio_paradox_progress(progress, cx))
+                    })
+                    .when_some(studio.paradox_outcome.as_ref(), |panel, outcome| {
+                        panel.child(
+                            div()
+                                .text_size(px(typography.helper()))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(super::actions_paradox::paradox_outcome_label(
+                                    outcome, lang,
+                                )),
+                        )
+                    })
+                    .when_some(studio.paradox_preview.as_ref(), |panel, preview| {
+                        panel.child(studio_paradox_preview(preview, lang, cx))
+                    }),
+            );
+
         div()
             .flex()
             .flex_col()
             .gap_3()
             .child(publish_group)
+            .child(paradox_group)
             .child(self.studio_recovery_panel(cx))
     }
 

@@ -37,6 +37,7 @@ impl AppView {
             Route::Accounts => self.page_accounts(window, cx),
             Route::Mcp => self.page_mcp(viewport, window, cx),
             Route::Updates => self.page_updates(window, cx),
+            Route::Multiplayer => self.page_multiplayer(window, cx),
         }
     }
 }

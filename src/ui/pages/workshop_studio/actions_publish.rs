@@ -1,8 +1,13 @@
 use std::path::PathBuf;
 use gpui_kit::*;
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::dialog::Dialog;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _};
 use crate::contracts::*;
 use crate::mod_studio;
+use crate::ui::shared::pick;
 use crate::ui::shell::AppView;
+use crate::ui::theme;
 use super::super::*;
 
 #[derive(Clone, Copy)]
@@ -12,7 +17,189 @@ enum OwnershipFollowUp {
     ConfirmPublish,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StudioPublishPlatform {
+    Steam,
+    Paradox,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StudioPublishChoice {
+    platform: StudioPublishPlatform,
+    available: bool,
+    reason: Option<&'static str>,
+}
+
+fn studio_publish_choices(
+    game_id: &str,
+    update_blocked: bool,
+    lang: Lang,
+) -> Vec<StudioPublishChoice> {
+    let mut choices = Vec::new();
+    if crate::steam::known_app_id(game_id).is_some() {
+        choices.push(StudioPublishChoice {
+            platform: StudioPublishPlatform::Steam,
+            available: !update_blocked,
+            reason: update_blocked.then(|| {
+                pick(
+                    lang,
+                    "此工坊条目绑定到其他账号或游戏，不能更新。",
+                    "This Workshop item belongs to another account or game and cannot be updated.",
+                )
+            }),
+        });
+    }
+    if crate::paradox_mods::catalog_game_id(game_id).is_some() {
+        choices.push(StudioPublishChoice {
+            platform: StudioPublishPlatform::Paradox,
+            available: true,
+            reason: None,
+        });
+    }
+    choices
+}
+
+pub(super) fn studio_publish_platform_available(game_id: &str, update_blocked: bool) -> bool {
+    crate::steam::known_app_id(game_id)
+        .is_some_and(|_| !update_blocked)
+        || crate::paradox_mods::catalog_game_id(game_id).is_some()
+}
+
 impl AppView {
+    pub(super) fn publish_studio_draft(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.studio_ui.studio_publishing || self.studio_ui.paradox_publishing {
+            return;
+        }
+        let candidate = match self.studio_candidate(cx) {
+            Ok(value) => value,
+            Err(message) => {
+                self.studio_fail(message, cx);
+                return;
+            }
+        };
+        let update_blocked = candidate
+            .workshop_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty())
+            && matches!(
+                self.studio_ui.studio_ownership,
+                Some(mod_studio::WorkshopOwnership::OtherAccount)
+                    | Some(mod_studio::WorkshopOwnership::OtherApp)
+            );
+        let choices = studio_publish_choices(&candidate.game_id, update_blocked, self.lang);
+        if choices.is_empty() {
+            self.studio_fail(
+                pick(
+                    self.lang,
+                    "当前游戏没有受支持的发布平台。",
+                    "No publishing platform is supported for this game.",
+                ),
+                cx,
+            );
+            return;
+        }
+        self.open_studio_publish_platform_dialog(choices, window, cx);
+    }
+
+    fn start_studio_publish_platform(
+        &mut self,
+        platform: StudioPublishPlatform,
+        cx: &mut Context<Self>,
+    ) {
+        self.studio_ui.detail_tab = super::state::StudioDetailTab::Publish;
+        match platform {
+            StudioPublishPlatform::Steam => self.request_studio_publish(cx),
+            StudioPublishPlatform::Paradox => self.request_paradox_publish(cx),
+        }
+    }
+
+    fn open_studio_publish_platform_dialog(
+        &mut self,
+        choices: Vec<StudioPublishChoice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lang = self.lang;
+        let view = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog: Dialog, _window, _cx| {
+            let rows = choices.iter().map(|choice| {
+                let label = match choice.platform {
+                    StudioPublishPlatform::Steam => {
+                        pick(lang, "Steam 创意工坊", "Steam Workshop")
+                    }
+                    StudioPublishPlatform::Paradox => "Paradox Mods",
+                };
+                let description = choice.reason.unwrap_or(match choice.platform {
+                    StudioPublishPlatform::Steam => pick(
+                        lang,
+                        "预览并确认后上传到 Steam 创意工坊。",
+                        "Preview and confirm before uploading to the Steam Workshop.",
+                    ),
+                    StudioPublishPlatform::Paradox => pick(
+                        lang,
+                        "预览并确认后发布或更新到 Paradox Mods。",
+                        "Preview and confirm before publishing or updating on Paradox Mods.",
+                    ),
+                });
+                let available = choice.available;
+                let view_pick = view.clone();
+                let platform = choice.platform;
+                let button = crate::ui::shared::kit_button(
+                    format!("studio-publish-platform-{:?}", platform),
+                    crate::ui::shared::ButtonKind::Primary,
+                )
+                .disabled(!available)
+                .tab_stop(true)
+                .label(pick(lang, "继续", "Continue"));
+                let button = button.on_click(move |_, window, cx| {
+                    if !available {
+                        return;
+                    }
+                    window.close_dialog(cx);
+                    let _ = view_pick.update(cx, |this, cx| {
+                        this.start_studio_publish_platform(platform, cx);
+                    });
+                });
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(_cx.theme().border)
+                    .px_3()
+                    .py_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().font_semibold().child(label))
+                            .child(
+                                div()
+                                    .text_size(px(theme::typography().helper()))
+                                    .text_color(_cx.theme().muted_foreground)
+                                    .child(description),
+                            ),
+                    )
+                    .child(button)
+            });
+            dialog
+                .w(px(520.0))
+                .title(pick(lang, "选择发布平台", "Choose a publishing platform"))
+                .overlay(true)
+                .overlay_closable(true)
+                .child(div().w_full().flex().flex_col().gap_2().children(rows))
+        });
+    }
+
     pub(super) fn preview_studio_draft(&mut self, cx: &mut Context<Self>) {
         let candidate = match self.studio_candidate(cx) {
             Ok(value) => value,

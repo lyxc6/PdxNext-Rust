@@ -170,10 +170,10 @@
             assert!(!section.label(Lang::Zh).is_empty());
             assert!(!section.label(Lang::En).is_empty());
         }
-        for section in &SETTINGS_NAV_ORDER[..7] {
+        for section in &SETTINGS_NAV_ORDER[..8] {
             assert!(section.is_local());
         }
-        for section in &SETTINGS_NAV_ORDER[7..] {
+        for section in &SETTINGS_NAV_ORDER[8..] {
             assert!(!section.is_local());
         }
     }

@@ -4,6 +4,7 @@
 //! `appmanifest_<appid>.acf` files. No network or Steamworks session is needed.
 
 pub mod host;
+pub mod cloud;
 
 use crate::contracts::{AppError, AppResult, ErrorKind, GameInstallation};
 use serde::{Deserialize, Serialize};

@@ -27,8 +27,8 @@ impl AppView {
         cx.notify();
     }
 
-    /// The complete live performance and motion profile beneath the three
-    /// primary rows owned by `render_settings`.
+    /// The complete live performance, motion and diagnostics groups beneath the
+    /// primary preset rows owned by `render_settings`.
     pub(super) fn render_performance_controls(
         &self,
         mut section: Div,
@@ -74,18 +74,6 @@ impl AppView {
                 ],
             ),
             (
-                "setting-performance-downloads",
-                Choice::PerformanceDownloads,
-                locale("下载并发", "Download concurrency"),
-                locale("同时进行的工坊与在线图片传输数量（最多 16）。", "Concurrent Workshop and online image transfers, up to 16."),
-                vec![
-                    ChoiceOption::new("3", "3"),
-                    ChoiceOption::new("6", "6"),
-                    ChoiceOption::new("10", "10"),
-                    ChoiceOption::new("16", "16"),
-                ],
-            ),
-            (
                 "setting-performance-image-quality",
                 Choice::PerformanceImageQuality,
                 locale("图片质量", "Image quality"),
@@ -99,20 +87,6 @@ impl AppView {
                     ChoiceOption::new(locale("清晰", "High"), "high"),
                 ],
             ),
-            (
-                "setting-performance-motion-speed",
-                Choice::PerformanceMotionSpeed,
-                locale("动效速度", "Motion speed"),
-                locale("50%–200%；只缩放时长，仍遵守减少与关闭。", "50%–200%; scales duration only and still honours reduced or off."),
-                vec![
-                    ChoiceOption::new("50%", "50"),
-                    ChoiceOption::new("75%", "75"),
-                    ChoiceOption::new("100%", "100"),
-                    ChoiceOption::new("125%", "125"),
-                    ChoiceOption::new("150%", "150"),
-                    ChoiceOption::new("200%", "200"),
-                ],
-            ),
         ] {
             section = section.child(row(
                 label,
@@ -122,26 +96,6 @@ impl AppView {
             ));
         }
         section = section
-            .child(row(
-                locale("界面动效", "Interface motion"),
-                self.motion_description(),
-                self.settings_dropdown(
-                    "setting-motion",
-                    Choice::Motion,
-                    vec![
-                        ChoiceOption::new(
-                            locale("跟随系统", "System"),
-                            MotionMode::FollowWindows.key(),
-                        ),
-                        ChoiceOption::new(locale("完整", "Full"), MotionMode::Full.key()),
-                        ChoiceOption::new(locale("减少", "Reduced"), MotionMode::Reduced.key()),
-                        ChoiceOption::new(locale("关闭", "Off"), MotionMode::Off.key()),
-                    ],
-                    window,
-                    cx,
-                ),
-                form_narrow,
-            ))
             .child(row(
                 locale("最小化暂停刷新", "Pause refreshes when minimized"),
                 locale(
@@ -183,24 +137,91 @@ impl AppView {
                     cx,
                 ),
                 form_narrow,
+            ));
+
+        let motion = group(locale("动效设置", "Motion"))
+            .child(row(
+                locale("界面动效", "Interface motion"),
+                self.motion_description(),
+                self.settings_dropdown(
+                    "setting-motion",
+                    Choice::Motion,
+                    vec![
+                        ChoiceOption::new(
+                            locale("跟随系统", "System"),
+                            MotionMode::FollowWindows.key(),
+                        ),
+                        ChoiceOption::new(locale("完整", "Full"), MotionMode::Full.key()),
+                        ChoiceOption::new(locale("减少", "Reduced"), MotionMode::Reduced.key()),
+                        ChoiceOption::new(locale("关闭", "Off"), MotionMode::Off.key()),
+                    ],
+                    window,
+                    cx,
+                ),
+                form_narrow,
             ))
-            .child(group(locale("分面动效", "Per-surface motion")))
-            .children(MOTION_SURFACES.iter().enumerate().map(|(index, (zh, en))| {
-                let label = locale(zh, en);
-                row(
+            .child(row(
+                locale("动效速度", "Motion speed"),
+                locale("50%–200%；只缩放时长，仍遵守减少与关闭。", "50%–200%; scales duration only and still honours reduced or off."),
+                self.settings_dropdown(
+                    "setting-performance-motion-speed",
+                    Choice::PerformanceMotionSpeed,
+                    vec![
+                        ChoiceOption::new("50%", "50"),
+                        ChoiceOption::new("75%", "75"),
+                        ChoiceOption::new("100%", "100"),
+                        ChoiceOption::new("125%", "125"),
+                        ChoiceOption::new("150%", "150"),
+                        ChoiceOption::new("200%", "200"),
+                    ],
+                    window,
+                    cx,
+                ),
+                form_narrow,
+            ));
+
+        let mut surfaces = group(locale("分面动效", "Per-surface motion"));
+        for (index, (zh, en)) in MOTION_SURFACES.iter().enumerate() {
+            let label = locale(zh, en);
+            surfaces = surfaces.child(row(
+                label,
+                "",
+                self.settings_switch(
+                    motion_surface_id(index),
                     label,
-                    "",
-                    self.settings_switch(
-                        motion_surface_id(index),
-                        label,
-                        motion_surface_enabled(performance, index).unwrap_or(false),
-                        Choice::PerformanceSurface(index),
-                        cx,
-                    ),
-                    form_narrow,
-                )
-            }));
-        section
+                    motion_surface_enabled(performance, index).unwrap_or(false),
+                    Choice::PerformanceSurface(index),
+                    cx,
+                ),
+                form_narrow,
+            ));
+        }
+
+        let diagnostics = group(locale("诊断", "Diagnostics")).child(row(
+            locale("启动耗时记录", "Startup timing"),
+            locale(
+                "记录冷启动到发现游戏的耗时，下次启动开始生效。",
+                "Measure cold start until game discovery begins with the next launch.",
+            ),
+            self.settings_switch(
+                "setting-startup-logging",
+                locale("启动耗时记录", "Startup timing"),
+                self.settings.startup_logging,
+                Choice::StartupLogging,
+                cx,
+            ),
+            form_narrow,
+        ));
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(section)
+            .child(motion)
+            .child(surfaces)
+            .child(diagnostics)
     }
 
     /// Persist a performance choice, publish the normalized profile, and

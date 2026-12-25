@@ -62,6 +62,198 @@ pub struct StoredSync {
     pub last_success: Option<SyncBaseline>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadState {
+    Pending,
+    Complete,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredUploadItem {
+    pub mod_id: i32,
+    pub enabled: bool,
+    pub order: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredUpload {
+    pub account_id: String,
+    pub game_id: String,
+    pub local_playset_id: String,
+    pub cloud_name: String,
+    #[serde(default)]
+    pub staging_name: String,
+    pub expected_ids: Vec<i32>,
+    #[serde(default)]
+    pub creation_attempted: bool,
+    pub cloud_playset_id: Option<i32>,
+    pub items: Vec<StoredUploadItem>,
+    pub state: UploadState,
+    pub last_error: Option<String>,
+}
+
+impl StoredUpload {
+    fn validate(&self) -> AppResult<()> {
+        if self.account_id.trim().is_empty()
+            || self.game_id.trim().is_empty()
+            || self.local_playset_id.trim().is_empty()
+            || self.cloud_name.trim().is_empty()
+            || self.cloud_name.chars().count() > 100
+            || self.cloud_name.chars().any(char::is_control)
+            || !self.staging_name.is_empty() && (
+                self.staging_name.chars().count() > 100
+                || self.staging_name.chars().any(char::is_control)
+            )
+        {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                "云端上传任务缺少有效标识",
+            ));
+        }
+        if self.cloud_playset_id.is_some_and(|id| id <= 0) {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                "云端上传任务包含无效目标",
+            ));
+        }
+        if self.creation_attempted
+            && self.cloud_playset_id.is_none()
+            && !self.staging_name.starts_with("PdxNext staging ")
+        {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                "云端上传任务缺少待找回的暂存名",
+            ));
+        }
+        if self.items.iter().any(|item| {
+            item.mod_id <= 0 || item.order < 0 || self.expected_ids.iter().filter(|id| **id == item.mod_id).count() != 1
+        }) {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                "云端上传任务的成员或顺序无效",
+            ));
+        }
+        let mut orders: Vec<_> = self.items.iter().map(|item| item.order).collect();
+        orders.sort_unstable();
+        if orders != (0..orders.len() as i32).collect::<Vec<_>>() {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                "云端上传任务的加载顺序不连续",
+            ));
+        }
+        let mut ids: Vec<_> = self.items.iter().map(|item| item.mod_id).collect();
+        ids.sort_unstable();
+        let mut expected = self.expected_ids.clone();
+        expected.sort_unstable();
+        if ids != expected {
+            return Err(AppError::new(
+                ErrorKind::InvalidData,
+                "云端上传任务的期望成员与写入项不一致",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl SyncStore {
+    pub fn upsert_upload(&mut self, upload: StoredUpload) -> AppResult<()> {
+        upload.validate()?;
+        let previous = self.uploads.iter().position(|saved| {
+            saved.account_id == upload.account_id
+                && saved.game_id == upload.game_id
+                && saved.local_playset_id == upload.local_playset_id
+        });
+        let previous = match previous {
+            Some(index) => Some(std::mem::replace(&mut self.uploads[index], upload)),
+            None => {
+                self.uploads.push(upload);
+                None
+            }
+        };
+        if let Err(error) = self.persist() {
+            if let Some(previous) = previous {
+                if let Some(index) = self.uploads.iter().position(|saved| {
+                    saved.account_id == previous.account_id
+                        && saved.game_id == previous.game_id
+                        && saved.local_playset_id == previous.local_playset_id
+                }) {
+                    self.uploads[index] = previous;
+                }
+            } else {
+                self.uploads.pop();
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn upload_for_account<'a>(
+        &'a self,
+        account: &'a str,
+        game: &'a str,
+    ) -> impl Iterator<Item = &'a StoredUpload> {
+        self.uploads.iter().filter(move |saved| {
+            saved.account_id == account && saved.game_id == game
+        })
+    }
+
+    pub fn update_upload(&mut self, upload: StoredUpload) -> AppResult<()> {
+        upload.validate()?;
+        let Some(index) = self.uploads.iter().position(|saved| {
+            saved.account_id == upload.account_id
+                && saved.game_id == upload.game_id
+                && saved.local_playset_id == upload.local_playset_id
+        }) else {
+            return Err(AppError::new(
+                ErrorKind::NotFound,
+                "云端上传任务尚未保存",
+            ));
+        };
+        let previous = std::mem::replace(&mut self.uploads[index], upload);
+        if let Err(error) = self.persist() {
+            self.uploads[index] = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn upload(&self, account: &str, game: &str, local: &str) -> Option<&StoredUpload> {
+        self.uploads.iter().find(|saved| {
+            saved.account_id == account && saved.game_id == game && saved.local_playset_id == local
+        })
+    }
+
+    pub fn forget_cloud(&mut self, account: &str, game: &str, cloud_id: i32) -> AppResult<()> {
+        let id = cloud_id.to_string();
+        let keys: Vec<_> = self
+            .bindings
+            .iter()
+            .filter(|(_, saved)| {
+                saved.account_id == account
+                    && saved.game_id == game
+                    && saved.cloud_playset_id == id
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let removed: Vec<_> = keys
+            .into_iter()
+            .filter_map(|key| self.bindings.remove(&key).map(|saved| (key, saved)))
+            .collect();
+        if let Err(error) = self.persist() {
+            for (key, saved) in removed {
+                self.bindings.insert(key, saved);
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+}
+
 impl StoredSync {
     pub fn binding(&self) -> SyncBinding {
         SyncBinding {
@@ -79,6 +271,8 @@ impl StoredSync {
 pub struct SyncStore {
     pub version: u32,
     pub bindings: BTreeMap<String, StoredSync>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uploads: Vec<StoredUpload>,
     #[serde(skip)]
     revision: Option<String>,
     #[serde(skip)]
@@ -244,6 +438,20 @@ impl<'a, B: SyncBackend> SyncOrchestrator<'a, B> {
         self.inspect_inner(active_account, binding)
     }
 
+    /// Preview a target before the user confirms any binding.
+    pub fn preview_target(
+        &mut self,
+        active_account: &str,
+        binding: &SyncBinding,
+    ) -> AppResult<PresentedPlan> {
+        validate_binding(binding)?;
+        self.guard(active_account, binding)?;
+        let baseline = self.store.bindings.get(&binding_key(binding))
+            .and_then(|stored| stored.last_success.clone())
+            .unwrap_or_else(empty_baseline);
+        self.read_plan(active_account, binding, &baseline)
+    }
+
     /// Read both ends and, when the plan is conflict-free, apply and verify it
     /// immediately. Conflicts are returned for an explicit user decision and
     /// never written.
@@ -294,6 +502,16 @@ impl<'a, B: SyncBackend> SyncOrchestrator<'a, B> {
     ) -> AppResult<PresentedPlan> {
         validate_binding(binding)?;
         let stored = self.stored(active_account, binding)?;
+        let baseline = stored.last_success.clone().unwrap_or_else(empty_baseline);
+        self.read_plan(active_account, binding, &baseline)
+    }
+
+    fn read_plan(
+        &mut self,
+        active_account: &str,
+        binding: &SyncBinding,
+        baseline: &SyncBaseline,
+    ) -> AppResult<PresentedPlan> {
         self.guard(active_account, binding)?;
         let local = self.backend.local(binding)?;
         self.guard(active_account, binding)?;
@@ -303,9 +521,8 @@ impl<'a, B: SyncBackend> SyncOrchestrator<'a, B> {
         // then additions that must be written/read back before becoming the
         // baseline. If the same ID exists on both ends in different states,
         // `plan_sync` reports it as a conflict instead of guessing a winner.
-        let baseline = stored.last_success.clone().unwrap_or_else(empty_baseline);
         let plan =
-            plan_sync(binding, &baseline, &local.snapshot, &cloud.snapshot).map_err(sync_error)?;
+            plan_sync(binding, baseline, &local.snapshot, &cloud.snapshot).map_err(sync_error)?;
         Ok(PresentedPlan {
             binding: binding.clone(),
             local_revision: local.revision,
@@ -616,6 +833,7 @@ impl SyncStore {
         Self {
             version: STORE_VERSION,
             bindings: BTreeMap::new(),
+            uploads: Vec::new(),
             revision: None,
             path: None,
         }
@@ -657,6 +875,21 @@ impl SyncStore {
                 ErrorKind::InvalidData,
                 format!("不支持的同步存储版本 {}", self.version),
             ));
+        }
+        for upload in &self.uploads {
+            upload.validate()?;
+        }
+        for (index, upload) in self.uploads.iter().enumerate() {
+            if self.uploads[..index].iter().any(|prior| {
+                prior.account_id == upload.account_id
+                    && prior.game_id == upload.game_id
+                    && prior.local_playset_id == upload.local_playset_id
+            }) {
+                return Err(AppError::new(
+                    ErrorKind::InvalidData,
+                    "同步存储包含重复的云端上传任务",
+                ));
+            }
         }
         for (key, stored) in &self.bindings {
             let binding = stored.binding();
@@ -870,6 +1103,22 @@ mod tests {
             .bind("account-1", binding.clone())
             .unwrap();
         (store, binding)
+    }
+
+    #[test]
+    fn previewing_an_unbound_target_does_not_bind_or_write() {
+        let mock = Mock::new(vec![], vec![paradox("10", true)]);
+        let mut store = SyncStore::new();
+        let target = binding();
+        let mut sync = SyncOrchestrator::new(&mut store, mock.clone());
+        let preview = sync.preview_target("account-1", &target).unwrap();
+        assert_eq!(preview.plan.cloud.entries, vec![paradox("10", true)]);
+        assert!(matches!(
+            sync.apply("account-1", &preview, ConflictResolution::UseCloud),
+            SyncOutcome::Rejected(_)
+        ));
+        assert!(store.bindings.is_empty());
+        assert_eq!(mock.counts(), (0, 0));
     }
 
     #[test]

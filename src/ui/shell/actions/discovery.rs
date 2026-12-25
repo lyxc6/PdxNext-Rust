@@ -108,6 +108,7 @@ impl AppView {
                                 Route::Achievements => this.refresh_achievements(cx),
                                 Route::Crash => this.refresh_crash(cx),
                                 Route::Workshop => this.ensure_workshop(cx),
+                                Route::Multiplayer => this.multiplayer_refresh_saves(cx),
                                 _ => {}
                             }
                         } else {
@@ -181,6 +182,7 @@ impl AppView {
             Route::Achievements => self.refresh_achievements(cx),
             Route::Crash => self.refresh_crash(cx),
             Route::Workshop => self.ensure_workshop(cx),
+            Route::Multiplayer => self.multiplayer_refresh_saves(cx),
             _ => {}
         }
         cx.notify();

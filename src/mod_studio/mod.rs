@@ -2,6 +2,7 @@
 //! local archives, and bind Workshop ids without pretending to publish.
 
 mod descriptor;
+pub mod paradox_publish;
 pub mod publish;
 pub mod projects;
 pub mod recovery;

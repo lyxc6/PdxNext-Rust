@@ -145,6 +145,7 @@ impl CachedBrowsePage {
 pub(crate) struct WorkshopUi {
     pub(crate) paradox: super::paradox::ParadoxUi,
     pub(crate) search: Entity<InputState>,
+    pub(super) collection: super::collection::CollectionImportUi,
     pub(super) scope: Scope,
     pub(super) installed_filter: InstalledFilter,
     pub(super) per_page: u32,
@@ -299,6 +300,24 @@ impl WorkshopUi {
         let tags = cx.new(|cx| InputState::new(window, cx)
             .placeholder(pick(lang, "标签（逗号分隔）", "Comma-separated tags"))
             .clean_on_escape());
+        let collection_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(pick(
+                    lang,
+                    "粘贴 Steam 合集链接或 ID",
+                    "Paste a Steam collection URL or ID",
+                ))
+                .clean_on_escape()
+        });
+        let collection_name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(pick(
+                    lang,
+                    "本地播放集名称（可选，默认使用合集名）",
+                    "Local playset name (optional, defaults to collection title)",
+                ))
+                .clean_on_escape()
+        });
         cx.subscribe_in(&search, window, |this, state, event, _, cx| {
             if this.paradox_workshop_active() {
                 return;
@@ -328,9 +347,16 @@ impl WorkshopUi {
             })
             .detach();
         }
+        cx.subscribe_in(&collection_input, window, |this, _, event, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) && this.collection_target_game().is_some() {
+                this.workshop_collection_load(cx);
+            }
+        })
+        .detach();
         Self {
             paradox: super::paradox::ParadoxUi::new(paradox_search, tags),
             search,
+            collection: super::collection::CollectionImportUi::new(collection_input, collection_name),
             scope: Scope::default(),
             installed_filter: InstalledFilter::default(),
             per_page: DEFAULT_PAGE_SIZE,

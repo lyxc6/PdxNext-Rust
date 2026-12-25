@@ -51,24 +51,29 @@
 | WS-02 | 缓存封面与元数据、离线回落 | `workshop::load_cached_workshop_items`, `refresh_workshop_page` | PASS | 真实缓存扫描与合并；`tests/steam_workshop.rs` 13/13；curl 手动代理已接并脱敏。 |
 | WS-MEM | 工坊列表封面缓存回收 | Steam 创意工坊、共享图片缓存 | PASS | Windows 调试构建用 8 页、240 张离线封面对照。512 MB 档第 8 页的专用工作集从 85.8 MiB 降到 54.3 MiB，专用提交量从 206.5 MiB 降到 147.0 MiB。切换 128 MB 档后可返回第 8 页并逐页翻回第一页，封面正常显示。Release 新版和 Paradox Mods 桌面入口未复测。见 [验收记录](../../evidence/qa/launcher-memory.md)。 |
 | WS-03 | Steamworks 订阅、取消订阅与下载状态回流 | `workshop::subscription::{status,subscribe,unsubscribe}`, `--steam-host workshop_*` | PARTIAL | 短命宿主已接通 Steamworks：CS1（app 255710）实机读回 `stateBits=5`（已订阅+已安装）。真实订阅/取消订阅写入与下载状态回流**未执行**（会改用户账号状态）；V3 取接口路径已修但未复测。旧的 `workshop-actions.json` 本地队列已从代码中移除，页面直接调用 Steamworks 宿主并按读回状态显示订阅、安装、等待与下载。 |
-| WS-04 | 统一下载管理、历史和失败提示 | 创意工坊 → 下载管理 | PARTIAL | 隔离实测两种平台任务、活动数量、搜索和错误重试。模拟 Steam 等待项启动后恢复。Steam 由客户端管理下载，Paradox SDK 宿主尚未提供传输字节和速度。真实 Steam 下载及逐款回归未测。 |
+| WS-04 | 统一下载管理、历史和失败提示 | 创意工坊 → 下载管理 | PARTIAL | 隔离实测两种平台任务、活动数量、搜索和错误重试。模拟 Steam 等待项启动后恢复。Steam 由客户端管理下载。Paradox SDK 宿主构建通过，隔离模拟下载已点验单项已下载大小、总大小、实时速度和百分比。真实 Steam 与 Paradox 下载测速及逐款回归未测。 |
+| WS-04A | Paradox 下载队列控制和阶段进度 | 下载管理 | PARTIAL | 显示安装完成数量与进度、任务状态及自动重连反馈。新版构建在隔离队列模拟断网，点验全部停止中断当前传输并阻止后续任务启动，恢复后从模拟宿主已存的 5 MiB 继续并完成。SDK 宿主实测临时清理保留了版本归档，重新打开时追加数据，拒绝的续传归档可清除。真实 Paradox CDN 断网、续传和停止未测。Steam 控制由 Steam 客户端提供。 |
+| WS-05 | 导入 Steam 公开合集到本地播放集 | 播放集 → 更多 → 导入 Steam 合集；Steam 创意工坊 → 目录右键 → 导入 Steam 合集 | PARTIAL | 4 项隔离测试通过。公开 CK3 合集 3862091612 实网读取 22 项。新版在空播放集页实点「更多 → 导入 Steam 合集」，独立弹窗显示链接或 ID 输入框。最终确认写入仍未实点。 |
 | PDX-01 | Paradox Mods 匿名目录、详情、来源切换与缓存 | 创意工坊 | PARTIAL | 都市 II 实测单来源目录和详情，CK3 实测双来源切换、Paradox 搜索与分页、Steam 默认目录和已安装列表。缓存回落和时间单测通过，桌面断网未测。逐款目录证据见 [能力核查](PARADOX-MODS-CAPABILITIES.md)。 |
 | PDX-02 | 隔离 SDK 启动、搜索、关闭与重启 | `--probe-paradox-sdk` | PASS | SDK 2.5.0 独立宿主以两个独立目录启动，均成功读取匿名目录并关闭。双 SDK 开发包另见 SDK-01。 |
 | SDK-01 | 安装版与便携版内置 Steam 与 Paradox SDK | Inno 安装器、便携 ZIP、Steam 宿主、Paradox 宿主 | PARTIAL | 本地开发包的 199 项应用文件在两种交付方式均通过 SHA-256 校验。Paradox 自包含宿主报告 SDK 2.5.0 并完成都市 II 匿名目录查询和关闭。用本地 Valve 签名 DLL 运行 12 个不同的 Steam App ID，9 个初始化并完成读取，859580、203770、42960 返回初始化失败。正式 SDK 输入、干净 Windows 镜像和账号写操作未验收。 |
 | SDK-02 | SDK 随完整软件更新与回滚 | 关于 → 更新，退出后更新助手 | PARTIAL | 实际便携 ZIP 更新核对了 199 项文件。隔离 Windows PowerShell 更新助手测试覆盖旧运行时清理、文件占用回退和中断后从更新记录恢复，核对旧文件、数据目录和便携标记。当前用户安装版用隔离 Inno 安装替换了一份故意损坏的 SDK，核对新包 199 项文件、安装模式和数据。便携 ZIP 下载、持久化和就绪恢复测试通过。全局安装权限提示及真实账户下的更新后操作未实测。 |
 | REL-013 | v0.1.3 本地发布候选 | Windows x64，Inno 与便携 ZIP | PARTIAL | 2026-12-25，本地 SDK 开发包构建通过。Release 巡检覆盖 16 个页面，Paradox SDK 2.5.0 完成都市 II 匿名目录查询并关闭。隔离 Inno 当前用户安装和 0.1.2 → 0.1.3 便携升级均核对 199 个文件的 SHA-256，便携升级保留数据和安装模式、清除旧运行时文件。正式 SDK 输入与更新渠道待配置，正式包、每机器安装和真实账号写入待验收。见 [验收记录](../../evidence/qa/release-0.1.3.md)。 |
-| PDX-02A | 登录后只读查询都市 II 云端播放集 | AccountService → SDK List | PASS | SDK 1.31.0 携带版本及都市 II 游戏标识时返回 HTTP 403。独立宿主迁移至 SDK 2.5.0 后，真实账号读到两个云端播放集并核对成员。 |
+| PDX-02A | 登录后只读查询都市 II 云端播放集 | 播放集 → 云端播放集 → 查看差异 | PASS | SDK 2.5.0。2026-12-25 用本轮构建和隔离数据根实点，真实账号读到两组及对应数量，列表显示已有绑定，打开差异读取目标。 |
 | PDX-02B | Paradox 法律文件 | 设置 → 账号 → 查看法律文件，云端播放集提示 | PARTIAL | 按账号、游戏和文件版本保存记录。58 项模块测试、宿主自测及隔离模拟提交、回查、重开和换号通过。2026-12-24 复现并修复确认最后一份文件时两条提示的无障碍节点 ID 重复导致的崩溃。模拟账号实际点击确认、关闭、重开通过。用户本人确认后，两代都市的 SDK 待确认数均为 0，修复版真实账号页复核通过。云端播放集提示入口未测。 |
-| PDX-03 | 播放集缺失项预览、批量下载与重试 | 播放集 → 云端播放集 → 核对缺失项 | PARTIAL | 100% 字体缩放 2 项和 150% 字体缩放 39 项通过实际点击。实测全选、取消全选、单选和滚动。独立模拟宿主覆盖创建、部分失败、重开恢复、重试与安装读回。SDK 2.5.0 使用真实账号完成一项已订阅 Mod 的预览、修复下载、隔离安装及扫描读回。真实新订阅和其他游戏安装格式未验收。见 [新版 SDK 核查](CS2-SKYVE-DOWNLOADS.md)。 |
+| PDX-03 | 播放集缺失项预览、批量下载与重试 | 播放集 → 补齐缺失 Mod | PARTIAL | 2026-12-25 实点未绑定时选择目标和绑定确认，模拟账号显示一项修复和一项新订阅。真实账号在 150% 字体缩放下显示 39 项可修复、6 项停用跳过，全选、取消全选、单选及滚动通过。此前独立模拟宿主已覆盖创建、部分失败、重开恢复、重试及安装读回，真实账号已完成一项已订阅 Mod 的修复下载和隔离安装。真实新订阅和其他游戏安装格式未验收。见 [新版 SDK 核查](CS2-SKYVE-DOWNLOADS.md)。 |
 | PDX-03A | 导出都市 II 已启用的缺失项到 Skyve | 播放集 → 补齐缺失 Mod → 导出到 Skyve | PARTIAL | 隔离构建实点导出 39 项并核对 JSON。Skyve 导入及代为下载未执行。见 [Skyve 对照](CS2-SKYVE-DOWNLOADS.md)。 |
-| PDX-04 | 混合播放集双向同步、冲突暂停和保留选择 | 播放集 → 云端播放集 | PARTIAL | 已接绑定、冲突差异、应用本地结果及成功基线持久化。模拟两端覆盖陈旧选择、账号切换、跨端部分失败与重复同步。当前 SDK Setter 没有可验证的条件写入接口，需要修改云端的选择禁用。真实云端读回未测。 |
+| PDX-04 | 云端差异、绑定和应用到本地 | 播放集 → 云端播放集 → 查看差异 | PARTIAL | 2026-12-25 模拟账号实点确认查看差异不落盘，明确绑定后应用到本地，读回成员、启停和顺序。本轮用真实账号读到云端目标，真实应用与写入云端未测。现有 SDK Setter 缺少可验证的条件写入。 |
+| PDX-05 | 上传本地播放集到新的 Paradox 云端集 | 都市：天际线 II → 播放集 → 选中本地播放集 → 上传到 Paradox 云端 | PARTIAL | 隔离测试覆盖预览与上传记录持久化。新版接入 SDK 宿主后，未登录实点上传按钮，侧栏显示「前往账号设置」。登录后的预览、真实云端写入、超时恢复和游戏内加载仍待验收。 |
+| PDX-CLOUD-MANAGE | 管理现有私人云端播放集与导入公开分享 | 都市：天际线 II → 播放集 → 选中本地播放集 → 云端播放集 | PARTIAL | SDK 2.5.0 宿主编译通过。模拟账号实点重命名、删除确认、公开分享与按作者导入面板。删除要求输入完整名称，读取确认删除后清理绑定。导入锁定预览的公开版本。真实云端写入待验收，现有集成员覆盖仍受冲突保护限制。 |
 | PDX-05 | 逐款完成订阅、下载、排序并验证游戏内加载 | 游戏库 → 创意工坊 → 播放集 | NOT_RUN | 目前只完成都市 II 已订阅 Mod 的真实下载验证。逐款订阅、排序及游戏内加载待测。 |
 | STUDIO-01 | 按游戏创建本地 Mod 草稿与描述符 | `mod_studio::create_draft`, `page_mod_studio_real` | PASS | 真实创建 legacy 与 metadata 草稿；`tests/workshop_studio_ui.rs`、`tests/dlc_studio.rs`。 |
 | STUDIO-02 | 编辑草稿、标签、可见性、描述与 YouTube | `save_draft`, `StudioUi` 表单 | PARTIAL | 名称、版本、支持版本、标签、描述、YouTube、可见性保存回读可用；多语言、附件和截图完整编辑未实现。 |
 | STUDIO-03 | 绑定工坊条目与发布字段预览 | `bind_workshop_id`, `preview_publish` | PASS | 本地 sidecar 绑定与发布载荷预览可用；`tests/workshop_studio_ui.rs`。 |
 | STUDIO-04 | 打包与真实发布 | `package_draft`, `mod_studio::publish::{build_request,publish_draft_to_steam}` | PARTIAL | ZIP 打包到 data root/exports 可用；真实 Steam 发布已接通 `--steam-host workshop_publish` 短命宿主（CreateItem → StartItemUpdate → 元数据 → SubmitItemUpdate → 多语言二次提交），创作页带二次确认后调用，成功后回写本地工坊 ID。**实机发布未执行**：需要明确授权的测试条目，回归用例只覆盖载荷构建、拒绝路径与宿主失败回报。 |
+| STUDIO-05 | Paradox Mods 首次发布与更新 | Mod 创作 → 选中草稿 → 底栏「发布…」→ Paradox Mods | PARTIAL | 7 项契约测试通过，覆盖媒体、依赖、更新日志、预检与设置落盘。SDK 2.5.0 宿主构建通过。新版实点 CK3 草稿底栏「发布…」，平台选择弹窗显示两个选项。真实发布与线上读回待验收。 |
 | DLC-01 | 本地 DLC 扫描与元数据 | `dlc::scan_dlc` | PASS | 真实 DLC 26、8、31、18 等计数见真实数据探针；`tests/dlc_studio.rs`。封面与联网简介未完整实现。 |
-| DLC-02 | 已拥有、未拥有、未知与 Steam 离线表现 | `DlcEntry` | PARTIAL | 本地状态、未知所有权与离线只读展示可用；Steam 在线拥有权未接。 |
+| DLC-02 | 已拥有、未拥有、未知与 Steam 离线表现 | `DlcEntry` | PARTIAL | DLC 页进入和刷新时通过短命 Steamworks 宿主核验当前账号授权。CK3 实机读回 38 条 DLC 授权，隔离窗口显示「Steam 在线授权已确认」。离线和账号切换已覆盖部分单元测试，界面待复测。 |
 | DLC-03 | DLC 开关并同步加载文件、重开读回 | `dlc::set_dlc_enabled` | PASS | 真实数据副本中 CK3、V3、Stellaris、HOI4 通过；`evidence/qa/real-copy-write.json`。 |
 | DLC-04 | DLC 补丁应用与恢复 | `dlc::apply_patch`, `apply_patch_confirmed`, `restore_patch`, `patch_status` | PASS（fixture，真实副本待测） | 状态区分原版/未验证原版/已应用/第三方补丁/Steam 覆盖；未知原版与应用均需确认；原子备份目标游戏自己的 DLL、拒绝覆盖第三方 ini、恢复原字节；`src/dlc/patch.rs` 3/3、`tests/dlc_studio.rs` 2/2。页面已接官方 AlertDialog、忙碌态与结果提示；真实游戏内加载未执行。 |
 | DLC-REFRESH | 通过 DLC 页右键重新读取清单 | `Route::Dlc`, `refresh_dlc_page` | PASS | Windows 隔离数据根实测 CK3 封面和筛选无结果的空白区域均能打开菜单。点击「刷新 DLC」后进入读取状态，回到 26 项并保留「未拥有」筛选。读取期间菜单项禁用。见 [右键菜单与刷新结果](../../evidence/screenshots/dlc-context-refresh/)。 |
@@ -78,6 +83,7 @@
 | SAVE-03 | 恢复副本、移入回收区、清理旧与孤儿备份 | `saves::{restore,trash,cleanup}` | PASS | `tests/saves_achievements_crash.rs`；UI 有动作。 |
 | SAVE-04 | 继续游戏与恢复后启动 | `launch_active_with(true)`, Home 继续按钮 | PARTIAL | 继续按钮传 `--continuelastsave` 并连接保存状态；真实继续游戏内验证 NOT_RUN。 |
 | SAVE-05 | 存档排序工具栏与右键菜单 | `saves::render`, `saves::interactions` | PARTIAL | 2026-12-25，Windows 隔离数据根下从侧栏进入 CK3 存档，验证宽窄布局、鼠标与键盘排序、Esc、整行和空态右键、更多、刷新与 F5、清除搜索、复制名称和备份路径、备份、清理临时文件和取消永久删除。存档页单测 18 项通过。打开目录的资源管理器结果、恢复与移入回收站的执行未验证。截图见 `evidence/screenshots/saves-page-menu.png` 与 `evidence/screenshots/saves-row-menu.png`。 |
+| SAVE-CLOUD | Steam Cloud 客户端缓存、开关与索引 | 存档 → 检查 Steam Cloud 状态 | PARTIAL | 只读当前账号和 AppID 的本地缓存，显式检查通过短命 Steamworks 宿主读取账号开关、游戏开关与文件索引。CK3 隔离窗口实点后显示账号和游戏开关均开启，以及客户端文件索引数量。已接入基于 Steam `logs/cloud_log.txt` / `cloud_log.previous.txt` 的最近同步结果与冲突记录（区分同步完成、无需下载、发现同步冲突、需要同步结果未确认，含 `saved to` 与 `empty vector, deleting` 账号归属校验及 Windows CRLF 修复），`saves::steam_cloud` 8 项单测通过；隔离窗口用 CK3 冲突日志夹具实测显示警告栏「最近可核实的 Steam 日志 · 发现同步冲突 · 2026-12-25 08:32:55」，见 [冲突提示截图](../../evidence/screenshots/saves-steam-cloud-conflict.png)。同步完成/无需下载/未确认桌面实测及真实账号冲突复测待补。 |
 | ACH-01 | 本地化成就名、描述与图标 | `achievements::load_achievements` | PASS | 真实本地化 218、298、226、152 等；`tests/saves_achievements_crash.rs`。 |
 | ACH-02 | 解锁状态、时间、全球比例、筛选搜索 | `achievements::steamworks`, `achievements::steam_cache` | PASS | 短命宿主进程实机读回真实 Steam 客户端数据：CS1 135/22、V3 152/27、CK3 218/55，含解锁时间与全球比例，缓存路径一致；`tests/achievements_steam.rs`（真实数据为 `#[ignore]` 独立 smoke）+ fixture 单测。页面级 GUI 交互未实测（无可交互桌面）。 |
 | CRASH-01 | 日志定位、候选 Mod 关联与多候选证据 | `crash::analyze_crashes` | PARTIAL | 真实日志扫描与候选发现可用，`tests/saves_achievements_crash.rs`；候选跳转和事件日志未实现。 |

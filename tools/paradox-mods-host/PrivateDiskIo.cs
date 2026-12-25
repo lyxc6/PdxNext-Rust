@@ -4,11 +4,25 @@ using PDX.SDK.Contracts.Util;
 // The SDK's account cache normally uses plain files. Keep those files in
 // process memory while ordinary package and playset state lives in the
 // dedicated SDK root supplied by the launcher.
-internal sealed class PrivateDiskIo(string root) : IDiskIO, IDisposable
+internal sealed class PrivateDiskIo(string root, bool preserveDownloadArchives = false) : IDiskIO, IDisposable
 {
     private readonly string _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
     private readonly Dictionary<string, byte[]> _session = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
+    private string? _resumedArchive;
+
+    private string DownloadDirectory => Path.Combine(_root, "mods", "pdx_mods", ".downloading");
+
+    public void BeginDownloadAttempt() => Volatile.Write(ref _resumedArchive, null);
+
+    public bool DiscardResumedArchive()
+    {
+        var archive = Interlocked.Exchange(ref _resumedArchive, null);
+        if (archive is null)
+            return false;
+        File.Delete(Guard(archive));
+        return true;
+    }
 
     private bool IsSession(string path) => !path.StartsWith(
         Path.Combine(_root, "mods") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
@@ -75,8 +89,40 @@ internal sealed class PrivateDiskIo(string root) : IDiskIO, IDisposable
         if (path.Equals(_root, StringComparison.OrdinalIgnoreCase))
             throw new IOException("SDK root cannot be deleted");
         if (recursive)
+        {
             CheckTree(path);
+            var downloads = DownloadDirectory;
+            if (preserveDownloadArchives && path.Equals(downloads, StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var folder in Directory.EnumerateDirectories(path))
+                    CleanTemporaryMod(folder);
+                foreach (var file in Directory.EnumerateFiles(path))
+                    File.Delete(file);
+                if (!Directory.EnumerateFileSystemEntries(path).Any())
+                    Directory.Delete(path);
+                return;
+            }
+            if (preserveDownloadArchives && string.Equals(Path.GetDirectoryName(path), downloads, StringComparison.OrdinalIgnoreCase))
+            {
+                CleanTemporaryMod(path);
+                return;
+            }
+        }
         Directory.Delete(path, recursive);
+    }
+
+    // SDK 2.5 cleans the temporary tree during startup and queue cleanup. Retain
+    // only the transfer archive so its downloader can reopen it with HTTP Range.
+    // Explicit deletion inside .cpatch still works for the SDK's integrity checks.
+    private static void CleanTemporaryMod(string path)
+    {
+        foreach (var folder in Directory.EnumerateDirectories(path))
+            if (!Path.GetFileName(folder).Equals(".cpatch", StringComparison.OrdinalIgnoreCase))
+                Directory.Delete(folder, recursive: true);
+        foreach (var file in Directory.EnumerateFiles(path))
+            File.Delete(file);
+        if (!Directory.EnumerateFileSystemEntries(path).Any())
+            Directory.Delete(path);
     }
 
     public void CreateDirectory(string path) => Directory.CreateDirectory(Guard(path));
@@ -152,7 +198,16 @@ internal sealed class PrivateDiskIo(string root) : IDiskIO, IDisposable
     {
         path = Guard(path);
         if (!IsSession(path))
-            return new FileStream(path, mode, access, share);
+        {
+            var stream = new FileStream(path, mode, access, share);
+            if (mode == FileMode.Append && stream.Position > 0 && preserveDownloadArchives)
+            {
+                var parts = Path.GetRelativePath(DownloadDirectory, path).Split(Path.DirectorySeparatorChar);
+                if (parts.Length >= 3 && parts[0] != ".." && parts[1].Equals(".cpatch", StringComparison.OrdinalIgnoreCase))
+                    Volatile.Write(ref _resumedArchive, path);
+            }
+            return stream;
+        }
         lock (_lock)
         {
             _session.TryGetValue(path, out var value);

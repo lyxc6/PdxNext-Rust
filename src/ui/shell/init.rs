@@ -246,6 +246,7 @@ impl AppView {
         };
         let studio_ui = crate::ui::pages::workshop_studio::StudioUi::new(window, cx);
         let saves_page = crate::ui::pages::saves::SavesPage::new(window, cx, lang);
+        let multiplayer = crate::ui::pages::multiplayer::MultiplayerPage::new(window, cx, lang);
         let playset_search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("搜索播放集内的 Mod…")
@@ -411,6 +412,7 @@ impl AppView {
             search_suggests: crate::ui::shared::SearchSuggestRegistry::new(),
             downloads: super::downloads::DownloadsPage::new(lang, window, cx),
             workshop_downloads,
+            multiplayer,
             image_cache: crate::ui::shared::BoundedImageCache::new(cx),
         };
         if view.settings.startup_logging {

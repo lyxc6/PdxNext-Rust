@@ -34,6 +34,9 @@ impl AppView {
         if self.route == Route::Mcp && route != Route::Mcp {
             self.mcp_page.clear_key_preview();
         }
+        if self.route == Route::Multiplayer && route != Route::Multiplayer {
+            self.multiplayer.stop();
+        }
         if self.route == Route::Diagnostics && route != Route::Diagnostics {
             self.diagnostics_view.stop();
         }
@@ -86,6 +89,9 @@ impl AppView {
         }
         if matches!(route, Route::Home | Route::Saves) {
             self.refresh_saves_auto(cx);
+        }
+        if route == Route::Multiplayer {
+            self.multiplayer_refresh_saves(cx);
         }
         if route == Route::Achievements {
             self.refresh_achievements(cx);

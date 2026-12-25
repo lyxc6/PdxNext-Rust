@@ -60,7 +60,7 @@ impl AppView {
 
     /// Restores the product defaults for typography.
     pub(super) fn reset_typography(&mut self, cx: &mut Context<Self>) {
-        self.persist_with_notice(
+        if self.persist_typography(
             |settings| {
                 settings.ui_density = "standard".to_string();
                 settings.ui_font_size = 0;
@@ -68,10 +68,14 @@ impl AppView {
                 settings.ui_font_family = theme::FONT_UI.to_string();
                 settings.ui_mono_font_family = String::new();
             },
-            "已恢复默认排版",
-            "Typography reset to defaults",
             cx,
-        );
+        ) {
+            self.notify_toast(
+                pick(self.lang, "已恢复默认排版", "Typography reset to defaults"),
+                Tone::Green,
+                cx,
+            );
+        }
     }
 
     /// Persists a typography change and refreshes the window typography.
@@ -79,7 +83,7 @@ impl AppView {
         &mut self,
         mutator: impl FnOnce(&mut AppSettings),
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         match self.settings_store.update(mutator) {
             Ok(settings) => {
                 self.settings = settings;
@@ -92,9 +96,11 @@ impl AppView {
                 );
                 theme::set_typography(self.typography.clone());
                 cx.notify();
+                true
             }
             Err(error) => {
                 self.notify_toast(error.to_string(), Tone::Red, cx);
+                false
             }
         }
     }

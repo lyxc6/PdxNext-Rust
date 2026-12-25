@@ -4,6 +4,7 @@ mod account;
 mod browse;
 mod context_menu;
 mod detail;
+mod collection;
 mod filters;
 mod media;
 mod paradox;

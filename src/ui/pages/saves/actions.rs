@@ -190,6 +190,47 @@ impl AppView {
         }
     }
 
+    /// Run the explicit read-only Steamworks check on a worker. The passive
+    /// client-cache status stays visible beside the live result.
+    pub(crate) fn check_steam_cloud(&mut self, cx: &mut Context<Self>) {
+        if self.saves_page.steam_cloud_live_loading || self.saves_page.loading {
+            return;
+        }
+        let Some(game) = self.active_game() else { return };
+        let request = self.saves_page.request;
+        self.saves_page.steam_cloud_live_loading = true;
+        self.saves_page.steam_cloud_live_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (result, status) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = crate::steam::cloud::live_status(&game);
+                    let status = crate::saves::local_cloud_status(&game);
+                    (result, status)
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.saves_page.request != request {
+                    return;
+                }
+                app.saves_page.steam_cloud = Some(status);
+                app.saves_page.steam_cloud_live_loading = false;
+                match result {
+                    Ok(snapshot) => {
+                        app.saves_page.steam_cloud_live = Some(snapshot);
+                        app.saves_page.steam_cloud_live_error = None;
+                    }
+                    Err(error) => {
+                        app.saves_page.steam_cloud_live_error = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Two staged scan: file rows appear first, metadata is filled in later.
     pub(crate) fn refresh_saves(&mut self, cx: &mut Context<Self>) {
         let Some(game) = self.active_game() else {
@@ -203,6 +244,9 @@ impl AppView {
         }
         self.ensure_saves_watch(cx);
         self.saves_page.request += 1;
+        self.saves_page.steam_cloud_live = None;
+        self.saves_page.steam_cloud_live_loading = false;
+        self.saves_page.steam_cloud_live_error = None;
         let request = self.saves_page.request;
         self.saves_page.loading = true;
         self.saves_page.metadata_loading = false;
@@ -210,7 +254,7 @@ impl AppView {
         let data_root = self.data_root.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (files, location, backups, usage, cleanup, playsets, can_continue) =
+            let (files, location, backups, usage, cleanup, playsets, can_continue, steam_cloud) =
                 cx.background_executor().spawn(async move {
                     let files = crate::saves::scan_save_files_with_state(&game, &data_root);
                     let location = crate::saves::save_location_description(&game);
@@ -226,6 +270,7 @@ impl AppView {
                     );
                     let playsets = crate::playsets::PlaySetService::new(data_root.clone())
                         .list_for_game(&game.id);
+                    let steam_cloud = crate::saves::local_cloud_status(&game);
                     (
                         files,
                         location,
@@ -234,6 +279,7 @@ impl AppView {
                         cleanup,
                         playsets,
                         crate::saves::has_continue_marker(&game),
+                        steam_cloud,
                     )
                 }).await;
             let mut staged = Vec::new();
@@ -294,6 +340,7 @@ impl AppView {
                     Err(error) => errors.push(error.to_string()),
                 }
                 state.can_continue = can_continue;
+                state.steam_cloud = Some(steam_cloud);
                 state.loading = false;
                 state.metadata_loading = !staged.is_empty();
                 state.error = (!errors.is_empty()).then(|| errors.join(" · "));

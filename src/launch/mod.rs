@@ -1,5 +1,6 @@
 //! Game launch planning and detached process startup.
 
+pub mod args;
 pub mod session;
 pub mod checked;
 
@@ -33,6 +34,26 @@ pub fn build_plan(
     extra_args: &[String],
     continue_save: bool,
 ) -> AppResult<LaunchPlan> {
+    build_plan_inner(game, None, extra_args, continue_save)
+}
+
+/// Like [`build_plan`], composing structured catalogue options alongside
+/// `game.exe_args` and manual `extra_args`.
+pub fn build_plan_with_selection(
+    game: &GameInstallation,
+    selection: &args::LaunchArgsSelection,
+    extra_args: &[String],
+    continue_save: bool,
+) -> AppResult<LaunchPlan> {
+    build_plan_inner(game, Some(selection), extra_args, continue_save)
+}
+
+fn build_plan_inner(
+    game: &GameInstallation,
+    selection: Option<&args::LaunchArgsSelection>,
+    extra_args: &[String],
+    continue_save: bool,
+) -> AppResult<LaunchPlan> {
     if game.exe_path.as_os_str().is_empty() {
         return Err(AppError::new(
             ErrorKind::NotFound,
@@ -58,23 +79,19 @@ pub fn build_plan(
         ));
     }
 
-    let mut args = Vec::new();
-    for arg in extra_args {
-        if arg.is_empty() {
-            continue;
-        }
+    let default_selection = args::LaunchArgsSelection::default();
+    let composed = args::compose_launch_args(
+        &game.id,
+        &game.exe_args,
+        selection.unwrap_or(&default_selection),
+        extra_args,
+        continue_save,
+    );
+    let args = composed.args;
+    let mut arg_warnings = composed.warnings;
+    arg_warnings.extend(composed.notes);
+    for arg in &args {
         validate_argument(arg)?;
-        args.push(arg.clone());
-    }
-    if continue_save {
-        args.push(CONTINUE_LAST_SAVE_ARG.to_string());
-    }
-    for arg in &game.exe_args {
-        if arg.is_empty() {
-            continue;
-        }
-        validate_argument(arg)?;
-        args.push(arg.clone());
     }
 
     let mut preflight = vec![
@@ -82,7 +99,7 @@ pub fn build_plan(
         format!("working_dir={}", working_dir.display()),
         format!("arguments={}", args.len()),
     ];
-    let mut warnings = Vec::new();
+    let mut warnings = arg_warnings;
     if game.user_data_dir.as_os_str().is_empty() {
         warnings.push("未配置用户数据目录，将依赖游戏默认位置".to_string());
     } else if game.user_data_dir.is_dir() {
@@ -140,9 +157,27 @@ pub fn prepare_plan_aligned(
     extra_args: &[String],
     continue_save: bool,
 ) -> AppResult<LaunchPlan> {
-    let mut plan = build_plan(game, extra_args, continue_save)?;
+    prepare_plan_aligned_inner(game, service, mods, None, extra_args, continue_save)
+}
+
+fn prepare_plan_aligned_inner(
+    game: &GameInstallation,
+    service: &PlaySetService,
+    mods: &[ModEntry],
+    selection: Option<&args::LaunchArgsSelection>,
+    extra_args: &[String],
+    continue_save: bool,
+) -> AppResult<LaunchPlan> {
+    let mut plan = build_plan_inner(game, selection, extra_args, continue_save)?;
     if crate::mods::cities1::is_cities1(game) {
-        return prepare_cities1_plan(game, service, mods, extra_args, continue_save);
+        return prepare_cities1_plan_inner(
+            game,
+            service,
+            mods,
+            selection,
+            extra_args,
+            continue_save,
+        );
     }
     if !game.capabilities.playsets {
         plan.preflight
@@ -161,14 +196,15 @@ pub fn prepare_plan_aligned(
     Ok(plan)
 }
 
-fn prepare_cities1_plan(
+fn prepare_cities1_plan_inner(
     game: &GameInstallation,
     service: &PlaySetService,
     mods: &[ModEntry],
+    selection: Option<&args::LaunchArgsSelection>,
     extra_args: &[String],
     continue_save: bool,
 ) -> AppResult<LaunchPlan> {
-    let mut plan = build_plan(game, extra_args, continue_save)?;
+    let mut plan = build_plan_inner(game, selection, extra_args, continue_save)?;
     match service.get_active_for_game(&game.id) {
         Ok(None) => plan
             .warnings
@@ -261,12 +297,35 @@ pub fn align_and_launch(
     extra_args: &[String],
     continue_save: bool,
 ) -> AppResult<LaunchOutcome> {
+    align_and_launch_inner(game, service, mods, None, extra_args, continue_save)
+}
+
+pub fn align_and_launch_with_selection(
+    game: &GameInstallation,
+    service: &PlaySetService,
+    mods: &[ModEntry],
+    selection: &args::LaunchArgsSelection,
+    extra_args: &[String],
+    continue_save: bool,
+) -> AppResult<LaunchOutcome> {
+    align_and_launch_inner(game, service, mods, Some(selection), extra_args, continue_save)
+}
+
+fn align_and_launch_inner(
+    game: &GameInstallation,
+    service: &PlaySetService,
+    mods: &[ModEntry],
+    selection: Option<&args::LaunchArgsSelection>,
+    extra_args: &[String],
+    continue_save: bool,
+) -> AppResult<LaunchOutcome> {
     if let Some(repo) = service.document_repo() {
         let data_root = service.data_root().to_path_buf();
-        let (_plan, outcome, _session) = launch_with_session(
+        let (_plan, outcome, _session) = launch_with_session_inner(
             game,
             service,
             mods,
+            selection,
             extra_args,
             continue_save,
             &data_root,
@@ -275,7 +334,9 @@ pub fn align_and_launch(
         )?;
         return Ok(outcome);
     }
-    Ok(launch_aligned(game, service, mods, extra_args, continue_save)?.1)
+    let plan = prepare_plan_aligned_inner(game, service, mods, selection, extra_args, continue_save)?;
+    let outcome = launch(&plan)?;
+    Ok(outcome)
 }
 
 /// Align the active playset and launch, recording a reversible session.
@@ -295,12 +356,37 @@ pub fn launch_with_session(
     repo: &DocumentRepo,
     mode: session::ApplyMode,
 ) -> AppResult<(LaunchPlan, LaunchOutcome, Option<session::LaunchSession>)> {
+    launch_with_session_inner(
+        game,
+        service,
+        mods,
+        None,
+        extra_args,
+        continue_save,
+        data_root,
+        repo,
+        mode,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn launch_with_session_inner(
+    game: &GameInstallation,
+    service: &PlaySetService,
+    mods: &[ModEntry],
+    selection: Option<&args::LaunchArgsSelection>,
+    extra_args: &[String],
+    continue_save: bool,
+    data_root: &Path,
+    repo: &DocumentRepo,
+    mode: session::ApplyMode,
+) -> AppResult<(LaunchPlan, LaunchOutcome, Option<session::LaunchSession>)> {
     if crate::mods::cities1::is_cities1(game) {
-        let plan = prepare_plan_aligned(game, service, mods, extra_args, continue_save)?;
+        let plan = prepare_plan_aligned_inner(game, service, mods, selection, extra_args, continue_save)?;
         let outcome = launch(&plan)?;
         return Ok((plan, outcome, None));
     }
-    let mut plan = build_plan(game, extra_args, continue_save)?;
+    let mut plan = build_plan_inner(game, selection, extra_args, continue_save)?;
     // Finish earlier sessions whose game already exited (app restart or a
     // crashed launch) before writing a new configuration for this launch.
     let _ = session::recover_all(repo, session::process_alive);

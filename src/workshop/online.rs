@@ -619,24 +619,7 @@ fn parse_detail(html: &str, app_id: u32, id: &str) -> AppResult<WorkshopDetail> 
             .unwrap_or_default(),
         id,
     );
-    let collection_items = tags(html)
-        .filter(|tag| tag.has_class("collectionItem"))
-        .filter_map(|tag| {
-            let id = validate_id(tag.attr("id")?.strip_prefix("sharedfile_")?).ok()?;
-            let body = tag.body()?;
-            let title = by_class(body, "workshopItemTitle")
-                .map(plain_text)
-                .unwrap_or_default();
-            let preview_url = tags(body)
-                .find(|tag| tag.has_class("workshopItemPreviewImage"))
-                .and_then(|tag| safe_url(tag.attr("src")?));
-            Some(RelatedItem {
-                id,
-                title,
-                preview_url,
-            })
-        })
-        .collect();
+    let collection_items = parse_collection_children(html, id);
     let parent_url = |section| {
         tags(html)
             .filter_map(|tag| safe_url(tag.attr("href")?))
@@ -725,6 +708,72 @@ fn parse_detail(html: &str, app_id: u32, id: &str) -> AppResult<WorkshopDetail> 
         blocks,
     })
 }
+
+/// Public collection markup has changed shape over time. Prefer the member
+/// links with an explicit `sharedfile_` anchor; fall back to the legacy
+/// `collectionItem` cards, which are useful for older cached pages and tests.
+/// Unrelated required-item and description links never become collection
+/// members.
+pub(crate) fn parse_collection_children(html: &str, collection_id: &str) -> Vec<RelatedItem> {
+    let mut items = Vec::new();
+    let mut seen = BTreeSet::new();
+    for tag in tags(html).filter(|tag| tag.has_class("collectionItem")) {
+        let Some(raw_id) = tag.attr("id").and_then(|value| value.strip_prefix("sharedfile_"))
+        else {
+            continue;
+        };
+        let Ok(id) = validate_id(raw_id) else {
+            continue;
+        };
+        if id == collection_id || !seen.insert(id.clone()) {
+            continue;
+        }
+        let body = tag.body().unwrap_or_default();
+        let title = by_class(body, "workshopItemTitle")
+            .map(plain_text)
+            .unwrap_or_default();
+        let preview_url = tags(body)
+            .find(|tag| tag.has_class("workshopItemPreviewImage"))
+            .and_then(|tag| safe_url(tag.attr("src")?));
+        items.push(RelatedItem {
+            id,
+            title,
+            preview_url,
+        });
+    }
+    if !items.is_empty() {
+        return items;
+    }
+    let member_region = by_class(html, "collectionChildren").unwrap_or_default();
+    for tag in tags(member_region).filter(|tag| tag.name() == "a") {
+        let Some(href) = tag.attr("href") else {
+            continue;
+        };
+        let url = decode_entities(href);
+        let path = url.strip_prefix(COMMUNITY).unwrap_or(&url);
+        let Some(raw_id) = query_value(&url, "id") else {
+            continue;
+        };
+        let Ok(id) = validate_id(raw_id) else {
+            continue;
+        };
+        if id == collection_id || !seen.insert(id.clone()) {
+            continue;
+        }
+        let in_member_container = path.starts_with("/sharedfiles/filedetails/")
+            || path.starts_with("/workshop/filedetails/");
+        if !in_member_container {
+            continue;
+        }
+        items.push(RelatedItem {
+            id,
+            title: tag.body().map(plain_text).unwrap_or_default(),
+            preview_url: None,
+        });
+    }
+    items
+}
+
 
 /// Public persona names keyed by SteamID from the detail page's SSR JSON.
 fn detail_creator_names(html: &str) -> BTreeMap<String, String> {

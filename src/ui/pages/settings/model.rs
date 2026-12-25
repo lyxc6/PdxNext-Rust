@@ -158,34 +158,57 @@ pub(super) enum TextField {
     FontSize,
 }
 
+/// Visual group heading shown in the category navigation sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SettingsNavGroup {
+    GameAndData,
+    Interface,
+    System,
+}
+
+impl SettingsNavGroup {
+    pub(super) fn label(self, lang: Lang) -> &'static str {
+        match self {
+            SettingsNavGroup::GameAndData => pick(lang, "游戏与数据", "Game & data"),
+            SettingsNavGroup::Interface => pick(lang, "界面与交互", "Interface"),
+            SettingsNavGroup::System => pick(lang, "性能与系统", "Performance & system"),
+        }
+    }
+}
+
 /// Which settings category a page shows inside the shared settings container.
 ///
-/// The first six categories live on `Route::Settings`; `Accounts`, `Mcp` and
+/// The first eight categories live on `Route::Settings`; `Accounts`, `Mcp` and
 /// `Updates` are separate shell routes that keep the same category navigation
 /// visible so every settings entry stays reachable from one place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsSection {
     General,
+    Network,
+    Storage,
     Appearance,
     Typography,
-    Performance,
-    Network,
     Language,
     Shortcuts,
+    Performance,
     Accounts,
     Mcp,
     Updates,
 }
 
 /// Visual order of the category navigation.
-pub(super) const SETTINGS_NAV_ORDER: [SettingsSection; 10] = [
+pub(super) const SETTINGS_NAV_ORDER: [SettingsSection; 11] = [
+    // Game & data
     SettingsSection::General,
+    SettingsSection::Network,
+    SettingsSection::Storage,
+    // Interface
     SettingsSection::Appearance,
     SettingsSection::Typography,
-    SettingsSection::Performance,
-    SettingsSection::Network,
     SettingsSection::Language,
     SettingsSection::Shortcuts,
+    // Performance & system
+    SettingsSection::Performance,
     SettingsSection::Accounts,
     SettingsSection::Mcp,
     SettingsSection::Updates,
@@ -196,32 +219,53 @@ impl SettingsSection {
     pub(crate) fn index(self) -> usize {
         match self {
             SettingsSection::General => 0,
-            SettingsSection::Appearance => 1,
-            SettingsSection::Typography => 2,
-            SettingsSection::Performance => 3,
-            SettingsSection::Network => 4,
+            SettingsSection::Network => 1,
+            SettingsSection::Storage => 2,
+            SettingsSection::Appearance => 3,
+            SettingsSection::Typography => 4,
             SettingsSection::Language => 5,
             SettingsSection::Shortcuts => 6,
-            SettingsSection::Accounts => 7,
-            SettingsSection::Mcp => 8,
-            SettingsSection::Updates => 9,
+            SettingsSection::Performance => 7,
+            SettingsSection::Accounts => 8,
+            SettingsSection::Mcp => 9,
+            SettingsSection::Updates => 10,
+        }
+    }
+
+    pub(super) fn nav_group(self) -> SettingsNavGroup {
+        match self {
+            SettingsSection::General | SettingsSection::Network | SettingsSection::Storage => {
+                SettingsNavGroup::GameAndData
+            }
+            SettingsSection::Appearance
+            | SettingsSection::Typography
+            | SettingsSection::Language
+            | SettingsSection::Shortcuts => SettingsNavGroup::Interface,
+            SettingsSection::Performance
+            | SettingsSection::Accounts
+            | SettingsSection::Mcp
+            | SettingsSection::Updates => SettingsNavGroup::System,
         }
     }
 
     /// Whether the category renders inside the Settings route.
     pub(crate) fn is_local(self) -> bool {
-        self.index() < 7
+        !matches!(
+            self,
+            SettingsSection::Accounts | SettingsSection::Mcp | SettingsSection::Updates
+        )
     }
 
     pub(super) fn label(self, lang: Lang) -> &'static str {
         match self {
-            SettingsSection::General => pick(lang, "常规", "General"),
-            SettingsSection::Appearance => pick(lang, "外观与背景", "Appearance & background"),
+            SettingsSection::General => pick(lang, "游戏与启动", "Game & launch"),
+            SettingsSection::Network => pick(lang, "网络与工坊", "Network & Workshop"),
+            SettingsSection::Storage => pick(lang, "存储与缓存", "Storage & cache"),
+            SettingsSection::Appearance => pick(lang, "外观与主题", "Appearance & theme"),
             SettingsSection::Typography => pick(lang, "字体与布局", "Font & layout"),
-            SettingsSection::Performance => pick(lang, "性能与动效", "Performance & motion"),
-            SettingsSection::Network => pick(lang, "网络", "Network"),
-            SettingsSection::Language => pick(lang, "语言", "Language"),
+            SettingsSection::Language => pick(lang, "语言与翻译", "Language & translation"),
             SettingsSection::Shortcuts => pick(lang, "快捷键", "Shortcuts"),
+            SettingsSection::Performance => pick(lang, "性能与动效", "Performance & motion"),
             SettingsSection::Accounts => pick(lang, "账号", "Accounts"),
             SettingsSection::Mcp => "AI / MCP",
             SettingsSection::Updates => pick(lang, "安装与更新", "Updates"),
@@ -233,12 +277,13 @@ impl SettingsSection {
         use gpui_kit::assets::IconName;
         match self {
             SettingsSection::General => IconName::Settings2,
+            SettingsSection::Network => IconName::Globe,
+            SettingsSection::Storage => IconName::FolderOpen,
             SettingsSection::Appearance => IconName::Palette,
             SettingsSection::Typography => IconName::Type,
-            SettingsSection::Performance => IconName::Gauge,
-            SettingsSection::Network => IconName::Globe,
             SettingsSection::Language => IconName::Languages,
             SettingsSection::Shortcuts => IconName::Keyboard,
+            SettingsSection::Performance => IconName::Gauge,
             SettingsSection::Accounts => IconName::User,
             SettingsSection::Mcp => IconName::Bot,
             SettingsSection::Updates => IconName::Download,

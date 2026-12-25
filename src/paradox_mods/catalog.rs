@@ -324,6 +324,19 @@ pub fn cached_detail(root: &Path, game: &str, id: &str) -> Option<Item> {
     (entry.value.id == id).then_some(entry.value)
 }
 
+pub(crate) fn cached_download_size(root: &Path, game: &str, id: &str, version: &str) -> Option<u64> {
+    let game = catalog_game_id(game)?;
+    if !valid_id(id) || !valid_platform_id(version) {
+        return None;
+    }
+    let path = cache_path(root, game, &format!("versions:{id}"));
+    let bytes = fs::read(path).ok()?;
+    let snapshot: Snapshot<Vec<Version>> = serde_json::from_slice(&bytes).ok()?;
+    snapshot.value.into_iter()
+        .find(|entry| entry.id == version && entry.size > 0)
+        .map(|entry| entry.size)
+}
+
 pub fn cached_names(root: &Path, game: &str) -> std::collections::HashMap<String, String> {
     let Some(game) = catalog_game_id(game) else {
         return Default::default();

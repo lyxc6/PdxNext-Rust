@@ -21,6 +21,7 @@ pub mod legacy;
 pub mod mcp;
 pub mod mod_studio;
 pub mod mods;
+pub mod multiplayer;
 pub mod paradox_mods;
 pub mod platform;
 pub mod playsets;

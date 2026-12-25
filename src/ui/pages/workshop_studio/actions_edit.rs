@@ -95,6 +95,8 @@ impl AppView {
         // An upload confirmation staged for older field values must not
         // survive an edit.
         self.studio_ui.studio_publish_pending = false;
+        self.studio_ui.paradox_publish_pending = false;
+        self.studio_ui.paradox_preview = None;
         cx.notify();
     }
 
@@ -153,6 +155,12 @@ impl AppView {
         self.studio_ui.studio_package_path = None;
         self.studio_ui.studio_published_id = draft.workshop_id.clone();
         self.studio_ui.studio_publish_pending = false;
+        self.studio_ui.paradox_publish_pending = false;
+        self.studio_ui.paradox_preview = None;
+        self.studio_ui.paradox_publishing = false;
+        self.studio_ui.paradox_publish_task = None;
+        self.studio_ui.paradox_progress = None;
+        self.studio_ui.paradox_outcome = None;
         self.studio_ui.studio_error = None;
         self.studio_ui.studio_attachments = Some(draft.attachments.clone());
         self.studio_ui.studio_ownership = None;
@@ -580,8 +588,31 @@ impl AppView {
                 return;
             }
         };
+        let paradox_settings = {
+            let mut settings = self.studio_ui.paradox_settings.clone();
+            let mod_id = self
+                .studio_ui
+                .paradox_mod_id_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            settings.mod_id = (!mod_id.is_empty()).then_some(mod_id);
+            settings.changelog = self
+                .studio_ui
+                .changelog_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            settings
+        };
         match mod_studio::save_draft(&game, &candidate) {
             Ok(saved) => {
+                if let Err(error) = paradox_settings.save(&saved.path) {
+                    self.studio_fail(error.to_string(), cx);
+                    return;
+                }
                 self.reload_studio_drafts_for(&game);
                 self.select_studio_draft_by_folder(&saved.folder_name, window, cx);
                 self.studio_ok(
