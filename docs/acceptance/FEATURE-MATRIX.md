@@ -56,6 +56,7 @@
 | PDX-02 | 隔离 SDK 启动、搜索、关闭与重启 | `--probe-paradox-sdk` | PASS | SDK 2.5.0 独立宿主以两个独立目录启动，均成功读取匿名目录并关闭。双 SDK 开发包另见 SDK-01。 |
 | SDK-01 | 安装版与便携版内置 Steam 与 Paradox SDK | Inno 安装器、便携 ZIP、Steam 宿主、Paradox 宿主 | PARTIAL | 本地开发包的 199 项应用文件在两种交付方式均通过 SHA-256 校验。Paradox 自包含宿主报告 SDK 2.5.0 并完成都市 II 匿名目录查询和关闭。用本地 Valve 签名 DLL 运行 12 个不同的 Steam App ID，9 个初始化并完成读取，859580、203770、42960 返回初始化失败。正式 SDK 输入、干净 Windows 镜像和账号写操作未验收。 |
 | SDK-02 | SDK 随完整软件更新与回滚 | 关于 → 更新，退出后更新助手 | PARTIAL | 实际便携 ZIP 更新核对了 199 项文件。隔离 Windows PowerShell 更新助手测试覆盖旧运行时清理、文件占用回退和中断后从更新记录恢复，核对旧文件、数据目录和便携标记。当前用户安装版用隔离 Inno 安装替换了一份故意损坏的 SDK，核对新包 199 项文件、安装模式和数据。便携 ZIP 下载、持久化和就绪恢复测试通过。全局安装权限提示及真实账户下的更新后操作未实测。 |
+| REL-013 | v0.1.3 本地发布候选 | Windows x64，Inno 与便携 ZIP | PARTIAL | 2026-12-25，本地 SDK 开发包构建通过。Release 巡检覆盖 16 个页面，Paradox SDK 2.5.0 完成都市 II 匿名目录查询并关闭。隔离 Inno 当前用户安装和 0.1.2 → 0.1.3 便携升级均核对 199 个文件的 SHA-256，便携升级保留数据和安装模式、清除旧运行时文件。正式 SDK 输入与更新渠道待配置，正式包、每机器安装和真实账号写入待验收。见 [验收记录](../../evidence/qa/release-0.1.3.md)。 |
 | PDX-02A | 登录后只读查询都市 II 云端播放集 | AccountService → SDK List | PASS | SDK 1.31.0 携带版本及都市 II 游戏标识时返回 HTTP 403。独立宿主迁移至 SDK 2.5.0 后，真实账号读到两个云端播放集并核对成员。 |
 | PDX-02B | Paradox 法律文件 | 设置 → 账号 → 查看法律文件，云端播放集提示 | PARTIAL | 按账号、游戏和文件版本保存记录。58 项模块测试、宿主自测及隔离模拟提交、回查、重开和换号通过。2026-12-24 复现并修复确认最后一份文件时两条提示的无障碍节点 ID 重复导致的崩溃。模拟账号实际点击确认、关闭、重开通过。用户本人确认后，两代都市的 SDK 待确认数均为 0，修复版真实账号页复核通过。云端播放集提示入口未测。 |
 | PDX-03 | 播放集缺失项预览、批量下载与重试 | 播放集 → 云端播放集 → 核对缺失项 | PARTIAL | 100% 字体缩放 2 项和 150% 字体缩放 39 项通过实际点击。实测全选、取消全选、单选和滚动。独立模拟宿主覆盖创建、部分失败、重开恢复、重试与安装读回。SDK 2.5.0 使用真实账号完成一项已订阅 Mod 的预览、修复下载、隔离安装及扫描读回。真实新订阅和其他游戏安装格式未验收。见 [新版 SDK 核查](CS2-SKYVE-DOWNLOADS.md)。 |
@@ -89,7 +90,7 @@
 | MCP-01 | 客户端配置、密钥管理、只读与读写模式 | `mcp`, `pdxnext-mcp` | PASS | `evidence/qa/mcp-smoke.json`；错误密钥、禁用、审计、明文密钥不外泄。 |
 | MCP-02 | 工具清单、授权拒绝与调用记录 | `handle_request` | PASS | 9 只读、22 授权工具、白名单写、审计落盘；每密钥能力和有效期未实现。 |
 | UPD-01 | Windows x64 Release、每用户、自选目录、卸载保留数据 | `installer/inno/PdxNext.iss`, `xtask/src/package.rs` | PARTIAL | Inno 每用户安装静态 manifest=asInvoker；2026-12-20 修复隔离编译宏后，ISCC 静态编译 PASS，隔离脚本默认模式测试构建编译 PASS（`evidence/qa/inno-isolated-lifecycle.json`，仅 isolated-compile，未执行安装器）。**真实安装/升级/卸载/每机器 UAC 未实测（NOT_RUN）**，不记 PASS。 |
-| UPD-02 | 更新清单、SHA-256 与隔离测试更新 | `updates::{check,verify,stage_update,prepare_staged,stage_update_recorded}`, `src/updates/install.ps1` | PARTIAL | 本地 manifest、SHA-256、错哈希拒绝和清单变更清除未就绪包（`persistence` 回归待主线编译）；更新页/首页检查共用共享 Store 与一次性结果消费；安装助手隔离验证 7/7（错哈希拒绝、替换/删除后回滚重启、备份损坏不回滚、成功替换重启、重启失败保留新版、非文件目标保护），证据 `evidence/qa/updates/updater-rollback-cases.json`；**Cargo 回归未由更新线运行**，真实 Inno/UAC/正式渠道未实测。 |
+| UPD-02 | 更新清单、SHA-256 与隔离测试更新 | `updates::{check,verify,stage_update,prepare_staged,stage_update_recorded}`, `src/updates/install.ps1` | PARTIAL | Cargo 全量回归、清单与暂存校验、隔离安装助手 7 项回滚场景已通过。安装版和便携版的本地 SDK 更新验证见 SDK-02。每机器 UAC、正式 SDK 输入及正式更新渠道待验收。 |
 | UI-01 | 完整导航、真实页面、空态、加载与错误 | `src/ui/**` | PASS | 主页、游戏库、播放集、Mod 库、工坊、创作、DLC、存档、成就、诊断、设置均有真实页面；截图见 `ACCEPTANCE.md`。 |
 | UI-SEG | 全局单选分段控件 | `shared_page::{segmented_group, segment_item}` | PARTIAL | 暂存版本 212 项相关单测通过。150% 下成就筛选和工坊范围、已安装筛选显示正常，工坊点击切换通过，见 evidence/screenshots/segments-ach.png、segments-updates.png。其余页面、键盘及其他缩放未完整实测。 |
 | UI-02 | 紧凑视觉、真实图片、窄窗、键盘与 DPI | `src/ui/**` | PARTIAL | 默认、窄窗、键盘和真实图片已验证；中英切换、IME 与高 DPI 未逐项完成；单一 36 DIP 窗口栏与 Windows 外壳行为未实机复测。 |
@@ -124,7 +125,7 @@ EU4、Imperator、Millennia、AoW4、Prison Architect 在本机未安装，仅�
 | 成就页面级 GUI 交互与降级路径实测 | NOT_RUN | 真实解锁时间与全球比例已由宿主实机读回（CS1 135/22、V3 152/27、CK3 218/55）；本机会话无可交互桌面，页面搜索/筛选/切游戏/滚动/窄窗与 Steam 未运行、未登录、无数据三条降级路径未实测。 |
 | DLC 补丁应用与恢复 | PASS（fixture） / NOT_RUN（真实游戏内加载） | 后端应用、恢复与状态机；`tests/dlc_studio.rs` 与 `src/dlc/patch.rs`；页面确认流已接。 |
 | Paradox 真实账号登录、续期和服务端退出 | NOT_RUN | 已接账号 UI 和 DPAPI，模拟登录、持久化、续期、失效和本地退出通过。服务器会话撤销未接入。 |
-| 更新暂存退出后自动替换 | PARTIAL | 退出后助手消费者已实现并由隔离 mock 验证回滚/重启（7/7，见 `evidence/qa/updates/updater-rollback-cases.json`）；真实 Inno 安装、UAC 与正式发布渠道仍未测，主线 Cargo 回归待跑。 |
+| 更新暂存退出后自动替换 | PARTIAL | 主线 Cargo 回归已通过。隔离回滚和重启 7 项验证通过。真实 Inno 的当前用户安装版以本地 SDK 开发包验证过，见 SDK-02。每机器 UAC 和正式发布渠道待验收。 |
 | 每机器安装与正式发布渠道 | NOT_RUN | 需 UAC 与真实发布环境；本地 smoke 不覆盖。 |
 | 真实游戏进程启动与游戏内加载验证 | NOT_RUN | 未启动任何真实游戏，只验证计划与可逆配置写读回。 |
 | WinUI 与 Rust 帧级性能对照 | NOT_RUN | 无 PresentMon 和可比帧口径，诚实 UNKNOWN。 |
@@ -137,7 +138,7 @@ EU4、Imperator、Millennia、AoW4、Prison Architect 在本机未安装，仅�
 - 改动范围：`src/updates/{mod,persistence,install.ps1}`、`src/ui/pages/updates/{entry,lifecycle,download,state,sections,status}.rs`、`src/ui/pages/updates.rs`、`src/ui/shell/actions/updates.rs`、`tests/updates.rs`；`src/ui/pages/mod.rs` 仍由壳层调用 `updates::render`，页面按需通过 `attach_store` 接共享 Store，不改跨线共享入口。
 - 生效调用点：首页 `AppView::stage_update` → `updates::stage_update_recorded`；检查统一 `updates::check_and_record` 并回填页面状态；更新页 `begin_download` → `updates::prepare_staged`；`install` → `launch_installer`；`ensure_state`/`shell_check_finished` → `consume_install_result`。
 - 隔离证据：`evidence/qa/updates/updater-rollback-cases.json`（实际 `src/updates/install.ps1` + mock 安装器 7 例 PASS）；`evidence/qa/updates/updates-line-evidence-20261220.json`（范围、测试名与待测项；`rustTestsNotRun=true`）。
-- 尚未验证：主线 `cargo test --locked -j 2 --test updates`、`cargo test --lib` 中更新状态文案/持久化新用例；真实 Inno 安装、每用户/每机器 UAC、正式发布渠道与真实桌面升级。上述未通过前 UPD-02 保持 PARTIAL。
+- 2026-12-25，`cargo test -j 2 --locked` 已覆盖更新集成测试与持久化单测。正式候选包的每机器安装、真实账号下升级和正式更新渠道仍待验收，UPD-02 保持 PARTIAL。
 
 ## 页面基础样式与创意工坊详情回归
 
