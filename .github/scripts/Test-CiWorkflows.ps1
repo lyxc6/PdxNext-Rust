@@ -256,15 +256,30 @@ try {
         $setup = Join-Path $dist "PdxNext-Setup-$version.exe"
         $portable = Join-Path $dist "PdxNext-Portable-$version.zip"
         New-FakePe $setup 'setup-payload'
+        $payload = Join-Path $tempRoot 'release-payload'
+        $payloadFiles = @('pdxnext-rust.exe', 'pdxnext-mcp.exe', 'runtime/sdk-versions.json',
+            'runtime/steam/steam_api64.dll', 'runtime/paradox/ParadoxModsHost.exe',
+            'runtime/paradox/coreclr.dll', 'runtime/paradox/PDX.SDK.dll',
+            'runtime/paradox/PDX.SDK.Contracts.dll', 'runtime/paradox/PDX.SDK.Network.dll',
+            'runtime/paradox/External.dll')
+        $fileRecords = foreach ($name in $payloadFiles) {
+            $path = Join-Path $payload $name
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
+            if ($name -eq 'runtime/sdk-versions.json') {
+                Write-CiUtf8 $path '{"development":false,"sdk":{"platform":"win-x64"}}'
+            } else {
+                New-FakePe $path $name
+            }
+            @{ path = $name; sha256 = Get-CiSha256 $path }
+        }
+        Write-CiUtf8 (Join-Path $payload 'release-files.json') (@{ schemaVersion = 1; files = @($fileRecords) } | ConvertTo-Json -Depth 4)
+        Write-CiUtf8 (Join-Path $payload 'README.txt') 'readme'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $zip = [IO.Compression.ZipFile]::Open($portable, 'Create')
         try {
-            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $script:repoOk 'target\release\pdxnext-rust.exe'), 'pdxnext-rust.exe')
-            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $script:repoOk 'target\release\pdxnext-mcp.exe'), 'pdxnext-mcp.exe')
-            $entry = $zip.CreateEntry('README.txt')
-            $writer = [IO.StreamWriter]::new($entry.Open())
-            $writer.Write('readme')
-            $writer.Dispose()
+            foreach ($name in $payloadFiles + @('README.txt', 'release-files.json')) {
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $payload $name), $name)
+            }
         } finally { $zip.Dispose() }
         $setupHash = Get-CiSha256 $setup
         $portableHash = Get-CiSha256 $portable

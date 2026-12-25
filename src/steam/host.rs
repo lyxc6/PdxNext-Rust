@@ -229,54 +229,28 @@ pub fn run_host_process(
     })
 }
 
-/// Locate a `steam_api64.dll` for the given game.
-///
-/// The game's own copy is preferred: it matches the app id the client will
-/// validate against. Steam's own runtime copy is the fallback when the game
-/// ships without one.
-pub fn locate_steam_api(game_root: &Path, steam_root: Option<&Path>) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    let mut stack = vec![game_root.to_path_buf()];
-    while let Some(directory) = stack.pop() {
-        if candidates.len() > 64 {
-            break;
-        }
-        let Ok(entries) = std::fs::read_dir(&directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            let name = name.to_string_lossy().to_ascii_lowercase();
-            if name == "steam_api64.dll" {
-                candidates.push(path);
-            } else if name == "steam_api.dll" || name == "binaries" || name == "game" {
-                // Game folders inside a Steam library still hold the game's
-                // own DLL, so the library root itself is the only path that
-                // must be skipped.
-                if path.is_dir()
-                    && !path
-                        .to_string_lossy()
-                        .to_ascii_lowercase()
-                        .ends_with("steamapps")
-                {
-                    stack.push(path);
-                }
-            }
-        }
+/// Resolve the SDK distributed beside this application.
+pub fn locate_steam_api() -> std::io::Result<PathBuf> {
+    let executable = std::env::current_exe()?;
+    #[cfg(debug_assertions)]
+    let developer_path = std::env::var_os("PDXNEXT_STEAM_SDK_DLL").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let developer_path = None;
+    resolve_steam_api(&executable, developer_path)
+}
+
+fn resolve_steam_api(executable: &Path, developer_path: Option<PathBuf>) -> std::io::Result<PathBuf> {
+    let bundled = executable.with_file_name("runtime").join("steam/steam_api64.dll");
+    if bundled.is_file() {
+        return Ok(bundled);
     }
-    candidates.sort();
-    if let Some(found) = candidates.into_iter().next() {
-        return Some(found);
+    if let Some(path) = developer_path.filter(|path| path.is_absolute() && path.is_file()) {
+        return Ok(path);
     }
-    let root = steam_root?;
-    for relative in ["steam_api64.dll", "bin/steam_api64.dll", "bin64/steam_api64.dll"] {
-        let path = root.join(relative);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    None
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        format!("Steam SDK runtime missing: {}", bundled.display()),
+    ))
 }
 
 /// A loaded Steamworks library inside the host child.
@@ -473,19 +447,26 @@ mod platform {
 
     #[link(name = "kernel32")]
     extern "system" {
-        pub fn LoadLibraryW(name: *const u16) -> *mut c_void;
+        pub fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
         pub fn FreeLibrary(module: *mut c_void) -> i32;
         pub fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
 
     pub unsafe fn load_library(path: &std::path::Path) -> *mut c_void {
-        // The wide variant keeps non-ASCII game install paths intact.
+        // Resolve dependencies beside the SDK or in System32, independently of
+        // the working directory and developer PATH.
+        const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
+        const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
         let text: Vec<u16> = path
             .as_os_str()
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        LoadLibraryW(text.as_ptr())
+        LoadLibraryExW(
+            text.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
     }
 
     pub unsafe fn free_library(module: *mut c_void) {
@@ -562,14 +543,18 @@ mod tests {
     }
 
     #[test]
-    fn library_lookup_prefers_game_copy() {
-        let root = std::env::temp_dir().join("pdxnext-host-lookup-test");
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("binaries")).expect("mkdir");
-        std::fs::write(root.join("binaries/steam_api64.dll"), b"x").expect("write");
-        let found = locate_steam_api(&root, None).expect("found");
-        assert!(found.ends_with("steam_api64.dll"));
-        assert!(found.starts_with(&root));
-        let _ = std::fs::remove_dir_all(&root);
+    fn library_lookup_uses_the_app_bundle_and_only_explicit_developer_input() {
+        let root = std::env::temp_dir().join(format!("pdxnext-sdk-lookup-{}", std::process::id()));
+        let executable = root.join("pdxnext-rust.exe");
+        let game_dll = root.join("game/steam_api64.dll");
+        let bundled = root.join("runtime/steam/steam_api64.dll");
+        std::fs::create_dir_all(game_dll.parent().unwrap()).unwrap();
+        std::fs::write(&game_dll, b"unrelated game DLL").unwrap();
+        assert_eq!(resolve_steam_api(&executable, None).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(resolve_steam_api(&executable, Some(game_dll.clone())).unwrap(), game_dll);
+        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        std::fs::write(&bundled, b"bundled DLL").unwrap();
+        assert_eq!(resolve_steam_api(&executable, Some(game_dll)).unwrap(), bundled);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

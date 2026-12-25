@@ -332,22 +332,8 @@ pub fn publish_draft_to_steam(draft: &ModDraft) -> AppResult<PublishOutcome> {
         ));
     }
     let request = build_request(draft)?;
-    let libraries = steam::discover_libraries()?;
-    let install_root = steam::find_appmanifest(&libraries, request.app_id)
-        .map(|path| steam::parse_appmanifest(&path))
-        .transpose()?
-        .map(|manifest| manifest.install_path)
-        .unwrap_or_default();
-    let steam_root = steam::find_steam_root();
-    let library = host::locate_steam_api(&install_root, steam_root.as_deref()).ok_or_else(|| {
-        AppError::new(
-            ErrorKind::NotFound,
-            format!(
-                "Could not find steam_api64.dll for Steam app {}",
-                request.app_id
-            ),
-        )
-    })?;
+    let library = host::locate_steam_api()
+        .map_err(|error| AppError::new(ErrorKind::NotFound, error.to_string()))?;
 
     let request_path = write_request_file(&request)?;
     let output = run_publish_host(request.app_id, &library, &request_path);
@@ -667,19 +653,8 @@ pub fn check_workshop_ownership(
         localizations: Vec::new(),
         verify_only: true,
     };
-    let libraries = steam::discover_libraries()?;
-    let install_root = steam::find_appmanifest(&libraries, app_id)
-        .map(|path| steam::parse_appmanifest(&path))
-        .transpose()?
-        .map(|manifest| manifest.install_path)
-        .unwrap_or_default();
-    let steam_root = steam::find_steam_root();
-    let library = host::locate_steam_api(&install_root, steam_root.as_deref()).ok_or_else(|| {
-        AppError::new(
-            ErrorKind::NotFound,
-            format!("Could not find steam_api64.dll for Steam app {app_id}"),
-        )
-    })?;
+    let library = host::locate_steam_api()
+        .map_err(|error| AppError::new(ErrorKind::NotFound, error.to_string()))?;
     let request_path = write_request_file(&request)?;
     let output = run_publish_host(app_id, &library, &request_path);
     let _ = std::fs::remove_file(&request_path);

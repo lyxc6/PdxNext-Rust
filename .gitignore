@@ -5,6 +5,8 @@
 /installer/payload
 /installer/target
 /xtask/target
+/tools/paradox-mods-host/bin/
+/tools/paradox-mods-host/obj/
 
 # Local application data and developer artifacts
 /.demo-user

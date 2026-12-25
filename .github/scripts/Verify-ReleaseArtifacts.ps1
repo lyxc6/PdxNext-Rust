@@ -94,6 +94,27 @@ try {
     if ($entries -notcontains 'pdxnext-mcp.exe') {
         $manifestGaps += 'Portable ZIP does not bundle pdxnext-mcp.exe; the product expects it next to the app for MCP'
     }
+    foreach ($name in @('release-files.json', 'runtime/sdk-versions.json', 'runtime/steam/steam_api64.dll',
+            'runtime/paradox/ParadoxModsHost.exe', 'runtime/paradox/coreclr.dll', 'runtime/paradox/PDX.SDK.dll',
+            'runtime/paradox/PDX.SDK.Contracts.dll', 'runtime/paradox/PDX.SDK.Network.dll', 'runtime/paradox/External.dll')) {
+        Assert-CiTrue ($entries -ccontains $name) "Portable ZIP is missing $name"
+    }
+    Assert-CiTrue ($entries -notcontains 'install-mode.txt') 'Portable ZIP contains an install marker'
+    $releaseReader = [IO.StreamReader]::new($zip.GetEntry('release-files.json').Open())
+    try { $release = $releaseReader.ReadToEnd() | ConvertFrom-Json } finally { $releaseReader.Dispose() }
+    $runtimeReader = [IO.StreamReader]::new($zip.GetEntry('runtime/sdk-versions.json').Open())
+    try { $runtime = $runtimeReader.ReadToEnd() | ConvertFrom-Json } finally { $runtimeReader.Dispose() }
+    Assert-CiTrue (($runtime.development -eq $false) -and ($runtime.sdk.platform -eq 'win-x64')) 'Draft release contains invalid SDK input metadata'
+    $expectedEntries = @('README.txt', 'release-files.json') + @($release.files | ForEach-Object { $_.path })
+    Assert-CiTrue ((@($expectedEntries | Sort-Object -Unique).Count -eq $entries.Count) -and
+        (-not (Compare-Object -ReferenceObject $expectedEntries -DifferenceObject $entries -CaseSensitive))) 'Portable ZIP and payload manifest differ'
+    foreach ($file in $release.files) {
+        $stream = $zip.GetEntry($file.path).Open()
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        try { $hash = [Convert]::ToHexString($algorithm.ComputeHash($stream)) }
+        finally { $algorithm.Dispose(); $stream.Dispose() }
+        Assert-CiTrue ($hash -eq $file.sha256) "Portable payload hash mismatch: $($file.path)"
+    }
     $exeEntry = $zip.Entries | Where-Object { $_.FullName -eq 'pdxnext-rust.exe' }
     foreach ($entry in @($exeEntry)) {
         $stream = $entry.Open()

@@ -6,6 +6,12 @@ using PDX.SDK.Contracts.Enums;
 using PDX.SDK.Contracts.Service.Mods.Enums;
 using PDX.SDK.Contracts.Service.Mods.Models;
 
+if (args is ["--sdk-version"])
+{
+    Console.WriteLine(SDKVersion.Version);
+    return 0;
+}
+
 if (args is ["--rpc", var rpcGame, var rpcRoot])
     return await SdkRpc.Run(rpcGame, rpcRoot);
 
@@ -44,31 +50,30 @@ try
         Environment = BackendEnvironment.Live,
         DiskIORoot = root,
         Ecosystem = Ecosystem.Steam,
-        UserIdType = "steam",
-        StandardTelemetryEnabled = false,
-        SkipLegalChecksAndEnableTelemetry = false
+        Telemetry = new TelemetryConfig { UserIdType = "steam", StandardTelemetryEnabled = false,
+            UnityEventTelemetryEnable = false }
     };
     config.Mods.RootPath = Path.Combine(root, "mods");
-    context = await Context.Create(Platform.Windows, game, config).WaitAsync(TimeSpan.FromSeconds(15));
+    var created = await Context.Create(Platform.Windows, game, config).WaitAsync(TimeSpan.FromSeconds(15));
+    context = created.Context ?? throw new InvalidOperationException("SDK context unavailable");
     stage = "startup";
     var startup = await context.Account.Startup().WaitAsync(TimeSpan.FromSeconds(15));
     stage = "catalog";
     var result = await context.Mods.Search(new SearchData
     {
-        page = 0,
-        pageSize = 2,
-        states = [ModState.Published]
+        Page = 0,
+        PageSize = 2,
+        States = [ModState.Published]
     }).WaitAsync(TimeSpan.FromSeconds(15));
     stage = "shutdown";
     var shutdown = await context.Shutdown().WaitAsync(TimeSpan.FromSeconds(10));
     reply = new
     {
         game,
-        sdk = typeof(Context).Assembly.GetName().Version?.ToString(),
+        sdk = SDKVersion.Version,
         signedIn = startup?.IsLoggedIn == true,
         catalog = result?.Success == true,
-        catalogError = result?.Error?.Category.ToString(),
-        catalogCause = result?.Error?.SubCategory.ToString(),
+        catalogError = result?.Error?.Code.ToString(),
         total = result?.TotalCount,
         items = result?.Mods?.Count,
         shutdown = shutdown?.Success == true

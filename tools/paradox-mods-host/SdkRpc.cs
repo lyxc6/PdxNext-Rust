@@ -3,11 +3,15 @@ using System.Text.Json;
 using PDX.SDK;
 using PDX.SDK.Contracts;
 using PDX.SDK.Contracts.Configuration;
+using PDX.SDK.Contracts.Credential;
 using PDX.SDK.Contracts.Enums;
-using PDX.SDK.Contracts.Internal;
+using PDX.SDK.Contracts.Enums.Errors;
+using PDX.SDK.Contracts.Errors;
 using PDX.SDK.Contracts.Logging;
+using PDX.SDK.Contracts.Results;
 using PDX.SDK.Contracts.Service.Mods.Enums;
 using PDX.SDK.Contracts.Service.Mods.Models;
+using PDX.SDK.Contracts.Service.Mods.Results;
 using LegalDocument = PDX.SDK.Contracts.Service.Legal.Models.Document;
 
 internal static class SdkRpc
@@ -16,7 +20,7 @@ internal static class SdkRpc
 
     private sealed record Request(string Action, string AccountId, string SessionToken, int PlaysetId,
         int ModId, string? Version, bool? Enabled, int[]? Order, string? DocumentKey,
-        Receipt[]? Receipts, string? PlaysetName);
+        Receipt[]? Receipts, string? PlaysetName, int ThreadId, int Page, int Limit, string? Message);
     private sealed record Receipt(string Title, string Kind, string Key);
     private sealed record Member(int Id, bool Enabled, string? Version, int Order, string Name);
 
@@ -39,35 +43,30 @@ internal static class SdkRpc
             Directory.CreateDirectory(root);
             using var disk = new PrivateDiskIo(root);
             _ = disk.PathExists(root);
-            // The official SDK tracks per-install notices by title in its machine cache.
-            // Restore only previous explicit confirmations, never the session database.
+            // Check prior explicit confirmations against the current document contents.
             var receipts = request.Receipts ?? [];
-            disk.SeedSession(JsonSerializer.SerializeToUtf8Bytes(new
-            {
-                SessionToken = request.SessionToken,
-                Namespace = game,
-                ViewedDocuments = receipts.Select(r => r.Title).ToArray()
-            }));
             var config = new Config
             {
                 Environment = BackendEnvironment.Live,
                 Ecosystem = Ecosystem.Steam,
-                UserIdType = "steam",
                 DiskIORoot = root,
                 DiskIOHandler = disk,
                 Logger = new QuietLogger(),
-                StandardTelemetryEnabled = false,
-                SkipLegalChecksAndEnableTelemetry = false
+                Telemetry = new TelemetryConfig { UserIdType = "steam", StandardTelemetryEnabled = false,
+                    UnityEventTelemetryEnable = false }
             };
             config.Mods.RootPath = Path.Combine(root, "mods");
-            var context = await Context.Create(Platform.Windows, game, config)
+            var created = await Context.Create(Platform.Windows, game, config)
                 .WaitAsync(TimeSpan.FromSeconds(15));
+            var context = created.Context ?? throw new RpcFailure("sdk_failure");
             try
             {
-                var startup = await context.Account.Startup().WaitAsync(TimeSpan.FromSeconds(20));
-                if (startup?.IsLoggedIn != true || startup.UserId != request.AccountId)
+                var login = await context.Account.Login(new SessionToken(request.SessionToken))
+                    .WaitAsync(TimeSpan.FromSeconds(20));
+                if (!login.Success || login.UserId != request.AccountId)
                     throw new RpcFailure("account_unverified");
-                var pending = startup.LegalDocuments ?? [];
+                var pending = (login.LegalDocuments ?? []).Where(doc => !receipts.Any(receipt =>
+                    receipt.Title == doc.Title && receipt.Kind == doc.Type && receipt.Key == DocumentKey(doc))).ToList();
                 // A title can stay the same across revisions. Recheck the actual
                 // document before relying on a title-only SDK cache entry.
                 foreach (var receipt in receipts)
@@ -142,80 +141,127 @@ internal static class SdkRpc
     private static async Task<object> Dispatch(IContext context, Request request)
     {
         var mods = context.Mods;
+        var playset = request.PlaysetId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var modId = request.ModId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         switch (request.Action)
         {
+            case "forum_read":
+                CheckForum(request);
+                if (request.Page is < 1 or > 10000 || request.Limit is < 1 or > 50)
+                    throw new RpcFailure("invalid_request");
+                var discussion = await mods.GetForumThread(modId, request.Version!,
+                    request.ThreadId, request.Page, request.Limit);
+                Require(discussion);
+                return new { posts = (discussion.Posts ?? []).Select(ForumPostData).ToArray(),
+                    count = discussion.Count, canPost = discussion.CanPost };
+            case "forum_post":
+                CheckForum(request);
+                if (request.Message is not { Length: > 0 and <= 10000 } message || string.IsNullOrWhiteSpace(message))
+                    throw new RpcFailure("invalid_request");
+                var permission = await mods.GetForumThread(modId, request.Version!, request.ThreadId, 1, 1);
+                Require(permission);
+                if (!permission.CanPost)
+                    throw new RpcFailure("forum_post_forbidden");
+                var posted = await mods.CreateForumPost(modId, request.Version!, request.ThreadId, message);
+                Require(posted);
+                if (posted.Post is not { PostId: > 0 } post)
+                    throw new RpcFailure("forum_post_unconfirmed");
+                return ForumPostData(post);
             case "list":
-                var lists = await mods.ListAllPlaysets(includeOnline: true);
+                var lists = await mods.ListAllPlaysets(includeOnline: true, includeShared: false);
                 Require(lists);
-                if (lists.Error is not null)
-                    throw new RpcFailure(CloudListError(lists.Error));
-                return lists.AllPlaysets.Where(set => set.PlaysetId > 0).Select(set =>
-                    new { id = set.PlaysetId, name = set.Name, count = set.ModsCount }).ToArray();
+                return lists.AllPlaysets.Where(set => set.Ownership == PlaysetOwnership.OwnedByCurrentUser)
+                    .Select(set => new { id = NumericId(set.Id), name = set.Name, count = set.ModsCount }).ToArray();
             case "create_playset":
                 if (request.PlaysetName is not { Length: > 0 and <= 100 } name
                     || string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl))
                     throw new RpcFailure("invalid_request");
                 var created = await mods.CreatePlayset(name);
                 Require(created);
-                if (created.PlaysetId <= 0 || created.Name != name)
+                if (created.Name != name)
                     throw new RpcFailure("playset_creation_unconfirmed");
-                return created.PlaysetId;
+                return NumericId(created.Id);
             case "members":
                 CheckPlayset(request);
-                return await ReadMembers(context, request.PlaysetId, online: true);
+                return await ReadMembers(context, playset, online: true);
             case "download":
                 CheckMod(request);
-                // Downstream imports and repairs the explicitly selected
-                // playset in the isolated SDK root via the official downloader.
-                Require(await mods.SyncPlayset(request.PlaysetId, SyncDirection.Downstream));
-                return InstalledPath(await mods.ListModsInPlayset(
-                    request.PlaysetId, limit: 1000, page: 1, includeOnline: false), request);
+                var subscribed = (await ReadMembers(context, playset, online: true)).SingleOrDefault(row => row.Id == request.ModId);
+                if (subscribed is null || string.IsNullOrEmpty(subscribed.Version)
+                    || (request.Version is not null && subscribed.Version != request.Version))
+                    throw new RpcFailure("not_found");
+                var subscribedMod = new PdxModBase(modId, subscribed.Version);
+                Require(await mods.RetryDownload(subscribedMod));
+                return await InstalledPath(context, subscribedMod);
             case "subscribe":
                 CheckMod(request);
-                Require(await mods.SyncPlayset(request.PlaysetId, SyncDirection.Downstream));
-                var subscribed = await mods.Subscribe(request.ModId, request.PlaysetId, request.Version);
-                Require(subscribed);
-                if (subscribed.PlaysetId != request.PlaysetId ||
-                    subscribed.ModsSubscribedStatus?.Any(status => !status.IsSubscribed) == true)
+                await PrepareMutation(context);
+                var result = await mods.Subscribe(modId, playset, request.Version);
+                Require(result);
+                var affected = result.AffectedMods.SingleOrDefault(mod => mod.Id == modId);
+                if (result.Playset?.Id != playset || affected is null || string.IsNullOrEmpty(affected.Version))
                     throw new RpcFailure("subscribe_unconfirmed");
-                return InstalledPath(await mods.ListModsInPlayset(
-                    request.PlaysetId, limit: 1000, page: 1, includeOnline: false), request);
+                // The caller downloads the confirmed member in a fresh context so
+                // other downloads queued by downstream sync stay paused.
+                return true;
             case "unsubscribe":
                 CheckMod(request);
-                Require(await mods.SyncPlayset(request.PlaysetId, SyncDirection.Downstream));
-                Require(await mods.Unsubscribe(request.ModId, request.PlaysetId));
+                await PrepareMutation(context);
+                Require(await mods.Unsubscribe(modId, playset));
                 return true;
             case "set_enabled":
                 CheckMod(request);
                 if (request.Enabled is null)
                     throw new RpcFailure("invalid_request");
-                Require(await mods.SyncPlayset(request.PlaysetId, SyncDirection.Downstream));
+                await PrepareMutation(context);
                 Require(request.Enabled.Value
-                    ? await mods.Enable(request.ModId, request.PlaysetId)
-                    : await mods.Disable(request.ModId, request.PlaysetId));
+                    ? await mods.Enable(modId, playset)
+                    : await mods.Disable(modId, playset));
                 return true;
             case "set_order":
                 CheckPlayset(request);
                 if (request.Order is not { Length: > 0 and <= 1000 } order || order.Any(id => id <= 0)
                     || order.Length != order.Distinct().Count())
                     throw new RpcFailure("invalid_request");
-                Require(await mods.SyncPlayset(request.PlaysetId, SyncDirection.Downstream));
-                var installed = await ReadMembers(context, request.PlaysetId, online: false);
+                await PrepareMutation(context);
+                var installed = await ReadMembers(context, playset, online: false);
                 if (installed.Length != order.Length || !installed.Select(mod => mod.Id).ToHashSet().SetEquals(order))
                     throw new RpcFailure("playset_changed");
                 var members = installed.ToDictionary(mod => mod.Id);
                 Require(await mods.SetLoadOrder(order.Select((id, index) => new ModLoadOrder
                 {
-                    Mod = new Mod { Id = id, Version = members[id].Version },
+                    Mod = new PdxModBase(id.ToString(System.Globalization.CultureInfo.InvariantCulture), members[id].Version),
                     LoadOrder = index
-                }).ToList(), request.PlaysetId));
+                }).ToList(), playset));
                 return true;
             default:
                 throw new RpcFailure("invalid_request");
         }
     }
 
-    private static async Task<Member[]> ReadMembers(IContext context, int playset, bool online)
+    private static void CheckForum(Request request)
+    {
+        if (request.ModId <= 0 || request.ThreadId <= 0 || request.Version is not { Length: > 0 and <= 64 } version
+            || version.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-' or '_')))
+            throw new RpcFailure("invalid_request");
+    }
+
+    private static object ForumPostData(ForumPost post) => new
+    {
+        post.PostId, post.UserId, username = post.Username ?? "", message = post.Message ?? "",
+        post.Created, url = post.Url ?? ""
+    };
+
+    private static async Task PrepareMutation(IContext context)
+    {
+        // SDK 2.5 needs cloud playset metadata cached before it can modify a set.
+        // Import metadata downstream into the isolated root with downloads paused.
+        await context.Mods.PauseDownloads();
+        var synced = await context.Mods.Sync(SyncDirection.Downstream);
+        Require(synced);
+    }
+
+    private static async Task<Member[]> ReadMembers(IContext context, string playset, bool online)
     {
         var ids = new HashSet<int>();
         var rows = new List<Member>();
@@ -226,11 +272,12 @@ internal static class SdkRpc
             Require(reply);
             if (reply.Mods is null || reply.TotalCount > size * 10)
                 throw new RpcFailure("incomplete_readback");
-            foreach (var mod in reply.Mods.OfType<PlaysetSubscribedMod>())
+            foreach (var mod in reply.Mods)
             {
-                if (mod.Id <= 0 || !ids.Add(mod.Id))
+                var id = NumericId(mod.Id);
+                if (!ids.Add(id))
                     throw new RpcFailure("incomplete_readback");
-                rows.Add(new Member(mod.Id, mod.IsEnabled, mod.Version, mod.LoadOrder, mod.DisplayName));
+                rows.Add(new Member(id, mod.IsEnabled, mod.Version, mod.LoadOrder, mod.DisplayName));
             }
             if (reply.TotalCount <= page * size)
                 return rows.OrderBy(row => row.Order).ToArray();
@@ -240,15 +287,25 @@ internal static class SdkRpc
         throw new RpcFailure("incomplete_readback");
     }
 
-    private static object InstalledPath(PDX.SDK.Contracts.Service.Mods.Result.ListModsInPlaysetResult reply, Request request)
+    private static async Task<object> InstalledPath(IContext context, PdxModBase mod)
     {
-        Require(reply);
-        var mod = reply.Mods?.OfType<PlaysetSubscribedMod>().SingleOrDefault(mod => mod.Id == request.ModId);
-        if (mod?.LocalData is null || string.IsNullOrWhiteSpace(mod.LocalData.FolderAbsolutePath)
-            || (!string.IsNullOrEmpty(request.Version) && mod.Version != request.Version))
-            throw new RpcFailure("installed_content_unconfirmed");
-        return new { path = mod.LocalData.FolderAbsolutePath, version = mod.Version };
+        for (var attempt = 0; attempt < 225; attempt++)
+        {
+            var installed = context.Mods.GetLocalModData(mod);
+            if (installed?.LocalData is { FolderAbsolutePath.Length: > 0 } local && installed.Version == mod.Version
+                && Directory.Exists(local.FolderAbsolutePath))
+                return new { path = local.FolderAbsolutePath, version = installed.Version };
+            if (context.Mods.TryGetDownloadStatus(mod, out var status) &&
+                status.Stage is ModDownloadStage.Failed or ModDownloadStage.Canceled)
+                throw new RpcFailure(ErrorCode(status.Error));
+            await Task.Delay(TimeSpan.FromSeconds(1));
+        }
+        throw new RpcFailure("timeout");
     }
+
+    private static int NumericId(string id) =>
+        int.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out var value) && value > 0 ? value : throw new RpcFailure("incomplete_readback");
 
     private static void CheckPlayset(Request request)
     {
@@ -267,43 +324,26 @@ internal static class SdkRpc
     private static bool ValidGame(string game) =>
         game.Length is > 0 and <= 64 && game.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_');
 
-    private static string CloudListError(Error error)
+    private static string ErrorCode(IError? error)
     {
-        // ListAllPlaysets wraps upstream errors as Mods.UnableToComplete.
-        // Preserve only the known error category and never expose the raw response.
-        if (!string.IsNullOrEmpty(error.Raw))
-        {
-            try
+        if (error?.Code == IOErrorCode.DiskFull)
+            return "disk_full";
+        if (error is IBackendError backend)
+            return backend.Category switch
             {
-                using var document = JsonDocument.Parse(error.Raw);
-                var body = document.RootElement;
-                if (body.ValueKind == JsonValueKind.Object
-                    && body.TryGetProperty("result", out var result)
-                    && result.ValueKind == JsonValueKind.Object)
-                    body = result;
-                if (body.ValueKind == JsonValueKind.Object
-                    && body.TryGetProperty("error", out var upstream)
-                    && upstream.ValueKind == JsonValueKind.Object
-                    && upstream.TryGetProperty("category", out var category)
-                    && category.ValueKind == JsonValueKind.String
-                    && category.GetString() == "forbidden")
-                    return "forbidden";
-            }
-            catch (JsonException) { }
-        }
-        return "cloud_list_unavailable";
+                BaseCategory.Forbidden => "forbidden",
+                BaseCategory.NotAuthorized => "account_unverified",
+                BaseCategory.NotFound => "not_found",
+                _ => "sdk_rejected"
+            };
+        return error?.Code == ModErrorCode.ModNotFound || error?.Code == ModErrorCode.PlaysetNotFound
+            ? "not_found" : "sdk_rejected";
     }
 
-    private static void Require(Result? result)
+    private static void Require(IResult? result)
     {
-        if (result?.Success != true)
-            throw new RpcFailure(result?.Error?.Category switch
-            {
-                PDX.SDK.Contracts.Enums.Errors.BaseCategory.Forbidden => "forbidden",
-                PDX.SDK.Contracts.Enums.Errors.BaseCategory.NotAuthorized => "account_unverified",
-                PDX.SDK.Contracts.Enums.Errors.BaseCategory.NotFound => "not_found",
-                _ => "sdk_rejected"
-            });
+        if (result?.Success != true || result.Error is not null)
+            throw new RpcFailure(ErrorCode(result?.Error));
     }
 
     public static int CheckPrivateIo(string root)
@@ -361,6 +401,6 @@ internal static class SdkRpc
 
     private sealed class QuietLogger : ILogger
     {
-        public void Log(string msg, LogLevel logLevel = LogLevel.L1_Debug, FlowData? flowData = null) { }
+        public void Log(string msg, LogLevel logLevel) { }
     }
 }

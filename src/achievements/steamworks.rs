@@ -136,13 +136,8 @@ impl SteamworksError {
 pub fn read(game: &GameInstallation) -> Result<SteamworksSnapshot, SteamworksError> {
     let app_id = crate::steam::app_id_for_game(game)
         .ok_or_else(|| SteamworksError::Unsupported(format!("no Steam app id for {}", game.id)))?;
-    let steam_root = crate::steam::find_steam_root();
-    let library = locate_steam_api(&game.install_root, steam_root.as_deref()).ok_or_else(|| {
-        SteamworksError::MissingLibrary(format!(
-            "no steam_api64.dll found for {}",
-            game.install_root.display()
-        ))
-    })?;
+    let library = locate_steam_api()
+        .map_err(|error| SteamworksError::MissingLibrary(error.to_string()))?;
     let account_id = active_account_id();
     let result = run_host_child(app_id, &library)?;
     match result {

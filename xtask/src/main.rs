@@ -14,6 +14,7 @@
 mod build;
 mod clean;
 mod package;
+mod sdk_bundle;
 mod paths;
 mod preview;
 mod watch;

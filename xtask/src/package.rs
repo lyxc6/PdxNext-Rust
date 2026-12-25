@@ -39,6 +39,9 @@ pub fn package(context: &Context) -> Result<(), String> {
             .to_string()
     })?;
 
+    let sdk_inputs = crate::sdk_bundle::Inputs::load()?;
+    let bundle = sdk_inputs.stage(context)?;
+
     // Build the release binaries through the shared build lock, one target dir,
     // fixed job count and `--locked`. Packaging always needs the app and MCP exes.
     crate::build::cargo(
@@ -78,14 +81,23 @@ pub fn package(context: &Context) -> Result<(), String> {
         ));
     }
 
-    let dist = root.join("dist").join("installer");
+    let dist = if sdk_inputs.development {
+        bundle.join("artifacts")
+    } else {
+        root.join("dist").join("installer")
+    };
+    let release_files = crate::sdk_bundle::release_files(&bundle, &payload_bytes, &mcp_bytes)?;
+    let payload = bundle.join("pdxnext-rust.exe");
+    let mcp_payload = bundle.join("pdxnext-mcp.exe");
+    crate::paths::atomic_write(&payload, &payload_bytes)?;
+    crate::paths::atomic_write(&mcp_payload, &mcp_bytes)?;
     std::fs::create_dir_all(&dist)
         .map_err(|error| format!("create {}: {error}", dist.display()))?;
     let setup_name = format!("PdxNext-Setup-{version}.exe");
     let setup_path = dist.join(&setup_name);
     let _ = std::fs::remove_file(&setup_path);
 
-    run_iscc(context, &iscc, &script, &payload, &mcp_payload, &dist, &numeric)?;
+    run_iscc(context, &iscc, &script, &payload, &mcp_payload, &bundle, &dist, &numeric)?;
     if !setup_path.is_file() {
         return Err(format!(
             "ISCC finished but did not produce {}",
@@ -96,7 +108,7 @@ pub fn package(context: &Context) -> Result<(), String> {
     let portable_name = format!("PdxNext-Portable-{version}.zip");
     let portable_path = dist.join(&portable_name);
     let portable_bytes =
-        write_portable_zip(&portable_path, &version, &payload_bytes, &mcp_bytes)?;
+        write_portable_zip(&portable_path, &version, &payload_bytes, &mcp_bytes, release_files)?;
 
     let setup_bytes = std::fs::read(&setup_path)
         .map_err(|error| format!("read {}: {error}", setup_path.display()))?;
@@ -118,13 +130,19 @@ pub fn package(context: &Context) -> Result<(), String> {
         "{}\n",
         serde_json::to_string_pretty(&manifest).map_err(|error| error.to_string())?
     );
-    crate::paths::atomic_write(&manifest_path, manifest_text.as_bytes())?;
+    if !sdk_inputs.development {
+        crate::paths::atomic_write(&manifest_path, manifest_text.as_bytes())?;
+    }
 
     println!("xtask: package");
     println!("  version   {version}");
     println!("  setup     {} ({setup_sha})", setup_path.display());
     println!("  portable  {} ({portable_sha})", portable_path.display());
-    println!("  manifest  {}", manifest_path.display());
+    if sdk_inputs.development {
+        println!("  local SDK verification package (development)");
+    } else {
+        println!("  manifest  {}", manifest_path.display());
+    }
     Ok(())
 }
 
@@ -135,6 +153,7 @@ fn run_iscc(
     script: &Path,
     payload: &Path,
     mcp_payload: &Path,
+    bundle: &Path,
     output_dir: &Path,
     numeric: &str,
 ) -> Result<(), String> {
@@ -145,6 +164,7 @@ fn run_iscc(
         .arg(format!("/DRepoRoot={}", context.root.display()))
         .arg(format!("/DPayload={}", payload.display()))
         .arg(format!("/DMcpPayload={}", mcp_payload.display()))
+        .arg(format!("/DSdkBundle={}", bundle.display()))
         .arg(format!("/DOutputDir={}", output_dir.display()))
         .arg("/Qp")
         .arg(script);
@@ -269,6 +289,7 @@ fn write_portable_zip(
     version: &str,
     payload: &[u8],
     mcp_payload: &[u8],
+    mut release_files: Vec<(String, Vec<u8>)>,
 ) -> Result<Vec<u8>, String> {
     let readme = format!(
         "PdxNext-Rust {version} (portable)\n\
@@ -276,11 +297,12 @@ fn write_portable_zip(
          Data: %LOCALAPPDATA%\\PdxNext-Rust\\data unless PDXNEXT_DATA_ROOT or --data-root is set.\n\
          This ZIP has no install-mode.txt, so the app runs in portable mode.\n"
     );
-    let entries: Vec<(String, Vec<u8>)> = vec![
+    let mut entries: Vec<(String, Vec<u8>)> = vec![
         ("pdxnext-rust.exe".to_string(), payload.to_vec()),
         ("pdxnext-mcp.exe".to_string(), mcp_payload.to_vec()),
         ("README.txt".to_string(), readme.into_bytes()),
     ];
+    entries.append(&mut release_files);
     let bytes = build_zip(&entries);
     crate::paths::atomic_write(path, &bytes)?;
     Ok(bytes)
@@ -369,7 +391,7 @@ fn crc32(data: &[u8]) -> u32 {
 
 /// SHA-256 (FIPS 180-4), implemented here so the standalone xtask crate needs
 /// no extra dependency and its lockfile stays untouched.
-fn sha256_hex(data: &[u8]) -> String {
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,

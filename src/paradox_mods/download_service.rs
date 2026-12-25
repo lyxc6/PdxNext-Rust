@@ -392,7 +392,6 @@ impl<'a> Backend<'a> {
 
     fn download(
         &self,
-        action: Action,
         target: &TargetKey,
         key: &ModKey,
         version: Option<&str>,
@@ -401,7 +400,7 @@ impl<'a> Backend<'a> {
         let staged = self
             .sdk
             .call::<StagedMod>(
-                action,
+                Action::Download,
                 Target {
                     playset_id: self.playset,
                     mod_id: numeric_id(&key.mod_id).map_err(map_error)?,
@@ -409,15 +408,7 @@ impl<'a> Backend<'a> {
                     ..Target::default()
                 },
             )
-            .map_err(|error| {
-                if matches!(action, Action::Subscribe)
-                    && matches!(error.kind, ErrorKind::Io | ErrorKind::Network)
-                {
-                    BackendError::WriteNotAcknowledged(error.message)
-                } else {
-                    map_error(error)
-                }
-            })?;
+            .map_err(map_error)?;
         let staged = self
             .sdk
             .validate_stage(self.playset, staged)
@@ -473,7 +464,25 @@ impl ModDownloadBackend for Backend<'_> {
         key: &ModKey,
         version: Option<&str>,
     ) -> Result<(), BackendError> {
-        self.download(Action::Subscribe, target, key, version)
+        self.check(target)?;
+        let mod_id = numeric_id(&key.mod_id).map_err(map_error)?;
+        match self.sdk.call::<bool>(
+            Action::Subscribe,
+            Target {
+                playset_id: self.playset,
+                mod_id,
+                version,
+                ..Target::default()
+            },
+        ) {
+            Ok(true) => {}
+            Ok(false) => return Err(BackendError::WriteNotAcknowledged("SDK 未确认订阅".into())),
+            Err(error) if matches!(error.kind, ErrorKind::Io | ErrorKind::Network) => {
+                return Err(BackendError::WriteNotAcknowledged(error.message));
+            }
+            Err(error) => return Err(map_error(error)),
+        }
+        self.download(target, key, version)
     }
 
     fn repair(
@@ -482,7 +491,7 @@ impl ModDownloadBackend for Backend<'_> {
         key: &ModKey,
         version: Option<&str>,
     ) -> Result<(), BackendError> {
-        self.download(Action::Download, target, key, version)
+        self.download(target, key, version)
     }
 
     fn update(
@@ -491,7 +500,7 @@ impl ModDownloadBackend for Backend<'_> {
         key: &ModKey,
         version: Option<&str>,
     ) -> Result<(), BackendError> {
-        self.download(Action::Download, target, key, version)
+        self.download(target, key, version)
     }
 
     fn unsubscribe(&mut self, target: &TargetKey, key: &ModKey) -> Result<(), BackendError> {

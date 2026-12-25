@@ -15,6 +15,7 @@ use std::{
 
 const MAX_REPLY: u64 = 2 * 1024 * 1024;
 pub const LEGAL_PENDING: &str = "请先查看 Paradox 法律文件，确认后刷新云端播放集。";
+#[cfg(debug_assertions)]
 const SDK_HOST_ENV: &str = "PDXNEXT_PARADOX_SDK_HOST";
 
 pub struct Sdk<'a> {
@@ -46,6 +47,27 @@ pub struct StagedMod {
     pub version: String,
 }
 
+pub const FORUM_PAGE_SIZE: u32 = 20;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForumPost {
+    pub post_id: i32,
+    pub user_id: i32,
+    pub username: String,
+    pub message: String,
+    pub created: String,
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForumPage {
+    pub posts: Vec<ForumPost>,
+    pub count: u32,
+    pub can_post: bool,
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
@@ -59,6 +81,8 @@ pub enum Action {
     Unsubscribe,
     SetEnabled,
     SetOrder,
+    ForumRead,
+    ForumPost,
 }
 
 #[derive(Serialize)]
@@ -90,6 +114,10 @@ pub struct Target<'a> {
     pub version: Option<&'a str>,
     pub enabled: Option<bool>,
     pub order: Option<&'a [i32]>,
+    pub thread_id: i32,
+    pub page: u32,
+    pub limit: u32,
+    pub message: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -104,9 +132,21 @@ pub fn host_available() -> bool {
 }
 
 fn configured_host() -> AppResult<PathBuf> {
-    let path = std::env::var_os(SDK_HOST_ENV).map(PathBuf::from);
-    path.filter(|path| path.is_absolute() && path.is_file())
-        .ok_or_else(|| AppError::new(ErrorKind::NotFound, "未配置可用的 Paradox SDK 宿主"))
+    let executable = std::env::current_exe().map_err(|error| AppError::io("定位 PdxNext", error))?;
+    let bundled = executable.with_file_name("runtime").join("paradox/ParadoxModsHost.exe");
+    if bundled.is_file() {
+        return Ok(bundled);
+    }
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os(SDK_HOST_ENV).map(PathBuf::from) {
+        if path.is_absolute() && path.is_file() {
+            return Ok(path);
+        }
+    }
+    Err(AppError::new(
+        ErrorKind::NotFound,
+        format!("缺少 Paradox SDK 宿主：{}", bundled.display()),
+    ))
 }
 
 #[derive(Clone, Deserialize)]
@@ -228,10 +268,11 @@ impl Sdk<'_> {
         let game = catalog_game_id(self.game_id)
             .ok_or_else(|| AppError::unsupported("此游戏没有 Paradox Mods 目录"))?;
         let legal = matches!(action, Action::Legal | Action::Acknowledge);
-        if !legal && !matches!(action, Action::List | Action::CreatePlayset) && target.playset_id <= 0 {
+        let forum = matches!(action, Action::ForumRead | Action::ForumPost);
+        if !legal && !forum && !matches!(action, Action::List | Action::CreatePlayset) && target.playset_id <= 0 {
             return Err(AppError::new(ErrorKind::InvalidData, "必须指定云端播放集"));
         }
-        let root = if legal || matches!(action, Action::List | Action::Members | Action::CreatePlayset) {
+        let root = if legal || forum || matches!(action, Action::List | Action::Members | Action::CreatePlayset) {
             let root = super::host::probe_directory(self.data_root)?;
             root.join("state")
         } else {
@@ -387,6 +428,7 @@ fn run<T: DeserializeOwned>(
             AppError::new(ErrorKind::Permission, "Paradox 账号未通过 SDK 校验")
         }
         Some("forbidden") => AppError::new(ErrorKind::Permission, "Paradox SDK 拒绝访问"),
+        Some("forum_post_forbidden") => AppError::new(ErrorKind::Permission, "此账号当前没有论坛发帖权限"),
         Some("not_found") => AppError::new(ErrorKind::NotFound, "SDK 未找到目标播放集、Mod 或版本"),
         Some("cloud_list_unavailable") => AppError::new(ErrorKind::Network, "无法读取云端播放集，请刷新重试"),
         Some("playset_creation_unconfirmed") => AppError::new(ErrorKind::Conflict, "未能确认云端播放集已创建，请先刷新列表"),

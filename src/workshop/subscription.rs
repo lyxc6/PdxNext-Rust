@@ -1,7 +1,6 @@
 //! Subscription state reported by the current Steam account.
 
 use crate::contracts::{AppError, AppResult, ErrorKind};
-use crate::steam;
 use crate::steam::host::{self, HostErrorCode, SteamSession, RESULT_PREFIX};
 use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
@@ -187,20 +186,8 @@ fn run(
 }
 
 fn invoke_host(operation: Operation, app_id: u32, item_id: u64) -> AppResult<u32> {
-    let libraries = steam::discover_libraries()?;
-    let install_root = steam::find_appmanifest(&libraries, app_id)
-        .map(|path| steam::parse_appmanifest(&path))
-        .transpose()?
-        .map(|manifest| manifest.install_path)
-        .unwrap_or_default();
-    let steam_root = steam::find_steam_root();
-    let library =
-        host::locate_steam_api(&install_root, steam_root.as_deref()).ok_or_else(|| {
-            AppError::new(
-                ErrorKind::NotFound,
-                format!("Could not find steam_api64.dll for Steam app {app_id}"),
-            )
-        })?;
+    let library = host::locate_steam_api()
+        .map_err(|error| AppError::new(ErrorKind::NotFound, error.to_string()))?;
     let output =
         host::run_host_process(operation.verb(), app_id, &library, &[&item_id.to_string()])
             .map_err(|error| {
@@ -620,20 +607,8 @@ impl DaemonHandle {
     }
 
     pub fn spawn(app_id: u32) -> AppResult<Self> {
-        let libraries = steam::discover_libraries()?;
-        let install_root = steam::find_appmanifest(&libraries, app_id)
-            .map(|path| steam::parse_appmanifest(&path))
-            .transpose()?
-            .map(|manifest| manifest.install_path)
-            .unwrap_or_default();
-        let steam_root = steam::find_steam_root();
-        let library =
-            host::locate_steam_api(&install_root, steam_root.as_deref()).ok_or_else(|| {
-                AppError::new(
-                    ErrorKind::NotFound,
-                    format!("Could not find steam_api64.dll for Steam app {app_id}"),
-                )
-            })?;
+        let library = host::locate_steam_api()
+            .map_err(|error| AppError::new(ErrorKind::NotFound, error.to_string()))?;
         let executable = std::env::current_exe().map_err(|e| AppError::io("Current exe", e))?;
         let mut child = Command::new(executable)
             .arg("--steam-host")

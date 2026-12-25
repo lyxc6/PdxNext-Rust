@@ -120,6 +120,10 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
+#ifdef SdkBundle
+Source: "{#SdkBundle}\release-files.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SdkBundle}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 Source: "{#Payload}"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: ignoreversion
 Source: "{#McpPayload}"; DestDir: "{app}"; DestName: "pdxnext-mcp.exe"; Flags: ignoreversion
 

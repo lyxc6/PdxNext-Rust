@@ -119,6 +119,32 @@ jobs:
           "tag=$tag" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
           Write-Host "Packaging version $crateVersion from tag $tag"
 
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Load pinned SDK inputs
+        shell: pwsh
+        env:
+          PDXNEXT_SDK_INPUT_URL: ${{ secrets.PDXNEXT_SDK_INPUT_URL }}
+          PDXNEXT_SDK_INPUT_SHA256: ${{ vars.PDXNEXT_SDK_INPUT_SHA256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = $env:PDXNEXT_SDK_INPUT_SHA256
+          if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or $env:PDXNEXT_SDK_INPUT_URL -notmatch '^https://') {
+            throw 'Configure the approved SDK input archive URL and pinned SHA-256 before packaging.'
+          }
+          $archive = Join-Path $env:RUNNER_TEMP 'pdxnext-pinned-sdk.zip'
+          $directory = Join-Path $env:RUNNER_TEMP 'pdxnext-pinned-sdk'
+          & curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --output $archive -- $env:PDXNEXT_SDK_INPUT_URL
+          if ($LASTEXITCODE -ne 0) { throw 'SDK inputs could not be downloaded.' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
+            throw 'SDK input archive SHA-256 mismatch.'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $directory
+          "PDXNEXT_SDK_INPUT_DIR=$directory" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
       - name: Package installer, portable ZIP and update manifest
         shell: pwsh
         run: |

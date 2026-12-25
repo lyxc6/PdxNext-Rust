@@ -10,14 +10,8 @@ internal sealed class PrivateDiskIo(string root) : IDiskIO, IDisposable
     private readonly Dictionary<string, byte[]> _session = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
 
-    private static bool IsSession(string path) =>
-        Path.GetFileName(path).ToLowerInvariant() is
-            "database.json" or "sessiondata" or "playerdata" or "sessionid" or "legal";
-
-    public void SeedSession(byte[] bytes)
-    {
-        SaveSession(Path.Combine(_root, "database.json"), bytes);
-    }
+    private bool IsSession(string path) => !path.StartsWith(
+        Path.Combine(_root, "mods") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     public byte[]? SnapshotSession()
     {
@@ -57,7 +51,7 @@ internal sealed class PrivateDiskIo(string root) : IDiskIO, IDisposable
         if (!IsSession(path))
             return File.Exists(path) || Directory.Exists(path);
         lock (_lock)
-            return _session.ContainsKey(path);
+            return Directory.Exists(path) || _session.ContainsKey(path);
     }
 
     public string GetDirectoryName(string path) => Path.GetDirectoryName(Guard(path))!;
@@ -154,21 +148,6 @@ internal sealed class PrivateDiskIo(string root) : IDiskIO, IDisposable
                 Guard(file);
     }
 
-    public void Move(string sourcePath, string targetPath)
-    {
-        var source = Guard(sourcePath);
-        var target = Guard(targetPath);
-        if (IsSession(source) || IsSession(target))
-            throw new IOException("SDK account cache cannot be moved");
-        if (Directory.Exists(source))
-        {
-            CheckTree(source);
-            Directory.Move(source, target);
-        }
-        else
-            File.Move(source, target);
-    }
-
     public Stream CreateFileStream(string path, FileMode mode, FileAccess access, FileShare share)
     {
         path = Guard(path);
@@ -189,7 +168,30 @@ internal sealed class PrivateDiskIo(string root) : IDiskIO, IDisposable
     }
 
     public int GetFileAttributes(string path) =>
-        IsSession(Guard(path)) && PathExists(path) ? (int)FileAttributes.Normal : (int)File.GetAttributes(Guard(path));
+        IsSession(Guard(path)) && !Directory.Exists(path) && PathExists(path)
+            ? (int)FileAttributes.Normal : (int)File.GetAttributes(Guard(path));
+
+    void IDiskIO.CopyFile(string sourceFile, string targetFile, bool failIfExists)
+    {
+        if (!CopyFile(sourceFile, targetFile, failIfExists))
+            throw new IOException("SDK copy destination already exists");
+    }
+
+    public void DeleteFile(string path) => Delete(path);
+
+    public void MoveDirectory(string sourcePath, string targetPath)
+    {
+        var source = Guard(sourcePath);
+        var target = Guard(targetPath);
+        CheckTree(source);
+        Directory.Move(source, target);
+    }
+
+    public DateTime GetCreationTime(string path) => File.GetCreationTime(Guard(path));
+    public DateTime GetLastWriteTime(string path) => File.GetLastWriteTime(Guard(path));
+    public void Commit(string path) => _ = Guard(path);
+    public void CommitAll() { }
+    public void RegisterMountForCommit(string mountName) { }
 
     public void Dispose()
     {
