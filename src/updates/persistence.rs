@@ -33,6 +33,8 @@ pub fn check_record(channel: &UpdateChannel, status: &str) -> UpdateCheck {
         notes: filled(&channel.notes),
         download_url: channel.download_url.clone(),
         sha256: channel.sha256.clone(),
+        portable_download_url: channel.portable_download_url.clone(),
+        portable_sha256: channel.portable_sha256.clone(),
         status: status.to_string(),
         checked_at: checked_at_ms(channel.checked_at.as_deref()),
         last_error: None,
@@ -58,6 +60,8 @@ pub fn channel_from_check(check: &UpdateCheck) -> UpdateChannel {
         notes: check.notes.clone().unwrap_or_default(),
         download_url: check.download_url.clone(),
         sha256: check.sha256.clone(),
+        portable_download_url: check.portable_download_url.clone(),
+        portable_sha256: check.portable_sha256.clone(),
     }
 }
 
@@ -136,10 +140,10 @@ pub fn load_check_state(
 /// SHA-256 matches the recorded hash.
 pub fn recover_ready_package(
     repo: &UpdateRepo,
-    channel: &UpdateChannel,
+    sha256: Option<&str>,
     data_root: &Path,
 ) -> AppResult<Option<PathBuf>> {
-    let Some(sha256) = channel.sha256.as_deref().filter(|sha| valid_sha256(sha)) else {
+    let Some(sha256) = sha256.filter(|sha| valid_sha256(sha)) else {
         return Ok(None);
     };
     let Some(path) = repo.find_ready(sha256)? else {
@@ -257,10 +261,10 @@ pub fn prepare_staged(
             let record = repo.latest_check(manifest_url)?;
             let manifest_current = match record {
                 None => true,
-                Some(saved) => saved
-                    .sha256
-                    .as_deref()
-                    .is_some_and(|hash| hash.trim().eq_ignore_ascii_case(expected_sha256.trim())),
+                Some(saved) => [saved.sha256.as_deref(), saved.portable_sha256.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|hash| hash.trim().eq_ignore_ascii_case(expected_sha256.trim())),
             };
             if manifest_current {
                 repo.mark_ready(
@@ -303,6 +307,8 @@ pub fn stage_update_recorded(
         notes: Some(manifest.notes.clone()),
         download_url: Some(manifest.url.clone()),
         sha256: Some(manifest.sha256.clone()),
+        portable_download_url: manifest.portable.as_ref().map(|p| p.url.clone()),
+        portable_sha256: manifest.portable.as_ref().map(|p| p.sha256.clone()),
         status: "available".to_string(),
         checked_at: now_ms(),
         last_error: None,
@@ -326,7 +332,7 @@ fn remove_package_directory(data_root: &Path, directory: &Path) {
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with("package-"));
-    if allowed {
+    if allowed && !directory.join("journal.json").exists() {
         let _ = fs::remove_dir_all(directory);
     }
 }
@@ -348,7 +354,7 @@ fn remove_package_file(data_root: &Path, path: &Path) {
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with("package-"));
-    if owned_directory {
+    if owned_directory && !parent.join("journal.json").exists() {
         let _ = fs::remove_file(path);
         let _ = fs::remove_dir(parent);
     }
@@ -393,6 +399,8 @@ mod tests {
             notes: "notes".to_string(),
             download_url: Some("https://example.invalid/setup.exe".to_string()),
             sha256: Some("a".repeat(64)),
+            portable_download_url: None,
+            portable_sha256: None,
         }
     }
 
@@ -411,6 +419,16 @@ mod tests {
         assert_eq!(restored.notes, original.notes);
         assert_eq!(restored.download_url, original.download_url);
         assert_eq!(restored.sha256, original.sha256);
+        let portable = channel();
+        let portable_sha = "b".repeat(64);
+        let record = check_record(&UpdateChannel {
+            portable_download_url: Some("https://example.invalid/app.zip".into()),
+            portable_sha256: Some(portable_sha.clone()),
+            ..portable
+        }, "available");
+        assert_eq!(record.portable_sha256.as_deref(), Some(portable_sha.as_str()));
+        assert_eq!(channel_from_check(&record).portable_download_url.as_deref(),
+            Some("https://example.invalid/app.zip"));
     }
 
     #[test]
@@ -470,12 +488,12 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                recover_ready_package(&repo, &restored, &dir).unwrap(),
+                recover_ready_package(&repo, restored.sha256.as_deref(), &dir).unwrap(),
                 Some(package.clone())
             );
 
             std::fs::write(&package, b"tampered update fixture").unwrap();
-            assert!(recover_ready_package(&repo, &restored, &dir).unwrap().is_none());
+            assert!(recover_ready_package(&repo, restored.sha256.as_deref(), &dir).unwrap().is_none());
             assert!(repo.find_ready(&hash).unwrap().is_none());
             assert!(!package.exists());
 

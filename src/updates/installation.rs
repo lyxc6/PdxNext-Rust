@@ -18,6 +18,23 @@ pub struct Installation {
     pub mode: InstallMode,
 }
 
+pub fn portable_package_name(url: &str) -> String {
+    let cleaned = url.split(['?', '#']).next().unwrap_or(url);
+    let name = cleaned.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    if name.is_empty() || !name.to_ascii_lowercase().ends_with(".zip") {
+        return "PdxNext-Portable-Update.zip".to_string();
+    }
+    name.chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 impl Installation {
     pub fn current() -> Option<Self> {
         std::env::current_exe().ok().and_then(|exe| Self::detect(&exe))
@@ -62,6 +79,12 @@ pub fn launch_installer(
     installation: &Installation,
     data_root: &Path,
 ) -> AppResult<()> {
+    if installation.mode == InstallMode::Portable
+        && package.extension().and_then(|ext| ext.to_str())
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("zip"))
+    {
+        return Err(AppError::new(ErrorKind::Conflict, "便携版需要已校验的 ZIP 更新包。请重新检查更新。"));
+    }
     launch_after_exit(package, expected, installation, data_root, std::process::id()).map(drop)
 }
 
@@ -100,6 +123,14 @@ fn launch_after_exit(
         .env("PDXNEXT_UPDATE_DATA", data_root)
         .env("PDXNEXT_UPDATE_SHA256", expected.trim())
         .env("PDXNEXT_UPDATE_PID", parent.to_string())
+        .env(
+            "PDXNEXT_UPDATE_MODE",
+            match installation.mode {
+                InstallMode::Portable => "portable",
+                InstallMode::PerUser => "perUser",
+                InstallMode::PerMachine => "perMachine",
+            },
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -143,5 +174,26 @@ mod tests {
         assert!(!root.join("install.ps1").exists());
         assert!(!root.join("installer-ready").exists());
         let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn portable_rejects_an_installer_or_a_zip_with_the_wrong_hash() {
+        let root = std::env::temp_dir().join(format!("pdxnext-portable-check-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let installation = Installation {
+            executable: root.join("pdxnext-rust.exe"),
+            mode: InstallMode::Portable,
+        };
+        let installer = root.join("PdxNext-Setup.exe");
+        let zip = root.join("PdxNext-Portable.zip");
+        fs::write(&installer, b"installer fixture").unwrap();
+        fs::write(&zip, b"zip fixture").unwrap();
+        let wrong_hash = "0".repeat(64);
+        let error = launch_installer(&installer, &wrong_hash, &installation, &root).unwrap_err();
+        assert!(error.message.contains("ZIP"));
+        let error = launch_installer(&zip, &wrong_hash, &installation, &root).unwrap_err();
+        assert!(error.message.contains("SHA-256"));
+        assert!(!root.join("install.ps1").exists());
+        assert!(!root.join("installer-ready").exists());
+        let _ = fs::remove_dir_all(root);
     }
 }

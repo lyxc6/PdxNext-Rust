@@ -4,7 +4,7 @@ use super::error::StoreError;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
 /// Current schema version stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 /// Bring the database to [`SCHEMA_VERSION`].
 ///
@@ -47,6 +47,9 @@ pub fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     }
     if current < 10 {
         v10(&transaction)?;
+    }
+    if current < 11 {
+        v11(&transaction)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -717,6 +720,21 @@ fn v1(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// v11: keep the portable package separate from a per-user installer.
+fn v11(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+    for column in ["portable_download_url", "portable_sha256"] {
+        let exists = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('update_checks') WHERE name = ?1)",
+            params![column],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !exists {
+            transaction.execute_batch(&format!("ALTER TABLE update_checks ADD COLUMN {column} TEXT"))?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -729,7 +747,7 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .expect("read user_version");
         assert_eq!(version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 10);
+        assert_eq!(SCHEMA_VERSION, 11);
 
         let object_count = |connection: &Connection, kind: &str, name: &str| -> i64 {
             connection
@@ -765,7 +783,7 @@ mod tests {
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .expect("read user_version");
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
         for table in ["crash_index_games", "crash_index_files", "search_history"] {
             assert_eq!(object_count(&connection, "table", table), 1, "missing {table}");
         }

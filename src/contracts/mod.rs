@@ -401,6 +401,8 @@ pub struct UpdateChannel {
     pub notes: String,
     pub download_url: Option<String>,
     pub sha256: Option<String>,
+    pub portable_download_url: Option<String>,
+    pub portable_sha256: Option<String>,
 }
 
 /// The page routes rendered by the product shell.

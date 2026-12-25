@@ -67,6 +67,8 @@ pub struct UpdateCheck {
     pub notes: Option<String>,
     pub download_url: Option<String>,
     pub sha256: Option<String>,
+    pub portable_download_url: Option<String>,
+    pub portable_sha256: Option<String>,
     /// `never`, `latest`, `available` or `failed`.
     pub status: String,
     pub checked_at: i64,
@@ -129,8 +131,9 @@ impl UpdateRepo {
             transaction.execute(
                 "INSERT INTO update_checks
                     (manifest_url, channel, current_version, available_version, notes,
-                     download_url, sha256, status, checked_at, last_error)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     download_url, sha256, portable_download_url, portable_sha256,
+                     status, checked_at, last_error)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?11, ?12, ?8, ?9, ?10)
                  ON CONFLICT(manifest_url) DO UPDATE SET
                     channel = CASE WHEN excluded.status = 'failed'
                         THEN update_checks.channel ELSE excluded.channel END,
@@ -144,6 +147,10 @@ impl UpdateRepo {
                         THEN update_checks.download_url ELSE excluded.download_url END,
                     sha256 = CASE WHEN excluded.status = 'failed'
                         THEN update_checks.sha256 ELSE excluded.sha256 END,
+                    portable_download_url = CASE WHEN excluded.status = 'failed'
+                        THEN update_checks.portable_download_url ELSE excluded.portable_download_url END,
+                    portable_sha256 = CASE WHEN excluded.status = 'failed'
+                        THEN update_checks.portable_sha256 ELSE excluded.portable_sha256 END,
                     status = excluded.status,
                     checked_at = excluded.checked_at,
                     last_error = CASE WHEN excluded.status = 'failed'
@@ -159,15 +166,18 @@ impl UpdateRepo {
                     check.sha256,
                     check.status,
                     check.checked_at,
-                    check.last_error
+                    check.last_error,
+                    check.portable_download_url,
+                    check.portable_sha256
                 ],
             )?;
             if let Some(sha256) = check.sha256.as_deref() {
                 transaction.execute(
                     "UPDATE update_packages
                      SET invalid = 1, invalid_reason = 'manifest changed'
-                     WHERE manifest_url = ?1 AND sha256 <> ?2 AND invalid = 0",
-                    params![key, sha256],
+                     WHERE manifest_url = ?1 AND sha256 <> ?2
+                       AND sha256 <> COALESCE(?3, '') AND invalid = 0",
+                    params![key, sha256, check.portable_sha256],
                 )?;
             }
             Ok(())
@@ -181,7 +191,8 @@ impl UpdateRepo {
             let mut check = connection
                 .query_row(
                     "SELECT manifest_url, channel, current_version, available_version, notes,
-                            download_url, sha256, status, checked_at, last_error
+                            download_url, sha256, portable_download_url, portable_sha256,
+                            status, checked_at, last_error
                      FROM update_checks WHERE manifest_url = ?1",
                     params![manifest_url],
                     |row| {
@@ -193,9 +204,11 @@ impl UpdateRepo {
                             notes: row.get(4)?,
                             download_url: row.get(5)?,
                             sha256: row.get(6)?,
-                            status: row.get(7)?,
-                            checked_at: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
-                            last_error: row.get(9)?,
+                            portable_download_url: row.get(7)?,
+                            portable_sha256: row.get(8)?,
+                            status: row.get(9)?,
+                            checked_at: row.get::<_, Option<i64>>(10)?.unwrap_or(0),
+                            last_error: row.get(11)?,
                         })
                     },
                 )

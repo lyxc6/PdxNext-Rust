@@ -11,11 +11,24 @@ pub(super) fn begin_download(app: &mut AppView, cx: &mut Context<AppView>) {
     ) {
         return;
     }
-    let Some(url) = app.update_channel.download_url.clone() else {
+    let installation = cx.global::<UpdatesPage>().installation.clone()
+        .or_else(Installation::current);
+    let portable = installation.as_ref().is_some_and(|installation| installation.mode == InstallMode::Portable);
+    if portable && app.update_channel.portable_download_url.is_none()
+        && app.update_channel.available_version.is_some()
+    {
+        set_error(cx, pick(app.lang, "此版本没有提供便携更新包，请从发布页下载并解压新的 ZIP 以保留便携运行模式。", "This release has no portable ZIP. Download and extract the new ZIP to keep portable mode."));
+        return;
+    }
+    let url = if portable { app.update_channel.portable_download_url.clone() }
+        else { app.update_channel.download_url.clone() };
+    let Some(url) = url else {
         set_error(cx, pick(app.lang, "更新清单缺少下载地址", "The manifest has no download URL"));
         return;
     };
-    let Some(sha256) = app.update_channel.sha256.clone() else {
+    let sha256 = if portable { app.update_channel.portable_sha256.clone() }
+        else { app.update_channel.sha256.clone() };
+    let Some(sha256) = sha256 else {
         set_error(cx, pick(app.lang, "更新清单缺少 SHA-256", "The manifest has no SHA-256"));
         return;
     };
@@ -31,7 +44,7 @@ pub(super) fn begin_download(app: &mut AppView, cx: &mut Context<AppView>) {
     let manifest_url = manifest_source(app);
     let version = app.update_channel.available_version.clone();
     let package_dir = updates::package_directory(&data_root);
-    let package_name = updates::setup_file_name_from_url(&url, "PdxNext-Update.exe");
+    let package_name = updates::package_file_name(&url);
     let target_path = package_dir.join(package_name);
     let temp_path = target_path.with_extension("part");
     let transfer_id = package_dir
@@ -221,7 +234,11 @@ pub(super) fn install(app: &mut AppView, cx: &mut Context<AppView>) {
         set_error(cx, pick(app.lang, "没有已校验的安装包", "No verified package is ready"));
         return;
     };
-    let Some(sha256) = app.update_channel.sha256.clone() else {
+    let portable = Installation::current()
+        .is_some_and(|installation| installation.mode == InstallMode::Portable);
+    let sha256 = if portable { app.update_channel.portable_sha256.clone() }
+        else { app.update_channel.sha256.clone() };
+    let Some(sha256) = sha256 else {
         set_error(cx, pick(app.lang, "更新清单缺少 SHA-256", "The manifest has no SHA-256"));
         return;
     };

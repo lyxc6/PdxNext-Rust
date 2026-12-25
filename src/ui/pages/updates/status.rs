@@ -4,16 +4,24 @@ use super::prelude::*;
 use super::state::*;
 use super::widgets::*;
 
+fn rollback_status(detail: &str) -> &'static str {
+    if detail.contains("full rollback failed") { "failed" }
+    else if detail.contains("full rollback succeeded") { "succeeded" }
+    else if detail.contains("executable rollback failed") { "failed" }
+    else if detail.contains("executable rollback succeeded") { "succeeded" }
+    else { "" }
+}
+
 pub fn format_install_result(detail: &str, lang: Lang) -> String {
-    if !detail.contains("executable rollback failed") {
+    if rollback_status(detail) != "failed" {
         return detail.to_string();
     }
     format!(
         "{detail}\n\n{}",
         pick(
             lang,
-            "自动回滚未能恢复原程序。请保留备份并重新安装。",
-            "Automatic rollback could not restore the previous executable. Keep the backup and reinstall."
+            "自动回滚未能恢复原程序。请保留更新备份，并按提示手动恢复。",
+            "Automatic rollback did not complete. Keep the update backup and follow the recovery message."
         )
     )
 }
@@ -21,9 +29,9 @@ pub fn format_install_result(detail: &str, lang: Lang) -> String {
 pub fn install_result_title(ok: bool, detail: &str, lang: Lang) -> &'static str {
     if ok {
         pick(lang, "上次更新已安装", "The last update was installed")
-    } else if detail.contains("executable rollback succeeded") {
+    } else if rollback_status(detail) == "succeeded" {
         pick(lang, "上次更新失败，已回滚", "The last update failed and was rolled back")
-    } else if detail.contains("executable rollback failed") {
+    } else if rollback_status(detail) == "failed" {
         pick(lang, "上次更新失败，回滚未完成", "The last update failed; rollback did not complete")
     } else {
         pick(lang, "上次更新未完成", "The last update did not complete")
@@ -168,6 +176,6 @@ mod tests {
         assert!(zh.contains("自动回滚未能恢复原程序"));
         let en = format_install_result(ROLLBACK_FAILED, Lang::En);
         assert!(en.contains("backup mismatch"));
-        assert!(en.contains("Automatic rollback could not restore"));
+        assert!(en.contains("Automatic rollback did not complete"));
     }
 }

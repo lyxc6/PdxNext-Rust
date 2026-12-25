@@ -69,6 +69,8 @@ fn manifest_change_during_download_discards_the_unregistered_package() {
         notes: String::new(),
         download_url: Some(payload_source.to_string_lossy().to_string()),
         sha256: Some(expected.clone()),
+        portable_download_url: None,
+        portable_sha256: None,
     };
     save_check(&repo, &channel, "available").unwrap();
     let directory = dir.join("updates").join("package-manifest-change");
@@ -88,4 +90,38 @@ fn manifest_change_during_download_discards_the_unregistered_package() {
     assert!(!directory.exists());
     assert!(repo.find_ready(&expected).unwrap().is_none());
     let _ = fs::remove_dir_all(&dir);
+}
+#[test]
+fn portable_update_is_staged_and_recovered_with_its_own_checksum() {
+    use pdxnext_rust::updates::{parse_manifest, recover_ready_package, sha256_file};
+
+    let dir = temp_dir("portable");
+    let payload = dir.join("source-portable.zip");
+    fs::write(&payload, b"verified portable fixture").unwrap();
+    let sha256 = sha256_file(&payload).unwrap();
+    let source = dir.join("update.json");
+    let source = source.to_str().unwrap();
+    let manifest = serde_json::json!({
+        "product": "pdxnext-rust",
+        "version": "99.0.0",
+        "url": dir.join("setup.exe"),
+        "sha256": "a".repeat(64),
+        "portable": {"url": payload, "sha256": sha256},
+    });
+    let channel = parse_manifest(source, &manifest.to_string()).unwrap();
+    let store = Store::open(&dir).unwrap();
+    let repo = store.repos().updates;
+    save_check(&repo, &channel, "available").unwrap();
+    let staging = dir.join("updates").join("package-portable");
+    let package = prepare_staged(
+        channel.portable_download_url.as_deref().unwrap(), &sha256, Some("99.0.0"),
+        source, Some(&repo), &dir, &staging, |_| true,
+    ).unwrap();
+    assert_eq!(package.extension().and_then(|ext| ext.to_str()), Some("zip"));
+    save_check(&repo, &channel, "available").unwrap();
+    assert_eq!(recover_ready_package(&repo, Some(&sha256), &dir).unwrap(), Some(package));
+    assert!(recover_ready_package(&repo, channel.sha256.as_deref(), &dir).unwrap().is_none());
+    drop(repo);
+    drop(store);
+    let _ = fs::remove_dir_all(dir);
 }

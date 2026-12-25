@@ -9,7 +9,7 @@ mod installation;
 mod persistence;
 
 pub use installation::{
-    launch_installer, read_install_result, take_install_result, InstallMode, Installation,
+    launch_installer, portable_package_name, read_install_result, take_install_result, InstallMode, Installation,
 };
 pub use persistence::{
     channel_from_check, check_and_record, check_record, check_status, consume_install_result,
@@ -67,10 +67,32 @@ pub struct UpdateManifest {
     pub sha256: String,
     #[serde(default = "default_channel")]
     pub channel: String,
+    #[serde(default)]
+    pub portable: Option<PortableManifest>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PortableManifest {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub sha256: String,
 }
 
 fn default_channel() -> String {
     "stable".to_string()
+}
+
+fn is_portable_source(source: &str) -> bool {
+    source.split(['?', '#']).next().unwrap_or(source).to_ascii_lowercase().ends_with(".zip")
+}
+
+pub fn package_file_name(source: &str) -> String {
+    if is_portable_source(source) {
+        installation::portable_package_name(source)
+    } else {
+        setup_file_name_from_url(source, "PdxNext-Update.exe")
+    }
 }
 
 fn is_remote(source: &str) -> bool {
@@ -192,6 +214,15 @@ pub fn parse_manifest(source: &str, text: &str) -> AppResult<UpdateChannel> {
             "更新清单缺少有效的 SHA-256",
         ));
     }
+    if let Some(portable) = &manifest.portable {
+        if available && !valid_sha256(&portable.sha256) {
+            return Err(AppError::new(ErrorKind::InvalidData, "便携更新包缺少有效的 SHA-256"));
+        }
+        if available && (!is_portable_source(&portable.url)
+            || (is_remote(source) && !portable.url.starts_with("https://"))) {
+            return Err(AppError::new(ErrorKind::InvalidData, "便携更新包地址无效"));
+        }
+    }
     let checked_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs().to_string())
@@ -210,6 +241,8 @@ pub fn parse_manifest(source: &str, text: &str) -> AppResult<UpdateChannel> {
         notes: manifest.notes,
         download_url: (!manifest.url.is_empty()).then_some(manifest.url),
         sha256: (!manifest.sha256.is_empty()).then_some(manifest.sha256),
+        portable_download_url: manifest.portable.as_ref().map(|p| p.url.clone()),
+        portable_sha256: manifest.portable.as_ref().map(|p| p.sha256.clone()),
     })
 }
 
@@ -420,7 +453,7 @@ fn transfer(
         ));
     }
     fs::create_dir_all(destination_dir).map_err(|error| AppError::path(destination_dir, error))?;
-    let safe_name = setup_file_name_from_url(source, "PdxNext-Update.exe");
+    let safe_name = package_file_name(source);
     let target = destination_dir.join(safe_name);
     let partial = target.with_extension("part");
     let _ = fs::remove_file(&partial);

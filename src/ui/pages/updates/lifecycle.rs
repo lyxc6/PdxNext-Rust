@@ -40,29 +40,16 @@ pub(super) fn ensure_state(app: &AppView, cx: &mut Context<AppView>) {
                 let mut ready = None;
                 let mut ready_sha = None;
                 if let Some(repo) = &repo {
-                    if let Ok(Some(updates::TransferRecovery::Ready(path))) =
-                        updates::recover_transfer(repo, &data_root)
-                    {
-                        ready = Some(path);
-                    }
-                    if let Some(saved) =
-                        updates::load_check_state(repo, &manifest_url).ok().flatten()
-                    {
+                    let _ = updates::recover_transfer(repo, &data_root);
+                    if let Some(saved) = updates::load_check_state(repo, &manifest_url).ok().flatten() {
                         if saved.status == "failed" {
                             restored_error = saved.last_error;
                         }
+                        let sha = update_hash(&saved.channel, installation.as_ref());
+                        ready = updates::recover_ready_package(repo, sha, &data_root).ok().flatten();
+                        ready_sha = ready.as_ref().and(sha).map(str::to_owned);
                         restored = Some(saved.channel);
                     }
-                    if ready.is_none() {
-                        if let Some(channel) = &restored {
-                            ready = updates::recover_ready_package(repo, channel, &data_root)
-                                .ok()
-                                .flatten();
-                        }
-                    }
-                }
-                if let Some(path) = &ready {
-                    ready_sha = updates::sha256_file(path).ok();
                 }
                 (result, installation, restored, ready, ready_sha, restored_error)
             })
@@ -71,19 +58,13 @@ pub(super) fn ensure_state(app: &AppView, cx: &mut Context<AppView>) {
             if let Some(channel) = restored {
                 app.update_channel = channel;
             }
-            let sha256 = ready_sha
-                .clone()
-                .or_else(|| app.update_channel.sha256.clone());
-            if ready.is_some() || app.update_channel.sha256.is_none() {
-                app.update_channel.sha256 = sha256.clone();
-            }
             let state = cx.global_mut::<UpdatesPage>();
             state.last_result = result;
             state.local_failure = None;
             state.installation = installation;
             state.installation_loaded = true;
             if let Some(package) = ready {
-                state.package_sha256 = sha256;
+                state.package_sha256 = ready_sha;
                 state.package = Some(package);
                 state.phase = Phase::Ready;
                 state.error = None;
@@ -94,6 +75,14 @@ pub(super) fn ensure_state(app: &AppView, cx: &mut Context<AppView>) {
         });
     })
     .detach();
+}
+
+fn update_hash<'a>(channel: &'a crate::contracts::UpdateChannel, installation: Option<&Installation>) -> Option<&'a str> {
+    if installation.is_some_and(|installation| installation.mode == InstallMode::Portable) {
+        channel.portable_sha256.as_deref()
+    } else {
+        channel.sha256.as_deref()
+    }
 }
 
 pub(super) fn manifest_source(app: &AppView) -> String {
@@ -110,7 +99,7 @@ pub(super) fn manifest_source(app: &AppView) -> String {
 /// would verify it against the new manifest hash and always fail, so drop it
 /// as soon as the channel no longer matches the package it came from.
 pub(super) fn reconcile_package(app: &AppView, cx: &mut Context<AppView>) {
-    let current = app.update_channel.sha256.clone();
+    let current = update_hash(&app.update_channel, cx.global::<UpdatesPage>().installation.as_ref());
     let data_root = app.data_root.clone();
     let stale = {
         let state = cx.global::<UpdatesPage>();
@@ -119,7 +108,7 @@ pub(super) fn reconcile_package(app: &AppView, cx: &mut Context<AppView>) {
         }
         match state.package.as_ref() {
             Some(package) => {
-                let same = match (state.package_sha256.as_deref(), current.as_deref()) {
+                let same = match (state.package_sha256.as_deref(), current) {
                     (Some(left), Some(right)) => left.trim().eq_ignore_ascii_case(right.trim()),
                     _ => false,
                 };
@@ -182,7 +171,8 @@ pub(super) fn check(app: &mut AppView, cx: &mut Context<AppView>) {
             let state = cx.global_mut::<UpdatesPage>();
             match result {
                 Ok(channel) => {
-                    let unchanged = channel.sha256.as_deref().is_some_and(|next| {
+                    let sha = update_hash(&channel, state.installation.as_ref()).map(str::to_owned);
+                    let unchanged = sha.as_deref().is_some_and(|next| {
                         state.package_sha256.as_deref().is_some_and(|previous| {
                             next.trim().eq_ignore_ascii_case(previous.trim())
                         })
@@ -194,7 +184,7 @@ pub(super) fn check(app: &mut AppView, cx: &mut Context<AppView>) {
                             remove_download_async(previous, data_root.clone());
                         }
                         repo_for_store.as_ref().and_then(|repo| {
-                            updates::recover_ready_package(repo, &channel, &data_root)
+                            updates::recover_ready_package(repo, sha.as_deref(), &data_root)
                                 .ok()
                                 .flatten()
                         })
@@ -203,11 +193,7 @@ pub(super) fn check(app: &mut AppView, cx: &mut Context<AppView>) {
                     app.update_channel = channel;
                     state.phase = if ready { Phase::Ready } else { Phase::Idle };
                     state.package = recovered;
-                    state.package_sha256 = if ready {
-                        app.update_channel.sha256.clone()
-                    } else {
-                        None
-                    };
+                    state.package_sha256 = if ready { sha } else { None };
                     state.transfer = None;
                     state.error = None;
                     state.notice = None;
