@@ -576,6 +576,24 @@ fn setup_crash_game(temp: &TempDir, name: &str, include_errors: bool) -> GameIns
     let install = temp.path().join(format!("{name}-install"));
     copy_dir_recursive(&fixture_path("fixtures/full/crash/install"), &install);
     copy_dir_recursive(&fixture_path("fixtures/full/crash/user"), &user);
+    for (desc, dir) in [("mod_a_a.mod", "mod_a"), ("mod_a_b.mod", "mod_b")] {
+        let mod_file = user.join("mod").join(desc);
+        let mod_dir = user.join("mod").join(dir).to_string_lossy().replace('\\', "/");
+        let text = fs::read_to_string(&mod_file).unwrap();
+        let rewritten = text
+            .lines()
+            .map(|line| {
+                if line.starts_with("path=") {
+                    format!("path=\"{mod_dir}\"")
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        write(mod_file, rewritten);
+    }
     if include_errors {
         copy_dir_recursive(
             &fixture_path("fixtures/full/crash/logs"),
